@@ -1171,8 +1171,29 @@ def _known_fields(cls: Any, data: Dict[str, Any], skip: Tuple[str, ...] = ()) ->
     return {k: v for k, v in data.items() if k in allowed}
 
 
+def _kill_process_tree(proc) -> None:
+    """Kill a child and everything it spawned.
+
+    FFmpeg and a .bat/.cmd wrapper both start children of their own. Killing only the
+    direct child leaves those grandchildren holding the stdout/stderr pipes open, and
+    the read that follows a timeout then blocks until they exit on their own - which
+    is exactly the hang the export timeout exists to prevent.
+    """
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, timeout=15)
+        else:
+            proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def _run_ffmpeg(cmd, timeout):
-    """Run FFmpeg and return the CompletedProcess.
+    """Run FFmpeg and return an object with returncode/stdout/stderr.
 
     A .bat/.cmd wrapper on Windows is executed through cmd.exe, which re-parses the
     command line and splits on ; & | < > ^ ( ). FFmpeg filter graphs are full of
@@ -1188,9 +1209,21 @@ def _run_ffmpeg(cmd, timeout):
                 parts.append('"' + arg.replace('"', '') + '"')
             else:
                 parts.append(arg)
-        return subprocess.run(" ".join(parts), capture_output=True, timeout=timeout,
-                              creationflags=flags)
-    return subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=flags)
+        command = " ".join(parts)
+    else:
+        command = cmd
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            stdin=subprocess.DEVNULL, creationflags=flags)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_tree(proc)
+        try:
+            out, err = proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            out, err = b"", b""
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
 def _remove_with_retry(path, attempts: int = 20, delay: float = 0.05) -> None:
