@@ -58,14 +58,35 @@ Set-Content -Path (Join-Path $layout "AppxManifest.xml") -Value $manifest -Encod
 # --- pack --------------------------------------------------------------------------------------
 $makeappx = Get-Command makeappx.exe -ErrorAction SilentlyContinue
 if (-not $makeappx) {
-  $sdk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory -ErrorAction SilentlyContinue |
-         Sort-Object Name -Descending | Select-Object -First 1
-  if ($sdk) {
-    $candidate = Get-ChildItem (Join-Path $sdk.FullName "x64\makeappx.exe") -ErrorAction SilentlyContinue
-    if ($candidate) { $makeappx = $candidate }
+  # The SDK lives under different roots depending on the image, and the versioned folder name
+  # is not fixed, so search every root rather than guessing one path.
+  $roots = @(
+    (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'),
+    (Join-Path $env:ProgramFiles 'Windows Kits\10\bin')
+  ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+  $searched = @()
+  foreach ($root in $roots) {
+    $searched += $root
+    $candidate = Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
+      Sort-Object Name -Descending |
+      ForEach-Object { Join-Path $_.FullName 'x64\makeappx.exe' } |
+      Where-Object { Test-Path -LiteralPath $_ } |
+      Select-Object -First 1
+    if ($candidate) { $makeappx = Get-Item -LiteralPath $candidate; break }
+  }
+  if (-not $makeappx) {
+    $found = @()
+    foreach ($root in $roots) {
+      $found += Get-ChildItem -LiteralPath $root -Filter makeappx.exe -Recurse -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty FullName
+    }
+    if ($found) { $makeappx = Get-Item -LiteralPath ($found | Select-Object -First 1) }
+  }
+  if (-not $makeappx) {
+    throw ("makeappx.exe not found. Searched PATH and: " + ($searched -join ', ') +
+           ". Install the Windows SDK (it is present on GitHub windows-latest runners).")
   }
 }
-if (-not $makeappx) { throw "makeappx.exe not found. Install the Windows SDK (it is present on GitHub windows-latest runners)." }
 
 $package = Join-Path $OutDir "HMZVideoStudioPro_$($Version)_x64.msix"
 & $makeappx.FullName pack /d $layout /p $package /o
