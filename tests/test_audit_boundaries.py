@@ -126,7 +126,10 @@ class ExportBoundaryTests(unittest.TestCase):
                 slow = tmp / "slow_ffmpeg.bat"
                 slow.write_text(
                     "@echo off\r\n"
-                    'if "%~1"=="-version" (echo ffmpeg version 6.0& exit /b 0)\r\n'
+                    'if not "%~1"=="-version" goto slow\r\n'
+                    "echo ffmpeg version 6.0\r\n"
+                    "exit /b 0\r\n"
+                    ":slow\r\n"
                     "ping -n 120 127.0.0.1 >nul\r\n",
                     encoding="utf-8")
             else:

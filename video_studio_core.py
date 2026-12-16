@@ -1170,6 +1170,23 @@ def _known_fields(cls: Any, data: Dict[str, Any], skip: Tuple[str, ...] = ()) ->
     return {k: v for k, v in data.items() if k in allowed}
 
 
+def _remove_with_retry(path, attempts: int = 20, delay: float = 0.05) -> None:
+    """Remove a file that a just-killed child process may still hold open.
+
+    On Windows the handle outlives proc.wait() for a moment, so a plain unlink raises
+    WinError 32 and a cancelled export would raise instead of returning False.
+    """
+    for attempt in range(attempts):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                return
+            time.sleep(delay)
+        except OSError:
+            return
+
 class VideoStudioProject:
     def __init__(self, name: str = "Untitled Project", aspect_ratio: str = "16:9", fps: int = 30):
         self.name = name
@@ -2152,7 +2169,7 @@ class VideoStudioProject:
         for idx in range(total_frames):
             if cancel_check and cancel_check():
                 writer.release()
-                out_file.unlink(missing_ok=True)
+                _remove_with_retry(out_file)
                 return False
             writer.write(self._frame_for_export(idx, fps, scale, w, h))
             if progress_callback:
@@ -2211,14 +2228,14 @@ class VideoStudioProject:
                 proc.kill()
             rc = proc.wait()
         if cancelled:
-            out_file.unlink(missing_ok=True)
+            _remove_with_retry(out_file)
             err_log.close()
             return False
         if broken or rc != 0:
             err_log.seek(0)
             self.last_export_info["error"] = err_log.read().decode("utf-8", errors="replace")[-1500:] or f"ffmpeg exit {rc}"
             err_log.close()
-            out_file.unlink(missing_ok=True)
+            _remove_with_retry(out_file)
             return False
         err_log.close()
         self.last_export_info.update(audio="mixed" if mix else "none", encoder="h264_nvenc" if (use_gpu and nvenc) else "libx264")
@@ -2256,14 +2273,14 @@ class VideoStudioProject:
         except subprocess.TimeoutExpired:
             # A stuck FFmpeg must not hang the export thread forever.
             self.last_export_info["error"] = "audio_mix_timeout"
-            out_file.unlink(missing_ok=True)
+            _remove_with_retry(out_file)
             return False
         if cancel_check and cancel_check():
-            out_file.unlink(missing_ok=True)
+            _remove_with_retry(out_file)
             return False
         if res.returncode != 0:
             self.last_export_info["error"] = res.stderr.decode("utf-8", errors="replace")[-1500:]
-            out_file.unlink(missing_ok=True)
+            _remove_with_retry(out_file)
             return False
         self.last_export_info["audio"] = "mixed"
         if progress_callback:
