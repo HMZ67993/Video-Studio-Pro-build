@@ -21,7 +21,7 @@ FF = shutil.which("ffmpeg")
 
 class TestAutosave(unittest.TestCase):
     def test_dirty_autosave_recover_cycle(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             c = StudioAppController(custom_data_dir=Path(d))
             self.assertFalse(c.is_dirty())
             self.assertFalse(c.autosave_if_dirty())          # nothing to save yet
@@ -41,7 +41,7 @@ class TestAutosave(unittest.TestCase):
             self.assertFalse(c2.has_recovery())
 
     def test_corrupt_autosave_is_ignored(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             c = StudioAppController(custom_data_dir=Path(d))
             c.autosave_path().write_text("{broken", encoding="utf-8")
             self.assertFalse(c.has_recovery())
@@ -51,7 +51,7 @@ class TestAutosave(unittest.TestCase):
 class TestAudioPreview(unittest.TestCase):
     def test_temp_wav_cleanup_tolerates_windows_file_lock(self):
         # Regression for WinError 32: a media backend can keep a rendered WAV open.
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             target = Path(d) / "mix_locked.wav"
             target.write_bytes(b"wav")
             with patch.object(Path, "unlink", side_effect=PermissionError("file is in use")):
@@ -75,7 +75,7 @@ class TestAudioPreview(unittest.TestCase):
 
     @unittest.skipUnless(FF, "ffmpeg missing")
     def test_render_preview_wav_and_thumbnail(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             subprocess.run([FF, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=160x90:d=2:r=30", "-f", "lavfi", "-i", "sine=d=2", "-c:v", "libx264", "-c:a", "aac", "-shortest", f"{d}/v.mp4"], check=True)
             p = VideoStudioProject(name="t")
             for t in p.tracks:

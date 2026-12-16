@@ -89,14 +89,14 @@ class ExportBoundaryTests(unittest.TestCase):
         p = VideoStudioProject()
         for trk in p.tracks:
             trk.clips.clear()
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             out = Path(tmp) / "empty.mp4"
             self.assertFalse(p.export_project(str(out), "540p (Proxy)", 30, ffmpeg_path=FFMPEG))
             self.assertEqual(p.last_export_info["error"], "empty_timeline")
             self.assertFalse(out.exists(), "no file may be produced for an empty timeline")
 
     def test_single_frame_timeline_still_exports(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             tmp = Path(tmp)
             src = _video(tmp / "one.mp4", 1.0)
             p = VideoStudioProject()
@@ -119,17 +119,26 @@ class ExportBoundaryTests(unittest.TestCase):
         """A fake 'ffmpeg' that never returns must fail the audio-only export in bounded time."""
         import video_studio_core as core
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             tmp = Path(tmp)
-            slow = tmp / "slow_ffmpeg"
-            slow.write_text(
-                "#!/bin/sh\n"
-                'case "$1" in\n'
-                '  -version) echo "ffmpeg version 6.0"; exit 0;;\n'
-                "esac\n"
-                "exec sleep 120\n",
-                encoding="utf-8")
-            slow.chmod(0o755)
+            if os.name == "nt":
+                # Windows cannot execute a shebang script; use a batch shim instead.
+                slow = tmp / "slow_ffmpeg.bat"
+                slow.write_text(
+                    "@echo off\r\n"
+                    'if "%~1"=="-version" (echo ffmpeg version 6.0& exit /b 0)\r\n'
+                    "ping -n 120 127.0.0.1 >nul\r\n",
+                    encoding="utf-8")
+            else:
+                slow = tmp / "slow_ffmpeg"
+                slow.write_text(
+                    "#!/bin/sh\n"
+                    'case "$1" in\n'
+                    '  -version) echo "ffmpeg version 6.0"; exit 0;;\n'
+                    "esac\n"
+                    "exec sleep 120\n",
+                    encoding="utf-8")
+                slow.chmod(0o755)
             wav = tmp / "tone.wav"
             subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi",
                             "-i", "sine=frequency=440:duration=1", "-c:a", "pcm_s16le", str(wav)], check=True)
@@ -151,7 +160,7 @@ class ExportBoundaryTests(unittest.TestCase):
             self.assertLess(elapsed, 20.0, "the export must not block on a stuck FFmpeg")
 
     def test_cancelled_export_leaves_no_partial_file(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             tmp = Path(tmp)
             src = _video(tmp / "c.mp4", 1.0)
             p = VideoStudioProject()

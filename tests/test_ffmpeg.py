@@ -32,7 +32,7 @@ def fake_ffmpeg(dir_: Path) -> Path:
 
 class TestLocate(unittest.TestCase):
     def test_find_order_and_validation(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             d = Path(d)
             (d / "ffmpeg").mkdir()
             exe = fake_ffmpeg(d / "ffmpeg")
@@ -49,7 +49,7 @@ class TestLocate(unittest.TestCase):
             self.assertFalse(F.validate_ffmpeg(str(bad)))
 
     def test_extract_from_zip(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             d = Path(d)
             src = fake_ffmpeg(d)
             z = d / "x.zip"
@@ -64,7 +64,7 @@ class TestLocate(unittest.TestCase):
             self.assertTrue(Path(path).exists())
 
     def test_zip_without_ffmpeg(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             z = Path(d) / "x.zip"
             with zipfile.ZipFile(z, "w") as zf:
                 zf.writestr("readme.txt", "x")
@@ -72,7 +72,7 @@ class TestLocate(unittest.TestCase):
             self.assertFalse(ok)
 
     def test_download_rejects_http_and_bad_checksum(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             self.assertFalse(F.download_ffmpeg(Path(d), zip_url="http://x/y.zip", sha_url="https://x/y.sha")[0])
 
             class Resp:
@@ -131,7 +131,7 @@ class TestAudioGraph(unittest.TestCase):
 class TestRealMix(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         d = cls.tmp.name
         run = lambda *a: subprocess.run([FF, "-y", "-v", "error", *a], check=True)  # noqa: E731
         run("-f", "lavfi", "-i", "testsrc=s=160x90:d=2:r=30", "-f", "lavfi", "-i", "sine=f=440:d=2", "-c:v", "libx264", "-c:a", "aac", "-shortest", f"{d}/v.mp4")
