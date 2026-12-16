@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Microsoft Store package manifest for HMZ Video Studio Pro.
+
+  Placeholders that MUST be replaced with values from Partner Center before a Store submission:
+    Identity/@Name              the reserved product identity (Store ID name), e.g. "12345HMZBytes.HMZVideoStudioPro"
+    Identity/@Publisher         the Partner Center publisher ID, e.g. "CN=1A2B3C4D-...."
+    Identity/@PublisherDisplayName
+    Properties/PublisherDisplayName
+    Properties/DisplayName      shown in the Store listing
+  msix/build_msix.ps1 fills these from parameters or environment variables and refuses to produce a
+  "Store-ready" package while they are still placeholders; a structure-only package (for CI validation)
+  is still produced so the pipeline can be tested without the identity.
+
+  Capabilities: the app is a full-trust Win32 desktop app (Nuitka onefile). It needs runFullTrust and
+  nothing else: no internetClient is required for outbound HTTPS from a full-trust process, and the
+  app asks for no device capabilities (microphone recording uses the desktop audio stack, which the
+  full-trust process already has).
+-->
+<Package
+    xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap rescap">
+
+  <Identity
+      Name="HMZBytes.HMZVideoStudioPro"
+      Publisher="CN=HMZ-Bytes-Placeholder"
+      Version="1.0.0.0"
+      ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>HMZ Video Studio Pro</DisplayName>
+    <PublisherDisplayName>HMZ-Bytes</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>HMZ Video Studio Pro — offline video editor</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="ar" />
+    <Resource Language="en" />
+  </Resources>
+
+  <Applications>
+    <Application Id="HMZVideoStudioPro" Executable="HMZVideoStudioPro.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+          DisplayName="HMZ Video Studio Pro"
+          Description="Offline video editor with Arabic and English interfaces"
+          BackgroundColor="transparent"
+          Square150x150Logo="Assets\Square150x150Logo.png"
+          Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square71x71Logo="Assets\Square71x71Logo.png" Square310x310Logo="Assets\Square310x310Logo.png">
+          <uap:ShowNameOnTiles>
+            <uap:ShowOn Tile="square150x150Logo" />
+            <uap:ShowOn Tile="wide310x150Logo" />
+          </uap:ShowNameOnTiles>
+        </uap:DefaultTile>
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#0F1115" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

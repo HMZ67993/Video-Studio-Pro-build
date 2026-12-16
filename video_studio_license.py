@@ -1,0 +1,151 @@
+# -*- coding: utf-8 -*-
+"""Video Studio Pro's licence adapter.
+
+Everything here delegates to the shared `hmz_licensing` package. This file holds no licence
+logic of its own: no endpoint strings, no signature checks, no state format, no serial rules. It
+exists so the UI has one stable object to talk to, and so the app can keep its own wording for
+each state.
+
+What was removed in this rewrite, deliberately: the local serial verifier and its embedded key,
+the Update.json-era revocation/payment/release verifiers and their keys, the hand-rolled HMAC
+state file and its mirror, and every hard-coded endpoint. A serial is now only ever validated by
+the server, and a licence only ever comes from a signed grant.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import hmz_licensing as _lic
+from hmz_licensing import LicenseSnapshot, LicenseState
+
+import video_studio_licensing as app
+
+# Displayed numbers, taken from the policy rather than repeated: the cap is the entitlement's cap.
+FREE_OPERATIONS = app.FEATURES["export"].cap
+# Kept for the About text only. The reverify schedule itself is the grant's `reverify_after`, which
+# the server owns; a local constant must never decide when to call the server.
+REVERIFY_DAYS = 7
+
+# Status strings the UI already speaks (lic_msg_* keys in the i18n table).
+_STATE_STATUS = {
+    LicenseState.LICENSED: "ok",
+    LicenseState.OFFLINE_VALID: "ok",
+    LicenseState.UNLICENSED: "invalid",
+    LicenseState.LAPSED: "invalid",
+    LicenseState.INVALID: "invalid",
+    LicenseState.WRONG_PRODUCT: "product",
+    LicenseState.DEVICE_LIMIT: "device",
+    LicenseState.DEVICE_NOT_REGISTERED: "device",
+    LicenseState.REVOKED: "disabled",
+    LicenseState.REFUNDED: "disabled",
+    LicenseState.DISPUTED: "disabled",
+    LicenseState.SUBSCRIPTION_ENDED: "expired",
+    LicenseState.EXPIRED: "expired",
+    LicenseState.RATE_LIMITED: "rate_limited",
+    LicenseState.NETWORK_ERROR: "network_error",
+    LicenseState.SERVER_ERROR: "network_error",
+    LicenseState.MAINTENANCE: "maintenance",
+}
+
+
+def status_for(snapshot: LicenseSnapshot) -> str:
+    return _STATE_STATUS.get(snapshot.state, "invalid")
+
+
+class LicenseManager:
+    """The object the UI holds. Same method names the app already calls, new implementation."""
+
+    def __init__(self, custom_storage_dir: Optional[Path] = None, app_data_dir: Optional[Path] = None,
+                 log_exception=None, transport=None, clock=None):
+        self.custom_storage_dir = custom_storage_dir
+        base = Path(app_data_dir) if app_data_dir else (
+            Path(custom_storage_dir) if custom_storage_dir else Path.home() / ".hmz_video_studio")
+        app.configure(base, log_exception=log_exception, transport=transport, clock=clock)
+
+    # ---- identity ---------------------------------------------------------
+    @property
+    def dev_id(self) -> str:
+        return _lic.device_id()
+
+    @property
+    def state(self) -> Dict[str, Any]:
+        """Compatibility view for the few places that read the old dict. Read-only by intent."""
+        snap = _lic.status()
+        return {"license_key": app.masked_stored_serial(), "activated": snap.is_pro,
+                "license_type": snap.source or "trial"}
+
+    # ---- queries ----------------------------------------------------------
+    def is_activated(self) -> bool:
+        return _lic.pro_entitlement()
+
+    def license_summary(self) -> Dict[str, Any]:
+        return app.summary()
+
+    def remaining_free_operations(self) -> int:
+        remaining = app.remaining_exports()
+        return 999999 if remaining is None else int(remaining)
+
+    def can_perform_paid_operation(self) -> bool:
+        return app.can_export()
+
+    def consume_operation(self) -> bool:
+        return app.consume_export()
+
+    # ---- network ----------------------------------------------------------
+    def activate_key(self, raw_key: str) -> str:
+        return status_for(app.activate(raw_key))
+
+    def reverify_current_license(self) -> str:
+        return status_for(app.reverify())
+
+    def deactivate_current_device(self) -> str:
+        return status_for(app.deactivate_device())
+
+    # ---- server-owned data ------------------------------------------------
+    def fetch_server_metadata(self, timeout: float = 8.0) -> Dict[str, Any]:
+        """Payment options, the support link and the update check, for a worker thread.
+
+        One request per thing, and each failure is reported rather than raised: the dialog has a
+        loading state and must be able to leave it with a reason.
+        """
+        options = app.payment_options()
+        app.refresh_support_url()
+        app.refresh_update_interval()
+        check = app.check_updates()
+        return {
+            "purchase_catalog": {"ok": True, "options": app.cached_payment_options()},
+            "payment_info": {"ok": True, "options": app.cached_payment_options()},
+            "support_url": app.support_url(),
+            "payment_ok": bool(options),
+            "update_checked": True,
+            "update_manifest": check.manifest,
+            "update_state": check.state.value,
+            "update_version": check.version,
+            "update_error": check.error_code,
+        }
+
+    def apply_server_metadata(self, data: Any) -> None:
+        """Nothing is cached any more: the server is read when a dialog opens."""
+        return None
+
+    def get_cached_payment_info(self) -> Optional[Dict[str, Any]]:
+        """The last server answer. Never makes a request: safe on the UI thread."""
+        options = app.cached_payment_options()
+        return {"ok": True, "options": options} if options else None
+
+    def get_gumroad_checkout_url(self) -> str:
+        """From the last server answer, so a button's enabled state never blocks the UI thread."""
+        for option in app.cached_payment_options(include_manual=False):
+            if option.kind == "gumroad" and option.checkout_url:
+                return option.checkout_url
+        return ""
+
+    def update_check_hours(self, default: int = 6) -> int:
+        """The interval the server publishes, so no app hardcodes its own."""
+        return app.update_check_hours(default)
+
+    def get_support_url(self) -> str:
+        """The server's support link, or the buy page until the worker has read it."""
+        return app.support_url()
