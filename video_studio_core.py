@@ -1171,6 +1171,28 @@ def _known_fields(cls: Any, data: Dict[str, Any], skip: Tuple[str, ...] = ()) ->
     return {k: v for k, v in data.items() if k in allowed}
 
 
+def _run_ffmpeg(cmd, timeout):
+    """Run FFmpeg and return the CompletedProcess.
+
+    A .bat/.cmd wrapper on Windows is executed through cmd.exe, which re-parses the
+    command line and splits on ; & | < > ^ ( ). FFmpeg filter graphs are full of
+    semicolons, so those arguments have to be quoted here or cmd.exe tries to run
+    the second half of the graph as its own command.
+    """
+    flags = 0x08000000 if os.name == "nt" else 0
+    if os.name == "nt" and str(cmd[0]).lower().endswith((".bat", ".cmd")):
+        parts = []
+        for arg in cmd:
+            arg = str(arg)
+            if any(ch in arg for ch in ' \t;&|<>^()'):
+                parts.append('"' + arg.replace('"', '') + '"')
+            else:
+                parts.append(arg)
+        return subprocess.run(" ".join(parts), capture_output=True, timeout=timeout,
+                              creationflags=flags)
+    return subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=flags)
+
+
 def _remove_with_retry(path, attempts: int = 20, delay: float = 0.05) -> None:
     """Remove a file that a just-killed child process may still hold open.
 
@@ -2267,10 +2289,8 @@ class VideoStudioProject:
         codec = ["-c:a", "libmp3lame", "-b:a", "192k"] if out_file.suffix.lower() == ".mp3" else ["-c:a", "pcm_s16le"]
         cmd = [ffmpeg_path, "-y", "-hide_banner", "-loglevel", "error", "-nostdin", *mix["inputs"], "-filter_complex", mix["filter"],
                "-map", mix["label"], *codec, "-t", f"{duration_sec:.3f}", str(out_file)]
-        flags = 0x08000000 if os.name == "nt" else 0
         try:
-            res = subprocess.run(cmd, capture_output=True, creationflags=flags,
-                                 timeout=max(AUDIO_EXPORT_TIMEOUT_MIN, duration_sec * 8.0))
+            res = _run_ffmpeg(cmd, max(AUDIO_EXPORT_TIMEOUT_MIN, duration_sec * 8.0))
         except subprocess.TimeoutExpired:
             # A stuck FFmpeg must not hang the export thread forever.
             self.last_export_info["error"] = "audio_mix_timeout"
