@@ -84,10 +84,10 @@ def _try_unlink(path: Path) -> bool:
 
 
 try:  # ---------------------------------------------------------------- Qt part
-    from PyQt6.QtCore import QObject, QThread, QTimer, QUrl, pyqtSignal
+    from PySide6.QtCore import QObject, QThread, QTimer, QUrl, Signal
 
     class _RenderThread(QThread):
-        done = pyqtSignal(bool, str)
+        done = Signal(bool, str)
 
         def __init__(self, project: Any, ffmpeg: str, out: Path, signature: str):
             super().__init__()
@@ -115,7 +115,7 @@ try:  # ---------------------------------------------------------------- Qt part
     class PreviewAudio(QObject):
         """Plays the mixed project audio in sync with the playhead."""
 
-        status = pyqtSignal(str)  # "preparing" | "ready" | "none" | "unavailable"
+        status = Signal(str)  # "preparing" | "ready" | "none" | "unavailable"
 
         def __init__(self, get_project: Callable[[], Any], get_ffmpeg: Callable[[], Optional[str]], parent: Optional[QObject] = None):
             super().__init__(parent)
@@ -147,7 +147,7 @@ try:  # ---------------------------------------------------------------- Qt part
             if not self._available:
                 return False
             try:
-                from PyQt6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
+                from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
 
                 if not QMediaDevices.audioOutputs():
                     raise RuntimeError("no audio output device")
@@ -365,5 +365,5 @@ try:  # ---------------------------------------------------------------- Qt part
             self._player.setPosition(int(position_sec * 1000))
             self._player.play()
 
-except ImportError:  # pragma: no cover - PyQt6 missing (headless tests)
+except ImportError:  # pragma: no cover - PySide6 missing (headless tests)
     PreviewAudio = None  # type: ignore

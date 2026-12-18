@@ -5,7 +5,7 @@ HMZ Video Studio Pro — Interactive preview canvas and multi-track timeline wid
 Features: click-to-select on the preview (text/video), drag to move, corner-drag to scale,
 double-click to edit, right-click menus; timeline with multi-select, trim handles,
 drag between tracks, wheel scroll/zoom, adaptive ruler, and rich context menus for
-clips, track headers, the ruler and empty lanes. Requires PyQt6.
+clips, track headers, the ruler and empty lanes. Requires PySide6.
 """
 
 import json
@@ -17,9 +17,9 @@ from queue import Empty, Queue
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-from PyQt6.QtCore import QObject, QPoint, QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
-from PyQt6.QtWidgets import QInputDialog, QMenu, QScrollBar, QWidget
+from PySide6.QtCore import QObject, QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import QInputDialog, QMenu, QScrollBar, QWidget
 
 from video_studio_core import ANIM_IN_KEYS, ANIM_LOOP_KEYS, ANIM_OUT_KEYS, VideoStudioProject, close_reader_pool, generate_thumbnail, track_accepts
 from video_studio_i18n import tr, track_display_name
@@ -132,7 +132,7 @@ def build_clip_menu(host: Any, clip_id: str, parent: QWidget) -> Optional[QMenu]
 
 
 class _FrameBus(QObject):
-    frame_ready = pyqtSignal(object, int)  # (QImage, request token)
+    frame_ready = Signal(object, int)  # (QImage, request token)
 
 
 class _FrameWorker:
@@ -199,10 +199,10 @@ class _FrameWorker:
 
 
 class PreviewCanvasWidget(QWidget):
-    clip_selected = pyqtSignal(str)
-    edit_requested = pyqtSignal(str)
-    clip_moved = pyqtSignal(float, float)
-    clip_changed = pyqtSignal()
+    clip_selected = Signal(str)
+    edit_requested = Signal(str)
+    clip_moved = Signal(float, float)
+    clip_changed = Signal()
 
     HANDLE = 7.0
 
@@ -479,12 +479,12 @@ class ThumbnailCache:
 
 
 class MultiTrackTimelineWidget(QWidget):
-    thumbs_ready = pyqtSignal()
-    clip_selected = pyqtSignal(str)
-    clip_edit_requested = pyqtSignal(str)
-    playhead_changed = pyqtSignal(float)
-    timeline_modified = pyqtSignal()
-    zoom_changed = pyqtSignal(float)
+    thumbs_ready = Signal()
+    clip_selected = Signal(str)
+    clip_edit_requested = Signal(str)
+    playhead_changed = Signal(float)
+    timeline_modified = Signal()
+    zoom_changed = Signal(float)
 
     HEADER_WIDTH = 122
     RULER_HEIGHT = 24

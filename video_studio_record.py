@@ -5,13 +5,13 @@ import wave
 from pathlib import Path
 from typing import Optional
 
-from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtMultimedia import QAudioFormat, QAudioSource, QMediaDevices
 
 
 class MicRecorder(QObject):
-    failed = pyqtSignal(str)   # "no_device" | "no_data" | other error text
-    finished = pyqtSignal(str)  # path of the finished WAV
+    failed = Signal(str)   # "no_device" | "no_data" | other error text
+    finished = Signal(str)  # path of the finished WAV
 
     RATE = 44100
 

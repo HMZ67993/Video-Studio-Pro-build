@@ -74,7 +74,7 @@ jobs:
           $icon = @("--windows-icon-from-ico=icon.ico", "--include-data-files=icon.ico=icon.ico")
           python -m nuitka `
             --onefile `
-            --enable-plugin=pyqt6 `
+            --enable-plugin=pyside6 `
             --include-qt-plugins=sensible,multimedia `
             --windows-console-mode=disable `
             --output-dir=build `

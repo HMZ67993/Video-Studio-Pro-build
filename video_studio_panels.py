@@ -2,7 +2,7 @@
 """
 HMZ Video Studio Pro — Browser (7 sections) and Inspector (6 tabs) panels.
 Every visible string comes from video_studio_i18n (no hardcoded UI text).
-Requires PyQt6; imported lazily by video_studio.py only when PyQt6 is available.
+Requires PySide6; imported lazily by video_studio.py only when PySide6 is available.
 """
 
 import os
@@ -16,9 +16,9 @@ import datetime
 
 import json
 
-from PyQt6.QtCore import QMimeData, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QDrag, QIcon, QImage, QPixmap, QPainter, QPen, QBrush
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import QMimeData, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDrag, QIcon, QImage, QPixmap, QPainter, QPen, QBrush
+from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
     QFrame,
@@ -143,8 +143,8 @@ class _MediaList(QListWidget):
 class AIJobThread(QThread):
     """Runs the heavy part of an AI tool (or a model download) off the UI thread."""
 
-    progress = pyqtSignal(int)
-    finished_result = pyqtSignal(str, str, dict)
+    progress = Signal(int)
+    finished_result = Signal(str, str, dict)
 
     def __init__(self, plugin: Any, mode: str, clip: Any, params: Dict[str, Any]):
         super().__init__()
@@ -326,7 +326,7 @@ class SideTabs(QWidget):
     """Tab container with a slim vertical icon rail (CapCut style): every section is one click away, nothing hides
     behind scroll arrows, and the content gets the full panel height. Mimics the QTabWidget calls the code uses."""
 
-    currentChanged = pyqtSignal(int)
+    currentChanged = Signal(int)
 
     def __init__(self) -> None:
         super().__init__()

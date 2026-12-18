@@ -75,8 +75,8 @@ except Exception:
 MAX_CRASH_LOG_BYTES = 200 * 1024  # ~200 KB
 
 try:
-    from PyQt6.QtCore import QByteArray, QPointF, QRectF, Qt, QThread, QTimer, pyqtSignal
-    from PyQt6.QtGui import (
+    from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt, QThread, QTimer, Signal
+    from PySide6.QtGui import (
         QColor,
         QGuiApplication,
         QIcon,
@@ -90,8 +90,8 @@ try:
         QPixmap,
         QShortcut,
     )
-    from PyQt6.QtNetwork import QLocalServer, QLocalSocket
-    from PyQt6.QtWidgets import (
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    from PySide6.QtWidgets import (
         QApplication,
         QCheckBox,
         QComboBox,
@@ -123,9 +123,9 @@ try:
 
     from video_studio_home import HomeScreen
 
-    HAS_PYQT6 = True
+    HAS_QT = True
 except ImportError:
-    HAS_PYQT6 = False
+    HAS_QT = False
 
 # Kept here as lightweight constants so Home-screen drag/drop validation does not
 # need to import the entire editor panels/timeline stack during startup.
@@ -195,7 +195,7 @@ def install_exception_hooks(custom_dir: Optional[Path] = None) -> None:
 
     def _sys_hook(exc_type: Any, exc_value: Any, exc_tb: Any) -> None:
         log_file = write_crash_log(exc_type, exc_value, exc_tb, custom_dir)
-        if HAS_PYQT6 and QApplication.instance() is not None:
+        if HAS_QT and QApplication.instance() is not None:
             try:
                 QMessageBox.critical(
                     None,
@@ -635,7 +635,7 @@ class StudioAppController:
     def import_sticker_files(self, paths: List[str]) -> List[str]:
         return [Path(p).name for p in self.import_stickers(paths)]
 
-if HAS_PYQT6:
+if HAS_QT:
     _LIVE_QT_WORKERS: set[Any] = set()
 
     def _track_qt_worker(worker: Any) -> Any:
@@ -648,11 +648,11 @@ if HAS_PYQT6:
         return worker
 
     class ExportWorkerThread(QThread):
-        progress_changed = pyqtSignal(int)
+        progress_changed = Signal(int)
         # (frames per second actually achieved, seconds left). A percentage alone tells the user
         # nothing about whether a 4K export will take two minutes or two hours.
-        progress_detail = pyqtSignal(float, int)
-        export_finished = pyqtSignal(bool, str)
+        progress_detail = Signal(float, int)
+        export_finished = Signal(bool, str)
 
         def __init__(self, project: VideoStudioProject, output_path: str, resolution_label: str, fps: int,
                      quality: str = "balanced", use_gpu: bool = False, ffmpeg: Optional[str] = None):
@@ -702,7 +702,7 @@ if HAS_PYQT6:
             self.export_finished.emit(ok and not self._cancelled, self.output_path)
 
     class ProxyWorkerThread(QThread):
-        finished_result = pyqtSignal(str, str, str)  # clip id, proxy path, error
+        finished_result = Signal(str, str, str)  # clip id, proxy path, error
 
         def __init__(self, project: VideoStudioProject, clip_id: str, output_dir: Path, ffmpeg: Optional[str]):
             super().__init__()
@@ -725,8 +725,8 @@ if HAS_PYQT6:
 
 
     class StabilizationWorkerThread(QThread):
-        progress_changed = pyqtSignal(str, int)
-        finished_result = pyqtSignal(str, bool, str)
+        progress_changed = Signal(str, int)
+        finished_result = Signal(str, bool, str)
 
         def __init__(self, clip_id: str, source_path: str, cache_path: Path):
             super().__init__()
@@ -749,7 +749,7 @@ if HAS_PYQT6:
 
 
     class ProductCatalogWorkerThread(QThread):
-        finished_catalog = pyqtSignal(object, bool, str)
+        finished_catalog = Signal(object, bool, str)
 
         def __init__(self, products_url: str, cache_dir: Optional[Path], force: bool):
             super().__init__()
@@ -769,8 +769,8 @@ if HAS_PYQT6:
 
 
     class FfmpegDownloadThread(QThread):
-        progress_changed = pyqtSignal(int)
-        finished_ok = pyqtSignal(bool, str)
+        progress_changed = Signal(int)
+        finished_ok = Signal(bool, str)
 
         def __init__(self, data_dir: Path):
             super().__init__()
@@ -787,7 +787,7 @@ if HAS_PYQT6:
     class NetworkCheckWorkerThread(QThread):
         # None is emitted too, so dialogs waiting for the first download can
         # leave their loading state and explain the verification failure.
-        update_fetched = pyqtSignal(object)
+        update_fetched = Signal(object)
 
         def __init__(self, cache_dir: Path, license_mgr: LicenseManager, parent: Optional[QWidget] = None):
             super().__init__(parent)
@@ -802,7 +802,7 @@ if HAS_PYQT6:
             self.update_fetched.emit(data)
 
     class IntegrityWorkerThread(QThread):
-        done = pyqtSignal(str, list)
+        done = Signal(str, list)
 
         def run(self) -> None:
             try:
@@ -816,7 +816,7 @@ if HAS_PYQT6:
                 self.done.emit("skipped", [])
 
     class ReverifyWorkerThread(QThread):
-        done = pyqtSignal(str)
+        done = Signal(str)
 
         def __init__(self, mgr: LicenseManager):
             super().__init__()
@@ -1132,7 +1132,7 @@ if HAS_PYQT6:
             self.lbl_status.setText("⏳ " + tr("lic_checking", lang))
 
             class _Worker(QThread):
-                finished_with = pyqtSignal(str)
+                finished_with = Signal(str)
 
                 def run(inner) -> None:
                     try:
@@ -2774,10 +2774,16 @@ if HAS_PYQT6:
                 self.lbl_status.setText("⚠ " + tr("lic_msg_integrity", self.controller.lang))
 
         def _start_background_update_check(self) -> None:
-            url = self.controller.settings.data.get("update_url", DEFAULT_UPDATE_URL)
+            """Ask the licence server for the signed update document, off the UI thread.
+
+            There is no update URL in settings any more: the endpoint comes from the server's own
+            config document, and the worker asks the package. The old line read a settings key with
+            a module constant that no longer exists, so the timer raised NameError four seconds
+            after every launch and the update check never ran.
+            """
             if getattr(self, "_net_worker", None) is not None and self._net_worker.isRunning():
                 return
-            self._net_worker = NetworkCheckWorkerThread(url, get_app_data_dir(self.controller.custom_data_dir), self.controller.license_mgr)
+            self._net_worker = NetworkCheckWorkerThread(get_app_data_dir(self.controller.custom_data_dir), self.controller.license_mgr)
             _track_qt_worker(self._net_worker)
             self._net_worker.update_fetched.connect(self._on_update_json_received)
             self._net_worker.start()
@@ -2967,7 +2973,7 @@ def run_selftest(out_path: Optional[str]) -> int:
     def t_multimedia() -> None:
         # WARN-only: playback/recording will not work without it, but editing and export still do
         try:
-            from PyQt6.QtMultimedia import QAudioSource, QMediaPlayer  # noqa: F401
+            from PySide6.QtMultimedia import QAudioSource, QMediaPlayer  # noqa: F401
         except Exception as exc:
             lines.append(f"WARN multimedia: {type(exc).__name__}: {exc}")
 
@@ -2990,8 +2996,8 @@ def run_selftest(out_path: Optional[str]) -> int:
         probe.unlink()
 
     def t_qt() -> None:
-        if not HAS_PYQT6:
-            raise RuntimeError("PyQt6 missing in build")
+        if not HAS_QT:
+            raise RuntimeError("PySide6 missing in build")
         if not sys.platform.startswith("win"):  # on Windows use the real platform plugin that the EXE ships
             os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         app = QApplication.instance() or QApplication(sys.argv[:1])
@@ -3021,7 +3027,7 @@ def run_selftest(out_path: Optional[str]) -> int:
 def make_splash(pal: Dict[str, str], lang: str) -> Any:
     """Tiny painted splash shown while the editor window is being built (perceived start-up speed). Never raises."""
     try:
-        from PyQt6.QtGui import QFont, QLinearGradient
+        from PySide6.QtGui import QFont, QLinearGradient
 
         w, h = 460, 250
         pm = QPixmap(w, h)
@@ -3074,7 +3080,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     install_exception_hooks()
     files = [a for a in args if not a.startswith("-")]
 
-    if not HAS_PYQT6:
+    if not HAS_QT:
         controller = StudioAppController()
         for arg in files:
             controller.open_cli_file(arg)

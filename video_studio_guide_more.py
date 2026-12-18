@@ -309,8 +309,8 @@ SECTIONS_PART2: List[Dict[str, str]] = [
     _s(
         "support", "33. الدعم والتواصل والحقوق", "33. Support, Contact & Credits",
         "<p>من نافذة «عن البرنامج» يمكنك نسخ <b>رقم الجهاز</b> وفتح صفحة الدعم. عند طلب المساعدة أرسل: رقم الإصدار، وصف المشكلة وخطواتها، وملف <code>crash.log</code> مع الرقم المرجعي إن ظهر.</p>"
-        "<p>© HMZ-Bytes — جميع الحقوق محفوظة. يعتمد البرنامج على مكتبات مفتوحة المصدر (Qt/PyQt6، OpenCV، NumPy، Pillow، cryptography) وتخضع لتراخيصها.</p>",
+        "<p>© HMZ-Bytes — جميع الحقوق محفوظة. يعتمد البرنامج على مكتبات مفتوحة المصدر (Qt/PySide6، OpenCV، NumPy، Pillow، cryptography) وتخضع لتراخيصها.</p>",
         "<p>From the 'About' window you can copy your <b>Machine ID</b> and open the support page. When asking for help send: the version number, a description of the problem and its steps, and the <code>crash.log</code> file with the reference ID if one appeared.</p>"
-        "<p>© HMZ-Bytes — All rights reserved. The app relies on open-source libraries (Qt/PyQt6, OpenCV, NumPy, Pillow, cryptography) which are subject to their own licenses.</p>",
+        "<p>© HMZ-Bytes — All rights reserved. The app relies on open-source libraries (Qt/PySide6, OpenCV, NumPy, Pillow, cryptography) which are subject to their own licenses.</p>",
     ),
 ]

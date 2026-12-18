@@ -9,7 +9,7 @@ def test_ai_panel_imports_qinputdialog_used_by_whisper_and_tracking():
     imported_widgets = {
         alias.name
         for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "PyQt6.QtWidgets"
+        if isinstance(node, ast.ImportFrom) and node.module == "PySide6.QtWidgets"
         for alias in node.names
     }
     used_names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}

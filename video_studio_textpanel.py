@@ -2,15 +2,15 @@
 """
 HMZ Video Studio Pro — Text inspector tab: full control over a text clip's content and style
 (font, size, bold/italic/underline, alignment, spacing, fill, outline, shadow, glow, background box,
-reflection, flip/mirror, in/out animations, quick presets). Requires PyQt6.
+reflection, flip/mirror, in/out animations, quick presets). Requires PySide6.
 """
 
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QComboBox,
@@ -42,7 +42,7 @@ PRESETS: Dict[str, Dict[str, Any]] = {
 class ColorButton(QPushButton):
     """Swatch button that opens a color dialog; emits the new #RRGGBB value."""
 
-    color_picked = pyqtSignal(str)
+    color_picked = Signal(str)
 
     def __init__(self, title_provider: Callable[[], str]):
         super().__init__()

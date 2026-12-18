@@ -111,8 +111,8 @@ def mix_colors(c1: str, c2: str, t: float) -> str:
 
 def detect_system_mode() -> str:
     try:
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtGui import QGuiApplication
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
 
         app = QGuiApplication.instance()
         if app is not None and hasattr(app, "styleHints"):
@@ -157,8 +157,8 @@ def _icon_dir() -> Path:
 def checkmark_icon(color_hex: str) -> Optional[str]:
     """Render a 16x16 check-mark PNG (cached) for QCheckBox::indicator:checked. None if Qt is unavailable."""
     try:
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 
         d = _icon_dir()
         d.mkdir(parents=True, exist_ok=True)
@@ -545,7 +545,7 @@ def build_stylesheet(palette: Dict[str, str]) -> str:
 def apply_theme_to_app(app: Any, mode: str = "dark", accent_key: str = "cyan") -> Dict[str, str]:
     palette_dict = get_effective_palette(mode, accent_key)
     try:
-        from PyQt6.QtGui import QColor, QPalette
+        from PySide6.QtGui import QColor, QPalette
 
         qpal = QPalette()
         qpal.setColor(QPalette.ColorRole.Window, QColor(palette_dict["window_bg"]))

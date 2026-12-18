@@ -69,7 +69,7 @@ rem    Windows/Python 3.12 build. This prevents surprise major upgrades.
 echo.
 echo [3/9] Installing pinned application/build dependencies ...
 (
- echo PyQt6==6.12.0
+ echo PySide6==6.12.1
  echo cryptography==50.0.2
  echo opencv-python-headless==5.0.0.93
  echo numpy==2.5.4
@@ -199,7 +199,7 @@ if errorlevel 1 (
 
 "%PY%" -m nuitka ^
   --onefile ^
-  --enable-plugin=pyqt6 ^
+  --enable-plugin=pyside6 ^
   --include-qt-plugins=sensible,multimedia ^
   --windows-console-mode=disable ^
   --output-dir=build ^

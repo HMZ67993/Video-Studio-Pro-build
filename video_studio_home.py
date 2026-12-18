@@ -5,7 +5,7 @@ HMZ Video Studio Pro — Home / Start screen (`video_studio_home.py`)
 What the user sees first: quick actions (new / open / import), quick-start formats (16:9, 9:16, ...),
 recent projects as cards (with pin / remove / reveal), a "what's new" panel, quick links and a tip.
 Pure view: it never edits the project; it only emits signals that the main window handles.
-Every string comes from video_studio_i18n. Requires PyQt6 (imported only when PyQt6 is available).
+Every string comes from video_studio_i18n. Requires PySide6 (imported only when PySide6 is available).
 """
 
 import datetime
@@ -16,9 +16,9 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from PyQt6.QtCore import QRectF, QSize, QUrl, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PyQt6.QtWidgets import (
+from PySide6.QtCore import QRectF, QSize, QUrl, Qt, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -177,10 +177,10 @@ class ThumbWidget(QWidget):
 
 
 class ProjectCard(QFrame):
-    open_requested = pyqtSignal(str)
-    pin_requested = pyqtSignal(str)
-    reveal_requested = pyqtSignal(str)
-    remove_requested = pyqtSignal(str)
+    open_requested = Signal(str)
+    pin_requested = Signal(str)
+    reveal_requested = Signal(str)
+    remove_requested = Signal(str)
 
     def __init__(self, entry: Dict[str, Any], lang: str, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -260,19 +260,19 @@ def _aspect_icon(key: str, color_hex: str) -> QIcon:
 
 
 class HomeScreen(QWidget):
-    new_project = pyqtSignal(str)          # aspect ratio key
-    open_project_dialog = pyqtSignal()
-    import_media = pyqtSignal()
-    resume_editor = pyqtSignal()
-    open_recent = pyqtSignal(str)          # path
-    recover_requested = pyqtSignal()
-    discard_recovery_requested = pyqtSignal()
-    open_guide = pyqtSignal()
-    open_store = pyqtSignal()
-    open_about = pyqtSignal()
-    open_license = pyqtSignal()
-    toggle_language = pyqtSignal()
-    update_clicked = pyqtSignal(str)       # download url
+    new_project = Signal(str)          # aspect ratio key
+    open_project_dialog = Signal()
+    import_media = Signal()
+    resume_editor = Signal()
+    open_recent = Signal(str)          # path
+    recover_requested = Signal()
+    discard_recovery_requested = Signal()
+    open_guide = Signal()
+    open_store = Signal()
+    open_about = Signal()
+    open_license = Signal()
+    toggle_language = Signal()
+    update_clicked = Signal(str)       # download url
 
     def __init__(self, controller: Any, parent: Optional[QWidget] = None):
         super().__init__(parent)

@@ -11,7 +11,7 @@ PROJECT_ROOT = Path(os.path.abspath(__file__)).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from video_studio import (  # noqa: E402
-    HAS_PYQT6,
+    HAS_QT,
     MAX_CRASH_LOG_BYTES,
     StudioAppController,
     format_timecode_ltr,
@@ -79,9 +79,9 @@ class TestUISmoke(unittest.TestCase):
             self.assertEqual(handle_remove_integrations(custom_dir=tmp_dir), 0)
 
     def test_timeline_has_working_horizontal_scrollbar(self) -> None:
-        if not HAS_PYQT6:
-            self.skipTest("PyQt6 is not installed")
-        from PyQt6.QtWidgets import QApplication
+        if not HAS_QT:
+            self.skipTest("PySide6 is not installed")
+        from PySide6.QtWidgets import QApplication
         from video_studio_timeline import MultiTrackTimelineWidget
 
         app = QApplication.instance() or QApplication([])
