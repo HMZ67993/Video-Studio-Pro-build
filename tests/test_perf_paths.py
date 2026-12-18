@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from video_studio_core import (  # noqa: E402
     Keyframe, TimelineClip, VideoStudioProject, process_frame_effects, _VideoReaderPool, close_reader_pool,
+    parse_cube_lut,
 )
 
 
@@ -127,6 +128,64 @@ class ReaderPoolCacheTests(unittest.TestCase):
             self.assertIsNotNone(pool.read(path, 0.0))
             self.assertEqual(len(pool.frames), 0, "export mode must not pay for a cache copy per frame")
             pool.close()
+
+
+def _cube_file(path: Path, size: int = 9) -> Path:
+    lines = [f"LUT_3D_SIZE {size}"]
+    for b in range(size):
+        for g in range(size):
+            for r in range(size):
+                lines.append(f"{r / (size - 1):.6f} {g / (size - 1):.6f} {b / (size - 1):.6f}")
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+class LutCacheTests(unittest.TestCase):
+    """A .cube file used to be re-read and re-parsed on every rendered frame."""
+
+    def test_the_same_lut_is_parsed_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _cube_file(Path(tmp) / "grade.cube")
+            first = parse_cube_lut(str(path))
+            second = parse_cube_lut(str(path))
+            self.assertIsNotNone(first)
+            self.assertIs(first, second, "the parsed table must come from the cache, not a second parse")
+
+    def test_an_edited_lut_is_read_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _cube_file(Path(tmp) / "grade.cube")
+            first = parse_cube_lut(str(path))
+            _cube_file(path, size=17)          # different size -> different file length
+            second = parse_cube_lut(str(path))
+            self.assertIsNot(first, second, "an edited LUT must not be served from the cache")
+            self.assertEqual(second[0], 17)
+
+    def test_a_missing_lut_is_none_and_does_not_raise(self):
+        self.assertIsNone(parse_cube_lut("/nonexistent/none.cube"))
+
+
+class ExportTimingTests(unittest.TestCase):
+    """Composition time and encoding time are now recorded separately, so they can be improved."""
+
+    def test_composition_time_is_accumulated_per_frame(self):
+        project = VideoStudioProject()
+        project.render_composite_frame = lambda *a, **k: np.zeros((48, 64, 3), dtype=np.uint8)
+        project.last_export_info = {"frames": 0}
+        project._compose_seconds = 0.0
+        for idx in range(3):
+            project._frame_for_export(idx, 30, 1.0, 64, 48)
+        self.assertEqual(project.last_export_info["frames"], 3)
+        self.assertGreater(project._compose_seconds, 0.0)
+
+    def test_export_project_records_both_timings_even_when_it_fails(self):
+        project = VideoStudioProject()          # empty timeline: refuses, and must still report timings
+        with tempfile.TemporaryDirectory() as tmp:
+            out = str(Path(tmp) / "out.mp4")
+            self.assertFalse(project.export_project(output_path=out))
+            info = project.last_export_info
+            self.assertEqual(info["error"], "empty_timeline")
+            self.assertIn("compose_seconds", info)
+            self.assertIn("total_seconds", info)
 
 
 if __name__ == "__main__":

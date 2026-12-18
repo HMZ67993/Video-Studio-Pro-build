@@ -1,20 +1,20 @@
-# Runtime
-PyQt6>=6.5.0
-cryptography>=41.0.0
-# shared licence/update package: streaming download with redirect-chain checks
-requests>=2.31.0
+# Runtime. Pinned exactly: the same commit must produce the same EXE on every machine and in CI.
+# build.bat installs these with matching constraints, so a local build and the CI build agree.
+PyQt6==6.12.0
+cryptography==50.0.2
+requests==2.32.5
 # headless build: the regular opencv-python ships its own Qt plugins that can clash with PyQt6
-opencv-python-headless>=4.8.0
-numpy>=1.24.0
-Pillow>=10.0.0
+opencv-python-headless==5.0.0.93
+numpy==2.5.4
+Pillow==13.0.0
 # Arabic shaping fallback when Pillow has no raqm (used by the text engine)
-arabic-reshaper>=3.0.0
-python-bidi>=0.4.2
+arabic-reshaper==3.1.0
+python-bidi==0.6.12
 
 # Build (Nuitka, single-file EXE)
-nuitka>=2.4
-ordered-set>=4.1.0
-zstandard>=0.22.0
+nuitka==4.3.5
+ordered-set==4.1.0
+zstandard==0.25.0
 
 # Tests
-pytest>=7.4.0
+pytest==9.2.0

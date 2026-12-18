@@ -649,6 +649,9 @@ if HAS_PYQT6:
 
     class ExportWorkerThread(QThread):
         progress_changed = pyqtSignal(int)
+        # (frames per second actually achieved, seconds left). A percentage alone tells the user
+        # nothing about whether a 4K export will take two minutes or two hours.
+        progress_detail = pyqtSignal(float, int)
         export_finished = pyqtSignal(bool, str)
 
         def __init__(self, project: VideoStudioProject, output_path: str, resolution_label: str, fps: int,
@@ -668,12 +671,24 @@ if HAS_PYQT6:
             self._cancelled = True
 
         def run(self) -> None:
+            total_frames = max(1, int(self.project.total_duration() * self.fps))
+            started = time.monotonic()
+
+            def on_progress(percent: int) -> None:
+                self.progress_changed.emit(percent)
+                elapsed = time.monotonic() - started
+                done = max(1, int(total_frames * percent / 100))
+                rate = done / elapsed if elapsed > 0 else 0.0
+                remaining = max(0, total_frames - done)
+                eta = int(remaining / rate) if rate > 0 else 0
+                self.progress_detail.emit(round(rate, 1), eta)
+
             try:
                 ok = self.project.export_project(
                     output_path=self.output_path,
                     resolution_label=self.resolution_label,
                     fps=self.fps,
-                    progress_callback=lambda p: self.progress_changed.emit(p),
+                    progress_callback=on_progress,
                     cancel_check=lambda: self._cancelled,
                     quality=self.quality,
                     use_gpu=self.use_gpu,
@@ -2696,8 +2711,16 @@ if HAS_PYQT6:
             self._export_worker = ExportWorkerThread(self.controller.project, out_path, res_label, fps_val, quality, use_gpu, ffmpeg)
             _track_qt_worker(self._export_worker)
             self._export_worker.progress_changed.connect(self.progress_bar.setValue)
+            self._export_worker.progress_detail.connect(self._on_export_progress_detail)
             self._export_worker.export_finished.connect(self._on_export_finished)
             self._export_worker.start()
+
+        def _on_export_progress_detail(self, rate: float, eta_seconds: int) -> None:
+            """Show how fast the export is actually going, and how long is left."""
+            lang = self.controller.lang
+            minutes, seconds = divmod(max(0, int(eta_seconds)), 60)
+            self.lbl_status.setText(tr("export_progress_detail", lang, fps=f"{rate:.1f}",
+                                       eta=f"{minutes}:{seconds:02d}"))
 
         def _cancel_running_task(self) -> None:
             if self._export_worker is not None and self._export_worker.isRunning():

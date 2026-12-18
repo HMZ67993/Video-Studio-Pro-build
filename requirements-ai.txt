@@ -1,6 +1,8 @@
 # OPTIONAL - AI captions (Whisper) and person cutout (ONNX).
 # Not needed for the normal build. Adds hundreds of MB to the EXE and a lot of build time.
 # Used by GitHub Actions to create the separate downloadable Windows AI runtime bundle.
-faster-whisper>=1.0.3
-onnxruntime>=1.17.0
-huggingface-hub>=0.13,<1.0
+# Pinned exactly, and to Python 3.12 wheels, so the runtime ABI stays aligned with the EXE.
+faster-whisper==1.2.1
+ctranslate2==4.8.5
+onnxruntime==1.31.1
+huggingface-hub==0.36.2

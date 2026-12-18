@@ -9,7 +9,7 @@ from typing import Dict, Tuple
 
 APP_NAME_AR = "إتش إم زد فيديو ستوديو برو"
 APP_NAME_EN = "HMZ Video Studio Pro"
-APP_VERSION = "1.0"
+APP_VERSION = "1.1.0"
 
 TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "app_title": ("HMZ Video Studio Pro — استوديو المونتاج الاحترافي", "HMZ Video Studio Pro — Professional Video Editor"),
@@ -210,6 +210,7 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "track_lock": ("قفل", "Lock"),
     "status_ready": ("جاهز للعمل — المعالجة محلية 100%", "Ready — 100% Local Processing"),
     "status_rendering": ("جاري التصدير والمعالجة...", "Rendering & Exporting..."),
+    "export_progress_detail": ("{fps} إطار/ثانية — باقي حوالي {eta}", "{fps} fps — about {eta} left"),
     "btn_cancel_task": ("إلغاء العملية", "Cancel Task"),
     "lic_checking": ("جارٍ التحقق مع خادم التراخيص…", "Checking with the licence server…"),
     "trial_status_badge": ("التجربة المجانية: متبقي {n} عمليات تصدير", "Free Trial: {n} Exports Remaining"),
@@ -272,7 +273,7 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "about_version": ("الإصدار:", "Version:"),
     "about_support_btn": ("التواصل مع الدعم الفني", "Contact Technical Support"),
     "update_available_title": ("تحديث جديد متوفر!", "New Update Available!"),
-    "update_available_body": ("يتوفر الإصدار الجديد {ver}.\nالملاحظات: {notes}\nهل ترغب في فتح رابط التحميل؟", "Version {ver} is now available.\nNotes: {notes}\nWould you like to open the download page?"),
+    "update_available_body": ("يتوفر الإصدار الجديد {ver}.\nالملاحظات: {notes}\nالبرنامج يفحص التحديث وينزّل الملف فقط، ولا يثبّته بنفسه: هيفتحلك صفحة التحميل وتشغّل الملف بنفسك.\nهل ترغب في فتح رابط التحميل؟", "Version {ver} is now available.\nNotes: {notes}\nThe app checks for updates and downloads the file, but does not install it for you: it opens the download page and you run the file yourself.\nWould you like to open the download page?"),
     "blend_normal": ("عادي", "Normal"),
     "blend_multiply": ("ضرب (Multiply)", "Multiply"),
     "blend_screen": ("شاشة (Screen)", "Screen"),

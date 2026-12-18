@@ -1,4 +1,5 @@
 """Tests for activation/validation of the optional per-user AI runtime."""
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,7 +44,9 @@ def test_windows_build_explicitly_bundles_asyncio_for_lazy_ai_imports():
     assert "--include-module=ctypes.wintypes" in build_bat
     assert "from ctypes import wintypes" in source
     assert "import asyncio" in source
-    assert "huggingface-hub>=0.13,<1.0" in requirements
+    # Pinned exactly now (the build must be reproducible), still inside the 0.x range the runtime
+    # was tested against. The old assertion required the range string itself.
+    assert re.search(r"^huggingface-hub==0\.\d+\.\d+$", requirements, re.MULTILINE), requirements
 
 
 def test_ai_runtime_workflow_smoke_tests_optional_runtime_imports():

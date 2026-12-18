@@ -269,10 +269,34 @@ def evaluate_speed_curve(curve_name: str, normalized_pos: float, base_speed: flo
     return max(0.1, min(100.0, base_speed))
 
 
+# Parsed LUTs, keyed by (resolved path, mtime, size). The renderer asks for the same LUT on every
+# frame, and a 33^3 .cube file is 35,937 text lines: parsing it per frame was pure waste in the
+# export path. The key carries mtime and size so an edited file is re-read instead of being served
+# from the cache.
+_LUT_CACHE: Dict[Tuple[str, float, int], Optional[Tuple[int, np.ndarray]]] = {}
+_LUT_CACHE_LIMIT = 8
+
+
 def parse_cube_lut(cube_path: str) -> Optional[Tuple[int, np.ndarray]]:
     path = Path(cube_path)
-    if not path.exists():
+    try:
+        stat = path.stat()
+    except OSError:
         return None
+    try:
+        key: Tuple[str, float, int] = (str(path.resolve()), round(stat.st_mtime, 3), int(stat.st_size))
+    except OSError:
+        key = (str(path), round(stat.st_mtime, 3), int(stat.st_size))
+    if key in _LUT_CACHE:
+        return _LUT_CACHE[key]
+    parsed = _parse_cube_lut_uncached(path)
+    if len(_LUT_CACHE) >= _LUT_CACHE_LIMIT:
+        _LUT_CACHE.clear()          # tiny cache, and a LUT the user is done with is not worth keeping
+    _LUT_CACHE[key] = parsed
+    return parsed
+
+
+def _parse_cube_lut_uncached(path: Path) -> Optional[Tuple[int, np.ndarray]]:
     size = 0
     rows: List[List[float]] = []
     try:
@@ -1250,6 +1274,17 @@ class VideoStudioProject:
         self.fps = fps
         self.playhead_sec: float = 0.0
         self.schema_version: int = PROJECT_SCHEMA_VERSION
+        # Fields written by a newer build that this one does not understand. They are kept and
+        # written back verbatim, so opening a newer project here and saving it cannot silently
+        # delete what this build never knew about (see to_dict / load_from_json_string).
+        # Export timing, filled by export_project(): how much of the wall clock went into building
+        # frames in Python and how much into FFmpeg encoding them. The review asked for these two to
+        # be measured separately, because only one of them can be improved in this codebase.
+        self._compose_seconds: float = 0.0
+        self._unknown_fields: Dict[str, Any] = {}
+        self._unknown_track_fields: Dict[str, Dict[str, Any]] = {}
+        self._unknown_clip_fields: Dict[str, Dict[str, Any]] = {}
+        self._unknown_nested_fields: Dict[str, Dict[str, Dict[str, Any]]] = {}
         self.snapping_enabled: bool = True
         self.auto_ducking: bool = False
         self.ducking_amount_db: float = 12.0
@@ -2164,7 +2199,10 @@ class VideoStudioProject:
     ) -> bool:
         """Render the timeline. With FFmpeg: one pass H.264 + mixed AAC audio. Without: silent MP4 via OpenCV.
         Details of what happened are left in `self.last_export_info` (audio: mixed | none | skipped_no_ffmpeg)."""
-        self.last_export_info = {"audio": "none", "encoder": "", "error": ""}
+        self.last_export_info = {"audio": "none", "encoder": "", "error": "",
+                                 "compose_seconds": 0.0, "total_seconds": 0.0, "frames": 0}
+        self._compose_seconds = 0.0
+        export_started = time.monotonic()
         if not any(trk.clips for trk in self.tracks):
             # An empty timeline used to render five seconds of black and report success.
             self.last_export_info["error"] = "empty_timeline"
@@ -2192,12 +2230,17 @@ class VideoStudioProject:
         finally:
             pool.cache_enabled = cache_was_enabled
             close_reader_pool()
+            self.last_export_info["compose_seconds"] = round(self._compose_seconds, 3)
+            self.last_export_info["total_seconds"] = round(time.monotonic() - export_started, 3)
 
     # ---- helpers ----------------------------------------------------------------
     def _frame_for_export(self, idx: int, fps: int, scale: float, w: int, h: int) -> np.ndarray:
+        started = time.monotonic()
         frame = self.render_composite_frame(idx / float(fps), preview_scale=scale)
         if frame.shape[1] != w or frame.shape[0] != h:
             frame = cv2.resize(frame, (w, h))
+        self._compose_seconds += time.monotonic() - started
+        self.last_export_info["frames"] = self.last_export_info.get("frames", 0) + 1
         return np.ascontiguousarray(frame)
 
     def _export_gif(self, out_file: Path, fps: int, total_frames: int, progress_callback: Optional[Callable[[int], None]], cancel_check: Optional[Callable[[], bool]]) -> bool:
@@ -2342,8 +2385,16 @@ class VideoStudioProject:
         return out_file.exists()
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
-            SCHEMA_VERSION_KEY: PROJECT_SCHEMA_VERSION,
+        """The project as JSON-ready data.
+
+        A project loaded from a newer build keeps its own schema number and every field this build
+        did not understand, so saving it here is not a silent downgrade: the next build that opens
+        it still finds what it wrote.
+        """
+        data: Dict[str, Any] = {
+            # max(): a file written by a newer build is not relabelled as this build's schema,
+            # because that would tell the next reader it can ignore the extra fields.
+            SCHEMA_VERSION_KEY: max(PROJECT_SCHEMA_VERSION, int(self.schema_version or 0)),
             "name": self.name,
             "aspect_ratio": self.aspect_ratio,
             "fps": self.fps,
@@ -2352,20 +2403,82 @@ class VideoStudioProject:
             "auto_ducking": self.auto_ducking,
             "ducking_amount_db": self.ducking_amount_db,
             "markers": [asdict(m) for m in self.markers],
-            "tracks": [asdict(t) for t in self.tracks],
+            "tracks": [self._track_dict(t) for t in self.tracks],
         }
+        for key, value in self._unknown_fields.items():
+            data.setdefault(key, value)
+        return data
+
+    def _track_dict(self, track: "TimelineTrack") -> Dict[str, Any]:
+        out = asdict(track)
+        out["clips"] = [self._clip_dict(c) for c in track.clips]
+        out.update(self._unknown_track_fields.get(str(track.id), {}))
+        return out
+
+    def _clip_dict(self, clip: "TimelineClip") -> Dict[str, Any]:
+        out = asdict(clip)
+        for nested_name, extra in self._unknown_nested_fields.get(str(clip.id), {}).items():
+            if isinstance(out.get(nested_name), dict):
+                out[nested_name].update(extra)
+        out.update(self._unknown_clip_fields.get(str(clip.id), {}))
+        return out
 
     def to_json_string(self) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, indent=2)
 
     def save_project_file(self, file_path: str) -> None:
-        Path(file_path).write_text(self.to_json_string(), encoding="utf-8")
+        """Write the project atomically, keeping the previous version as a .bak.
+
+        Writing straight onto the target meant a crash, a full disk or a power cut mid-write left a
+        truncated .hvsp - and the project is the customer's own work. The bytes go to a temporary
+        file in the same directory, are flushed to the disk, and only then replace the target, so
+        anyone reading the file sees either the old project or the new one, never half of either.
+        """
+        target = Path(file_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = self.to_json_string()
+        tmp = target.with_name(target.name + ".tmp")
+        backup = target.with_name(target.name + ".bak")
+        try:
+            with open(tmp, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            if target.exists():
+                try:
+                    shutil.copy2(target, backup)
+                except OSError:
+                    pass          # the backup is a convenience; it must never block a save
+            os.replace(tmp, target)
+        except OSError:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+        if os.name != "nt":
+            # Durability of the rename itself. Not available on Windows, where the replace is
+            # journaled by NTFS and an open directory handle is not a thing.
+            try:
+                dir_fd = os.open(str(target.parent), os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
 
     def load_from_json_string(self, json_str: str, clear_history: bool = True) -> None:
         data = json.loads(json_str)
         if not isinstance(data, dict):
             raise ValueError("project file must contain a JSON object")
         self.schema_version = int(data.get(SCHEMA_VERSION_KEY, 1) or 1)
+        known_project = {SCHEMA_VERSION_KEY, "name", "aspect_ratio", "fps", "playhead_sec",
+                         "snapping_enabled", "auto_ducking", "ducking_amount_db", "markers", "tracks"}
+        self._unknown_fields = {k: v for k, v in data.items() if k not in known_project}
+        self._unknown_track_fields = {}
+        self._unknown_clip_fields = {}
+        self._unknown_nested_fields = {}
         self.name = data.get("name", "Untitled Project")
         self.aspect_ratio = data.get("aspect_ratio", "16:9")
         self.fps = int(data.get("fps", 30))
@@ -2379,6 +2492,10 @@ class VideoStudioProject:
             t_dict = dict(t_dict)
             clips_raw = t_dict.pop("clips", [])
             trk = TimelineTrack(**_known_fields(TimelineTrack, t_dict))
+            track_known = {f.name for f in fields(TimelineTrack)}
+            track_extra = {k: v for k, v in t_dict.items() if k not in track_known}
+            if track_extra:
+                self._unknown_track_fields[str(trk.id)] = track_extra
             for c_dict in clips_raw:
                 c_dict = dict(c_dict)
                 color_d = c_dict.pop("color", {}) or {}
@@ -2386,6 +2503,17 @@ class VideoStudioProject:
                 mask_d = c_dict.pop("mask", {}) or {}
                 text_d = c_dict.pop("text_style", {}) or {}
                 kfs_d = c_dict.pop("keyframes", {}) or {}
+                nested_keys = ("color", "chroma", "mask", "text_style", "keyframes")
+                clip_known = {f.name for f in fields(TimelineClip)}
+                clip_extra = {k: v for k, v in c_dict.items() if k not in clip_known and k not in nested_keys}
+                nested_extra: Dict[str, Dict[str, Any]] = {}
+                for nested_name, nested_raw, nested_cls in (
+                        ("color", color_d, ColorGradeSettings), ("chroma", chroma_d, ChromaKeySettings),
+                        ("mask", mask_d, MaskSettings), ("text_style", text_d, TextStyleSettings)):
+                    allowed = {f.name for f in fields(nested_cls)}
+                    extra = {k: v for k, v in (nested_raw or {}).items() if k not in allowed}
+                    if extra:
+                        nested_extra[nested_name] = extra
                 clip = TimelineClip(
                     **_known_fields(TimelineClip, c_dict, skip=("color", "chroma", "mask", "text_style", "keyframes")),
                     color=ColorGradeSettings(**_known_fields(ColorGradeSettings, color_d)),
@@ -2397,6 +2525,10 @@ class VideoStudioProject:
                         for prop, kf_list in kfs_d.items()
                     },
                 )
+                if clip_extra:
+                    self._unknown_clip_fields[str(clip.id)] = clip_extra
+                if nested_extra:
+                    self._unknown_nested_fields[str(clip.id)] = nested_extra
                 trk.clips.append(clip)
             loaded_tracks.append(trk)
         self.tracks = loaded_tracks
