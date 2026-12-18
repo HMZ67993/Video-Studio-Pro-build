@@ -160,6 +160,176 @@ _CACHE_MAX = 24
 _CACHE_LOCK = threading.Lock()  # preview thread, UI thread and export thread all render text
 
 
+
+# ---------------------------------------------------------------------------------------------
+# Per-glyph font fallback
+#
+# A text layer resolves one font per style. When that font lacks a glyph - a Latin word in an
+# Arabic-only display font, a currency sign, an emoji - Pillow draws the .notdef box and the line
+# comes out as tofu. The fix is to draw the line in runs: every character the primary font covers
+# stays on the primary font, and only the characters it lacks are drawn with a fallback font, at the
+# same size, on the same baseline, in the same order.
+#
+# Coverage is read from the font file's own cmap table, because that is the only answer that is
+# true: measuring a glyph's width cannot tell a real glyph from a notdef box. The parser handles the
+# two formats that cover essentially every font in use (4 and 12), and a font whose table cannot be
+# read is treated as covering everything, which keeps today's behaviour rather than guessing.
+# ---------------------------------------------------------------------------------------------
+
+_COVERAGE_LOCK = threading.Lock()
+_COVERAGE_CACHE: Dict[str, Any] = {}
+_FALLBACK_FONT_CACHE: Dict[Tuple[int, bool, bool, int], Any] = {}
+
+
+class _FontCoverage:
+    """Which code points a font file actually has glyphs for."""
+
+    def __init__(self, path: str, ranges: Optional[List[Tuple[int, int]]] = None):
+        self.path = path
+        self.ranges = ranges          # None means "unknown: assume it covers everything"
+
+    def covers(self, ch: str) -> bool:
+        if self.ranges is None:
+            return True
+        cp = ord(ch)
+        for lo, hi in self.ranges:
+            if lo <= cp <= hi:
+                return True
+        return False
+
+
+def _read_cmap_ranges(path: str) -> Optional[List[Tuple[int, int]]]:
+    """Code point ranges from a TrueType/OpenType cmap, or None when it cannot be read."""
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    try:
+        if len(data) < 12:
+            return None
+        num_tables = int.from_bytes(data[4:6], "big")
+        cmap_offset = None
+        for i in range(num_tables):
+            base = 12 + i * 16
+            tag = data[base:base + 4]
+            if tag == b"cmap":
+                cmap_offset = int.from_bytes(data[base + 8:base + 12], "big")
+                break
+        if cmap_offset is None or cmap_offset + 4 > len(data):
+            return None
+        n_subtables = int.from_bytes(data[cmap_offset + 2:cmap_offset + 4], "big")
+        best = None
+        for i in range(n_subtables):
+            rec = cmap_offset + 4 + i * 8
+            platform = int.from_bytes(data[rec:rec + 2], "big")
+            encoding = int.from_bytes(data[rec + 2:rec + 4], "big")
+            offset = int.from_bytes(data[rec + 4:rec + 8], "big")
+            sub = cmap_offset + offset
+            if sub + 2 > len(data):
+                continue
+            fmt = int.from_bytes(data[sub:sub + 2], "big")
+            score = {(3, 10): 5, (0, 6): 4, (3, 1): 3, (0, 4): 3, (0, 3): 2, (0, 1): 2}.get(
+                (platform, encoding), 1)
+            if fmt in (4, 12) and (best is None or score > best[0]):
+                best = (score, fmt, sub)
+        if best is None:
+            return None
+        _score, fmt, sub = best
+        ranges: List[Tuple[int, int]] = []
+        if fmt == 4:
+            seg_x2 = int.from_bytes(data[sub + 6:sub + 8], "big")
+            seg = seg_x2 // 2
+            ends = sub + 14
+            starts = ends + seg_x2 + 2
+            for i in range(seg):
+                end = int.from_bytes(data[ends + i * 2:ends + i * 2 + 2], "big")
+                start = int.from_bytes(data[starts + i * 2:starts + i * 2 + 2], "big")
+                if start == 0xFFFF:
+                    continue
+                if end >= start:
+                    ranges.append((start, end))
+        else:
+            n_groups = int.from_bytes(data[sub + 12:sub + 16], "big")
+            for i in range(n_groups):
+                rec = sub + 16 + i * 12
+                start = int.from_bytes(data[rec:rec + 4], "big")
+                end = int.from_bytes(data[rec + 4:rec + 8], "big")
+                if end >= start:
+                    ranges.append((start, end))
+        ranges.sort()
+        return ranges or None
+    except Exception:
+        return None
+
+
+def font_coverage(font: Any) -> _FontCoverage:
+    path = str(getattr(font, "path", "") or "")
+    if not path:
+        return _FontCoverage("", None)
+    with _COVERAGE_LOCK:
+        hit = _COVERAGE_CACHE.get(path)
+        if hit is not None:
+            return hit
+    coverage = _FontCoverage(path, _read_cmap_ranges(path))
+    with _COVERAGE_LOCK:
+        _COVERAGE_CACHE[path] = coverage
+    return coverage
+
+
+def _fallback_font_for(ch: str, size: int, bold: bool, italic: bool, primary: Any) -> Any:
+    """A font that actually has a glyph for `ch`, cached per character, size and style."""
+    key = (ord(ch), bool(bold), bool(italic), int(size))
+    with _COVERAGE_LOCK:
+        hit = _FALLBACK_FONT_CACHE.get(key)
+        if hit is not None:
+            return hit
+    chosen = primary
+    for family in _FALLBACK_FAMILIES:
+        try:
+            candidate = resolve_font(family, bold, italic, size)
+        except Exception:
+            continue
+        if font_coverage(candidate).covers(ch):
+            chosen = candidate
+            break
+    with _COVERAGE_LOCK:
+        if len(_FALLBACK_FONT_CACHE) > 512:
+            _FALLBACK_FONT_CACHE.clear()
+        _FALLBACK_FONT_CACHE[key] = chosen
+    return chosen
+
+
+def _text_runs(line: str, font: Any, size: int, bold: bool, italic: bool) -> List[Tuple[str, Any]]:
+    """Split a line into runs of characters sharing a font.
+
+    A line the primary font fully covers comes back as exactly one run, so the caller's drawing
+    path is byte-for-byte what it was before fallback existed.
+    """
+    coverage = font_coverage(font)
+    if all(coverage.covers(ch) for ch in line):
+        return [(line, font)]
+    # A mixed line has to be drawn left to right in VISUAL order, because each run is drawn
+    # separately and the renderer's bidi pass only sees one string at a time. Without this the
+    # Arabic would be drawn on the left of the Latin instead of the right.
+    if _HAS_RAQM and any("\u0600" <= ch <= "\u06ff" for ch in line):
+        try:
+            import arabic_reshaper  # type: ignore
+            from bidi.algorithm import get_display  # type: ignore
+
+            line = get_display(arabic_reshaper.reshape(line))
+        except Exception:
+            pass
+        coverage = font_coverage(font)
+    runs: List[Tuple[str, Any]] = []
+    for ch in line:
+        ch_font = font if coverage.covers(ch) else _fallback_font_for(ch, size, bold, italic, font)
+        if runs and runs[-1][1] is ch_font:
+            runs[-1] = (runs[-1][0] + ch, ch_font)
+        else:
+            runs.append((ch, ch_font))
+    return runs
+
+
 def render_text_layer(
     ts: Any,
     width: int,
@@ -198,8 +368,14 @@ def render_text_layer(
     has_arabic = any("\u0600" <= ch <= "\u06ff" for ch in text)
     use_spacing = abs(spacing) > 0.01 and not has_arabic  # per-character drawing would break Arabic joining
     widths: List[float] = []
+    line_runs: List[List[Tuple[str, Any]]] = []
     for ln in lines:
-        w_ln = probe.textlength(ln, font=font)
+        runs = _text_runs(ln, font, font_px, bool(_g(ts, "bold", True)), bool(_g(ts, "italic", False)))
+        line_runs.append(runs)
+        if len(runs) == 1:
+            w_ln = probe.textlength(ln, font=font)
+        else:
+            w_ln = sum(probe.textlength(run_text, font=run_font) for run_text, run_font in runs)
         if use_spacing:
             w_ln += spacing * max(0, len(ln) - 1)
         widths.append(w_ln)
@@ -239,8 +415,15 @@ def render_text_layer(
             for ch in ln:
                 td.text((x, y0), ch, font=font, fill=fill_rgb + (fill_a,), stroke_width=stroke_w, stroke_fill=stroke_rgb + (255,))
                 x += probe.textlength(ch, font=font) + spacing
-        else:
+        elif len(line_runs[i]) == 1:
             td.text((x0, y0), ln, font=font, fill=fill_rgb + (fill_a,), stroke_width=stroke_w, stroke_fill=stroke_rgb + (255,))
+        else:
+            # Mixed fonts in one line: advance by each run's own measured width, same baseline.
+            x = x0
+            for run_text, run_font in line_runs[i]:
+                td.text((x, y0), run_text, font=run_font, fill=fill_rgb + (fill_a,),
+                        stroke_width=stroke_w, stroke_fill=stroke_rgb + (255,))
+                x += probe.textlength(run_text, font=run_font)
         if bool(_g(ts, "underline", False)):
             uy = y0 + ascent + max(2, font_px // 12)
             td.line([(x0, uy), (x0 + lw, uy)], fill=fill_rgb + (fill_a,), width=max(1, font_px // 14))
