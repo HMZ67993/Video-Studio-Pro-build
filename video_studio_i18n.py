@@ -224,6 +224,7 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "subs_english": ("النص الإنجليزي", "English text"),
     "subs_arabic_hint": ("اكتب النص العربي هنا", "Type the Arabic line here"),
     "subs_english_hint": ("اكتب النص الإنجليزي هنا (اختياري)", "Type the English line here (optional)"),
+    "subs_style": ("نمط الترجمة", "Subtitle style"),
     "subs_cue_list": ("الترجمات في المشروع", "Cues in this project"),
     "subs_add": ("أضف عند مؤشر التشغيل", "Add at the playhead"),
     "subs_update": ("حدّث المحدد", "Update selected"),

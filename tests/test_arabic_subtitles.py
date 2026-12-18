@@ -232,3 +232,78 @@ class CueClipTests(unittest.TestCase):
         out = sub.export_cues_to_srt(clips)
         self.assertEqual(out.count("-->"), 1, out)
         self.assertIn("مرحبا\nHello", out)
+
+
+class StyleTests(unittest.TestCase):
+    """Named styles: a look a person can apply, not a wall of sliders."""
+
+    def setUp(self):
+        import video_studio_core as core
+        self.core = core
+        self.project = core.VideoStudioProject()
+
+    def test_the_styles_are_distinct_and_bilingual(self):
+        keys = [s.key for s in sub.STYLES]
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertGreaterEqual(len(keys), 4)
+        for item in sub.STYLES:
+            self.assertTrue(item.name_ar and item.name_en, item.key)
+            self.assertNotEqual(item.name_ar, item.name_en, item.key)
+            self.assertGreater(item.size_fraction, 0.0)
+            self.assertGreaterEqual(item.outline_fraction, 0.0)
+            self.assertTrue(item.color_hex.startswith("#") and len(item.color_hex) == 7, item.key)
+
+    def test_an_unknown_style_falls_back_to_the_first_instead_of_failing(self):
+        self.assertEqual(sub.subtitle_style("nope").key, sub.STYLES[0].key)
+
+    def test_a_style_reaches_the_clips_it_builds(self):
+        for item in sub.STYLES:
+            clips = sub.subtitle_clips(self.project, "مرحبا", "Hello", 0.0, 2.0, style_key=item.key)
+            self.assertEqual(len(clips), 2, item.key)
+            for clip in clips:
+                self.assertEqual(clip.ai_metadata["subtitle_style"], item.key)
+                self.assertEqual(clip.text_style.bg_enabled, item.background, item.key)
+                expected = max(0, int(round(clip.text_style.font_size * item.outline_fraction)))
+                self.assertEqual(clip.text_style.stroke_width, expected, item.key)
+
+    def test_the_box_styles_actually_draw_a_box_and_the_clean_ones_do_not(self):
+        """Measured on the layer's alpha: a black box over a black canvas is invisible in RGB."""
+        import numpy as np
+        from video_studio_text import render_text_layer
+
+        coverage = {}
+        for item in sub.STYLES:
+            clips = sub.subtitle_clips(self.project, "مرحبا", "Hello", 0.0, 2.0, style_key=item.key)
+            _bgr, alpha = render_text_layer(clips[0].text_style, 1920, 1080)
+            coverage[item.key] = int((alpha > 0.01).sum())
+            self.assertGreater(coverage[item.key], 200, item.key)
+        for item in sub.STYLES:
+            if item.background:
+                self.assertGreater(coverage[item.key], coverage["clean"] * 3,
+                                   f"{item.key} should cover far more area than text alone")
+
+    def test_restyling_keeps_the_words_the_timing_and_the_cue(self):
+        original = sub.subtitle_clips(self.project, "النص الأصلي", "Original text", 2.0, 3.0)
+        restyled = sub.restyle_clips(original, "bold", self.project)
+        self.assertEqual([c.text_style.text for c in restyled], [c.text_style.text for c in original])
+        self.assertEqual([c.timeline_start for c in restyled], [c.timeline_start for c in original])
+        self.assertEqual([c.duration for c in restyled], [c.duration for c in original])
+        self.assertEqual([c.ai_metadata[sub.CUE_KEY] for c in restyled],
+                         [c.ai_metadata[sub.CUE_KEY] for c in original])
+        self.assertTrue(all(c.ai_metadata["subtitle_style"] == "bold" for c in restyled))
+        self.assertNotEqual(restyled[0].text_style.font_size, original[0].text_style.font_size)
+
+    def test_the_safe_margin_is_honoured_for_every_style(self):
+        import numpy as np
+        for item in sub.STYLES:
+            clips = sub.subtitle_clips(self.project, "مرحبا بكم", "Welcome", 0.0, 2.0, style_key=item.key)
+            preview = self.core.VideoStudioProject()
+            for clip in clips:
+                next(t for t in preview.tracks if t.track_type == "text").clips.append(clip)
+            frame = preview.render_composite_frame(1.0, 1.0)
+            ys, xs = np.nonzero(frame.max(axis=2) > 40)
+            height, width = frame.shape[:2]
+            margin = max(sub.SIDE_MARGIN_FRACTION, item.safe_margin_fraction) * width
+            self.assertGreaterEqual(xs.min(), margin - 40, item.key)
+            self.assertLessEqual(xs.max(), width - margin + 40, item.key)
+            self.assertLess(ys.max(), height, item.key)

@@ -123,6 +123,35 @@ class SubtitlesDialogTests(unittest.TestCase):
         self.assertEqual(len([c for t in self.controller.project.tracks for c in t.clips]), before)
         dialog.close()
 
+    def test_the_style_combo_changes_the_preview_and_the_added_cue(self):
+        dialog = self._dialog()
+        combo = dialog.findChild(type(dialog.cmb_style), "SubtitleStyleCombo")
+        self.assertIsNotNone(combo)
+        dialog.txt_ar.setPlainText("نمط مختلف")
+        self.app.processEvents()
+        index = combo.findData("bold")
+        self.assertGreaterEqual(index, 0)
+        combo.setCurrentIndex(index)
+        self.app.processEvents()
+        dialog._add_cue()
+        self.app.processEvents()
+        clips = self._cue_clips()
+        self.assertTrue(clips)
+        self.assertTrue(all(c.ai_metadata.get("subtitle_style") == "bold" for c in clips))
+        dialog.close()
+
+    def test_selecting_a_cue_shows_the_style_it_already_uses(self):
+        dialog = self._dialog()
+        dialog.cmb_style.setCurrentIndex(dialog.cmb_style.findData("box"))
+        dialog.txt_ar.setPlainText("سطر بخلفية")
+        self.app.processEvents()
+        dialog._add_cue()
+        self.app.processEvents()
+        dialog.lst_cues.setCurrentRow(0)
+        self.app.processEvents()
+        self.assertEqual(dialog.cmb_style.currentData(), "box")
+        dialog.close()
+
     def test_the_info_line_reports_the_direction_and_the_line_count(self):
         dialog = self._dialog()
         dialog.txt_ar.setPlainText("افتح Settings ثم أغلق")

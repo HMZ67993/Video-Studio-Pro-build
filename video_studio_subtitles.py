@@ -306,6 +306,104 @@ def line_direction_note(text: str) -> str:
 
 
 # ---------------------------------------------------------------------------------------------
+# Named subtitle styles
+#
+# A style is a named set of the things a viewer actually notices: how big the text is, how heavy,
+# how thick the outline, whether it sits on a box, and how far it stays from the edges. Presets beat
+# a screen full of sliders for the same reason templates do: most people want it to look right, not
+# to design it. Applying one rewrites the look of a cue and leaves its words and timing alone.
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SubtitleStyle:
+    key: str
+    name_ar: str
+    name_en: str
+    size_fraction: float          # of the frame's short side
+    bold: bool
+    outline_fraction: float       # stroke width as a fraction of the font size
+    color_hex: str
+    background: bool
+    bg_hex: str = "#000000"
+    bg_opacity: int = 62
+    bg_padding_fraction: float = 0.35   # of the font size
+    safe_margin_fraction: float = 0.05  # of the frame width / bottom
+
+
+STYLES: Tuple[SubtitleStyle, ...] = (
+    SubtitleStyle("clean", "نظيف", "Clean", 0.045, True, 0.07, "#FFFFFF", False),
+    SubtitleStyle("box", "خلفية داكنة", "Dark box", 0.045, True, 0.05, "#FFFFFF", True),
+    SubtitleStyle("bold", "عريض بحدود", "Bold outline", 0.050, True, 0.11, "#FFFFFF", False),
+    SubtitleStyle("highlight", "تظليل أصفر", "Yellow highlight", 0.047, True, 0.09, "#FFD60A", False),
+    SubtitleStyle("broadcast", "بث تلفزيوني", "Broadcast", 0.043, True, 0.06, "#FFFFFF", True,
+                  bg_hex="#0D3B42", bg_opacity=88, bg_padding_fraction=0.45, safe_margin_fraction=0.06),
+    SubtitleStyle("minimal", "بسيط", "Minimal", 0.040, False, 0.00, "#FFFFFF", False,
+                  safe_margin_fraction=0.07),
+)
+
+
+def subtitle_style(key: str) -> SubtitleStyle:
+    for item in STYLES:
+        if item.key == key:
+            return item
+    return STYLES[0]
+
+
+def style_of(clips: Sequence["object"]) -> str:
+    """Best guess at which style a cue already uses, by comparing its size and box."""
+    for clip in clips:
+        meta = getattr(clip, "ai_metadata", {}) or {}
+        if meta.get("subtitle_style"):
+            return str(meta["subtitle_style"])
+    return STYLES[0].key
+
+
+def restyle_clips(clips: Sequence["object"], style_key: str, project=None) -> List["object"]:
+    """Rebuild the given cue clips in a new style, keeping their words, timing and cue id.
+
+    The clip objects are returned new rather than mutated: the caller puts them back on the track in
+    one undo step, so a style applied by mistake is one undo away.
+    """
+    from video_studio_core import ASPECT_RATIOS, TextStyleSettings, TimelineClip
+
+    chosen = subtitle_style(style_key)
+    rebuilt: List["object"] = []
+    for clip in clips:
+        meta = dict(getattr(clip, "ai_metadata", {}) or {})
+        base_w, base_h = ASPECT_RATIOS.get(
+            getattr(project, "aspect_ratio", "16:9") if project is not None else "16:9", (1920, 1080))
+        size = max(14, int(round(min(base_w, base_h) * chosen.size_fraction)))
+        text = clip.text_style.text
+        rebuilt.append(TimelineClip(
+            id=clip.id,
+            name=clip.name,
+            clip_type="text",
+            timeline_start=clip.timeline_start,
+            duration=clip.duration,
+            source_out=clip.source_out,
+            pos_x=clip.pos_x,
+            pos_y=clip.pos_y,
+            text_style=TextStyleSettings(
+                text=text,
+                font_family=clip.text_style.font_family,
+                font_size=size,
+                bold=chosen.bold,
+                align=clip.text_style.align,
+                text_color_hex=chosen.color_hex,
+                stroke_color_hex="#000000",
+                stroke_width=max(0, int(round(size * chosen.outline_fraction))),
+                bg_enabled=chosen.background,
+                bg_color_hex=chosen.bg_hex,
+                bg_opacity=chosen.bg_opacity,
+                bg_padding=chosen.bg_padding_fraction * size,
+            ),
+            ai_metadata={**meta, "subtitle_style": chosen.key},
+        ))
+    return rebuilt
+
+
+# ---------------------------------------------------------------------------------------------
 # Cue clips: what the module's decisions look like once they are on the timeline
 # ---------------------------------------------------------------------------------------------
 
@@ -351,8 +449,8 @@ def auto_max_width(base_w: int, font_size: int) -> int:
 
 
 def subtitle_clips(project, arabic: str, english: str, start: float, duration: float,
-                   primary: str = "ar", max_width: Optional[int] = None, color_hex: str = "#FFFFFF",
-                   cue_id: str = "") -> List["object"]:
+                   primary: str = "ar", max_width: Optional[int] = None, color_hex: str = "",
+                   cue_id: str = "", style_key: str = "clean") -> List["object"]:
     """Build the text clips for one bilingual cue, laid out as they will be burned in.
 
     One clip per language, because a clip carries a single alignment and Arabic needs the right
@@ -365,11 +463,13 @@ def subtitle_clips(project, arabic: str, english: str, start: float, duration: f
 
     cue = cue_id or uuid.uuid4().hex[:10]
     base_w, base_h = ASPECT_RATIOS.get(getattr(project, "aspect_ratio", "16:9"), (1920, 1080))
-    size = max(14, int(round(min(base_w, base_h) * SIZE_FRACTION)))
+    chosen = subtitle_style(style_key)
+    size = max(14, int(round(min(base_w, base_h) * chosen.size_fraction)))
+    color_hex = color_hex or chosen.color_hex
     if not max_width:
         max_width = auto_max_width(base_w, size)
     gap = base_h * GAP_FRACTION
-    bottom = base_h * (1.0 - BOTTOM_MARGIN_FRACTION)
+    bottom = base_h * (1.0 - max(BOTTOM_MARGIN_FRACTION, chosen.safe_margin_fraction))
 
     blocks = []
     for text, direction in ((arabic, "rtl"), (english, "ltr")):
@@ -379,11 +479,15 @@ def subtitle_clips(project, arabic: str, english: str, start: float, duration: f
         style = TextStyleSettings(
             text="\n".join(lines),
             font_size=size,
-            bold=True,
+            bold=chosen.bold,
             align="right" if direction == "rtl" else "left",
             text_color_hex=color_hex,
             stroke_color_hex="#000000",
-            stroke_width=max(2, size // 14),
+            stroke_width=max(0, int(round(size * chosen.outline_fraction))),
+            bg_enabled=chosen.background,
+            bg_color_hex=chosen.bg_hex,
+            bg_opacity=chosen.bg_opacity,
+            bg_padding=chosen.bg_padding_fraction * size,
         )
         # A column count is an estimate; the renderer is the truth. Narrow the wrap until the drawn
         # block fits between the margins, so a line can never run off the picture.
@@ -412,10 +516,11 @@ def subtitle_clips(project, arabic: str, english: str, start: float, duration: f
         height = (box[3] * 2.0) if box else size * len(block["lines"]) * 1.2
         centre_y = cursor - height / 2.0
         cursor -= height + gap
+        margin = max(SIDE_MARGIN_FRACTION, chosen.safe_margin_fraction)
         if block["direction"] == "rtl":
-            target_x = base_w * (1.0 - SIDE_MARGIN_FRACTION)
+            target_x = base_w * (1.0 - margin)
         else:
-            target_x = base_w * SIDE_MARGIN_FRACTION
+            target_x = base_w * margin
         if box:
             pos_x = target_x - (box[0] + box[2] if block["direction"] == "rtl" else box[0] - box[2])
             pos_y = centre_y - box[1]
@@ -432,7 +537,8 @@ def subtitle_clips(project, arabic: str, english: str, start: float, duration: f
             pos_y=round(pos_y, 2),
             text_style=block["style"],
             ai_metadata={CUE_KEY: cue, LANG_KEY: block["direction"],
-                         "subtitle_text": " ".join(block["lines"])},
+                         "subtitle_text": " ".join(block["lines"]),
+                         "subtitle_style": chosen.key},
         ))
     return clips
 

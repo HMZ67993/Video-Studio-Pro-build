@@ -377,6 +377,7 @@ def build_audio_mix(project: Any, ffmpeg: str, duration: float, first_input_inde
     music_labels: List[str] = []
     # Keep track metadata so only music beds are ducked; dialogue remains untouched.
     track_kind: Dict[str, str] = {}
+    label_by_clip: Dict[str, str] = {}
     for trk in project.tracks:
         for clip in trk.clips:
             track_kind[clip.id] = "voice" if clip.clip_type == "video" or any(x in trk.name.lower() for x in ("voice", "dialog", "speech", "حوار", "كلام")) else "music"
@@ -402,10 +403,44 @@ def build_audio_mix(project: Any, ffmpeg: str, duration: float, first_input_inde
             else:
                 chains.append(f"[{idx}:a]{clip_audio_chain(c)}[{label}]")
         labels.append(f"[{label}]")
+        label_by_clip[c.id] = f"[{label}]"
         (voice_labels if track_kind.get(c.id) == "voice" else music_labels).append(f"[{label}]")
         idx += 1
     if not labels:
         return None
+
+    # Audio transitions between clips on the same track. A clip that crossfades in over its
+    # predecessor is joined to it with acrossfade instead of being summed by amix: summing two
+    # overlapping clips makes the overlap louder, which is the opposite of a crossfade. The
+    # duration is the real overlap, capped by the clip's own transition length, so the fade is
+    # audible in the graph rather than assumed from a setting.
+    folded = 0
+    for trk in project.tracks:
+        ordered = [c for c in sorted(trk.clips, key=lambda c: c.timeline_start) if c.id in label_by_clip]
+        for previous, current in zip(ordered, ordered[1:]):
+            if str(getattr(current, "transition_in", "none")) != "crossfade":
+                continue
+            overlap = float(previous.timeline_end) - float(current.timeline_start)
+            if overlap <= 0.05:
+                continue
+            fade = min(overlap, max(0.05, float(getattr(current, "transition_duration", 0.5))))
+            if fade <= 0.05:
+                continue
+            left = label_by_clip[previous.id]
+            right = label_by_clip[current.id]
+            out = f"[hmzxf{folded}]"
+            chains.append(f"{left}{right}acrossfade=d={fade:.3f}:c1=tri:c2=tri{out}")
+            kind = track_kind.get(previous.id, "music")
+            bucket = voice_labels if kind == "voice" else music_labels
+            for coll in (labels, bucket):
+                while left in coll:
+                    coll.remove(left)
+                while right in coll:
+                    coll.remove(right)
+            labels.append(out)
+            bucket.append(out)
+            label_by_clip[current.id] = out
+            folded += 1
     if getattr(project, "auto_ducking", False) and voice_labels and music_labels:
         voice_key = "[hmzvoice]"
         if len(voice_labels) == 1:

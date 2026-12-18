@@ -141,6 +141,8 @@ STICKER_MIME = "application/x-hmz-sticker"
 from video_studio_channel import STORE, install_channel, updates_managed_externally
 from video_studio_subtitles import (
     CUE_KEY as subtitle_cue_key,
+    STYLES as subtitle_styles,
+    style_of as subtitle_style_of,
     cue_groups as subtitle_cue_groups,
     base_direction as subtitle_direction,
     subtitle_clips,
@@ -1328,6 +1330,14 @@ if HAS_QT:
             left.addWidget(QLabel(tr("subs_english", lang)))
             left.addWidget(self.txt_en)
 
+            self.cmb_style = QComboBox()
+            self.cmb_style.setObjectName("SubtitleStyleCombo")
+            for item in subtitle_styles:
+                self.cmb_style.addItem(item.name_ar if lang == "ar" else item.name_en, item.key)
+            self.cmb_style.currentIndexChanged.connect(self._refresh_preview)
+            left.addWidget(QLabel(tr("subs_style", lang)))
+            left.addWidget(self.cmb_style)
+
             self.lst_cues = QListWidget()
             self.lst_cues.setObjectName("SubtitleCueList")
             self.lst_cues.currentRowChanged.connect(self._on_cue_selected)
@@ -1402,6 +1412,13 @@ if HAS_QT:
             self.txt_en.setPlainText(en)
             self.txt_ar.blockSignals(False)
             self.txt_en.blockSignals(False)
+            cue_clips = [c for c in self._subtitle_clips()
+                         if (c.ai_metadata or {}).get(subtitle_cue_key) == self._cue_id]
+            index = self.cmb_style.findData(subtitle_style_of(cue_clips))
+            if index >= 0:
+                self.cmb_style.blockSignals(True)
+                self.cmb_style.setCurrentIndex(index)
+                self.cmb_style.blockSignals(False)
             self._refresh_preview()
 
         # ---- preview ------------------------------------------------------------------
@@ -1415,7 +1432,11 @@ if HAS_QT:
                     duration = max(c.duration for c in existing)
             return subtitle_clips(self.controller.project, self.txt_ar.toPlainText(),
                                   self.txt_en.toPlainText(), start, duration,
-                                  primary="ar", cue_id=self._cue_id or "preview"), start, duration
+                                  primary="ar", cue_id=self._cue_id or "preview",
+                                  style_key=self._style_key()), start, duration
+
+        def _style_key(self) -> str:
+            return str(self.cmb_style.currentData() or "clean")
 
         def _refresh_preview(self) -> None:
             lang = self.controller.lang
@@ -1473,7 +1494,7 @@ if HAS_QT:
             duration = max(c.duration for c in self._subtitle_clips()
                            if (c.ai_metadata or {}).get(subtitle_cue_key) == self._cue_id)
             clips = subtitle_clips(project, self.txt_ar.toPlainText(), self.txt_en.toPlainText(),
-                                   start, duration, cue_id=self._cue_id)
+                                   start, duration, cue_id=self._cue_id, style_key=self._style_key())
             with project.undo_group():
                 for track in project.tracks:
                     track.clips[:] = [c for c in track.clips
