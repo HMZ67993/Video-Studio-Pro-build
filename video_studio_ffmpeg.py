@@ -189,6 +189,88 @@ def _atempo_chain(speed: float) -> List[str]:
     return parts
 
 
+SPEED_CURVE_SEGMENTS = 16
+
+
+def _speed_curve_audio_graph(clip: Any, input_index: int, label: str, seeked: bool) -> str:
+    """Audio that follows the picture's speed curve, as a labelled subgraph.
+
+    The picture reads each frame from `source_in + t * speed(t)`, so the audio has to be warped the
+    same way. FFmpeg's atempo is constant per instance, so the clip is cut into slices whose tempo
+    matches the curve over that slice and the slices are concatenated back together. With a constant
+    speed the caller never reaches this function, so an ordinary clip's chain is unchanged.
+    """
+    from video_studio_core import evaluate_speed_curve
+
+    src_in = max(0.0, float(clip.source_in))
+    dur = max(0.05, float(clip.duration))
+    base = float(getattr(clip, "speed", 1.0) or 1.0)
+    curve = str(getattr(clip, "speed_curve", "constant") or "constant")
+    n = max(2, int(SPEED_CURVE_SEGMENTS))
+    pieces: List[str] = []
+    labels: List[str] = []
+    for i in range(n):
+        t0 = dur * i / n
+        t1 = dur * (i + 1) / n
+        s0 = src_in + t0 * evaluate_speed_curve(curve, i / n, base)
+        s1 = src_in + t1 * evaluate_speed_curve(curve, (i + 1) / n, base)
+        span = max(1e-3, s1 - s0)
+        out_len = max(1e-3, t1 - t0)
+        start = s0 - src_in if seeked else s0
+        end = s1 - src_in if seeked else s1
+        seg = f"[{input_index}:a]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
+        seg += f"atrim=start={start:.4f}:end={end:.4f},asetpts=PTS-STARTPTS,"
+        seg += ",".join(_atempo_chain(span / out_len))
+        seg += f",atrim=end={out_len:.4f},asetpts=PTS-STARTPTS[s{i}]"
+        pieces.append(seg)
+        labels.append(f"[s{i}]")
+    tail = _post_speed_chain(clip, dur)
+    pieces.append("".join(labels) + f"concat=n={n}:v=0:a=1" + tail + f"[{label}]")
+    return ";".join(pieces)
+
+
+def _post_speed_chain(clip: Any, dur: float) -> str:
+    """Pitch, volume automation and fades - everything that applies after the time warp."""
+    f: List[str] = []
+    semis = float(getattr(clip, "pitch_semitones", 0.0) or 0.0)
+    if abs(semis) > 0.1:
+        factor = 2.0 ** (semis / 12.0)
+        f += [f"asetrate={SAMPLE_RATE * factor:.2f}", f"aresample={SAMPLE_RATE}", *_atempo_chain(1.0 / factor)]
+    volume_kfs = getattr(clip, "keyframes", {}).get("volume_db", [])
+    if volume_kfs:
+        ordered = sorted(volume_kfs, key=lambda k: k.time_offset)
+        expr = f"{float(ordered[-1].value):.4f}"
+        for left, right in reversed(list(zip(ordered[:-1], ordered[1:]))):
+            span = max(1e-6, float(right.time_offset) - float(left.time_offset))
+            interp = (f"({float(left.value):.4f}+({float(right.value)-float(left.value):.4f})"
+                      f"*(t-{float(left.time_offset):.4f})/{span:.4f})")
+            expr = f"if(lt(t,{float(right.time_offset):.4f}),{interp},{expr})"
+        if float(ordered[0].time_offset) > 0:
+            expr = f"if(lt(t,{float(ordered[0].time_offset):.4f}),{float(ordered[0].value):.4f},{expr})"
+        f.append(f"volume='pow(10,({expr})/20)':eval=frame")
+    elif abs(float(getattr(clip, "volume_db", 0.0))) > 0.05:
+        f.append(f"volume={float(clip.volume_db):.2f}dB")
+    if float(getattr(clip, "fade_in", 0.0)) > 0.02:
+        f.append(f"afade=t=in:st=0:d={min(float(clip.fade_in), dur):.3f}")
+    if float(getattr(clip, "fade_out", 0.0)) > 0.02:
+        d = min(float(clip.fade_out), dur)
+        f.append(f"afade=t=out:st={max(0.0, dur - d):.3f}:d={d:.3f}")
+    return ("," + ",".join(f)) if f else ""
+
+
+def uses_speed_curve(clip: Any) -> bool:
+    """True when this clip's audio has to follow a speed curve rather than a constant speed."""
+    curve = str(getattr(clip, "speed_curve", "constant") or "constant")
+    if curve in ("", "constant"):
+        return False
+    try:
+        from video_studio_core import SPEED_CURVE_PRESETS
+
+        return curve in SPEED_CURVE_PRESETS
+    except Exception:
+        return False
+
+
 def clip_audio_chain(clip: Any, seeked: bool = False) -> str:
     """Filter chain (without input/output labels) that turns a clip's source audio into its timeline audio,
     starting at t=0 of the clip. Everything is expressed in the clip's own timeline duration.
@@ -309,10 +391,16 @@ def build_audio_mix(project: Any, ffmpeg: str, duration: float, first_input_inde
             clip_in = max(0.0, float(c.source_in))
             clip_len = max(0.05, float(c.source_out) - clip_in)
             inputs += ["-ss", f"{clip_in:.4f}", "-t", f"{clip_len:.4f}", "-i", c.source_path]
-            chains.append(f"[{idx}:a]{clip_audio_chain(c, seeked=True)}[{label}]")
+            if uses_speed_curve(c):
+                chains.append(_speed_curve_audio_graph(c, idx, label, seeked=True))
+            else:
+                chains.append(f"[{idx}:a]{clip_audio_chain(c, seeked=True)}[{label}]")
         else:
             inputs += ["-i", c.source_path]
-            chains.append(f"[{idx}:a]{clip_audio_chain(c)}[{label}]")
+            if uses_speed_curve(c):
+                chains.append(_speed_curve_audio_graph(c, idx, label, seeked=False))
+            else:
+                chains.append(f"[{idx}:a]{clip_audio_chain(c)}[{label}]")
         labels.append(f"[{label}]")
         (voice_labels if track_kind.get(c.id) == "voice" else music_labels).append(f"[{label}]")
         idx += 1
