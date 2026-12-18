@@ -139,6 +139,12 @@ STICKER_MIME = "application/x-hmz-sticker"
 
 
 from video_studio_channel import STORE, install_channel, updates_managed_externally
+from video_studio_social import (
+    aspect_mismatch as social_aspect_mismatch,
+    human_size,
+    preset as social_preset,
+    presets as social_presets,
+)
 
 
 def get_app_data_dir(custom_dir: Optional[Path] = None) -> Path:
@@ -1465,6 +1471,15 @@ if HAS_QT:
             path_row.addWidget(btn_browse)
             form.addRow(tr("export_output_path", lang), path_row)
 
+            # Platform presets first: most people know where the video is going, not what CRF means.
+            self.cmb_preset = QComboBox()
+            self.cmb_preset.setObjectName("ExportPresetCombo")
+            self.cmb_preset.addItem(tr("export_preset_custom", lang), "")
+            for item in social_presets():
+                self.cmb_preset.addItem(item.label_ar if lang == "ar" else item.label_en, item.key)
+            self.cmb_preset.currentIndexChanged.connect(self._on_preset_changed)
+            form.addRow(tr("export_preset", lang), self.cmb_preset)
+
             self.cmb_res = QComboBox()
             for r_label in RESOLUTION_PRESETS:
                 self.cmb_res.addItem(r_label)
@@ -1491,10 +1506,49 @@ if HAS_QT:
             form.addRow("", self.chk_gpu)
             layout.addLayout(form)
 
+            self.lbl_preset_hint = QLabel("")
+            self.lbl_preset_hint.setObjectName("ExportPresetHint")
+            self.lbl_preset_hint.setWordWrap(True)
+            layout.addWidget(self.lbl_preset_hint)
+            self._on_preset_changed()
+
             btn_start = QPushButton(tr("btn_start_export", lang))
             btn_start.setObjectName("AccentButton")
             btn_start.clicked.connect(self.accept)
             layout.addWidget(btn_start)
+
+        def _on_preset_changed(self, *_args) -> None:
+            """Apply the chosen platform's shape, and say what it will and will not do."""
+            lang = self.controller.lang
+            key = str(self.cmb_preset.currentData() or "")
+            target = social_preset(key) if key else None
+            if target is None:
+                self.lbl_preset_hint.setText("")
+                return
+            idx = self.cmb_res.findText(target.resolution_label)
+            if idx >= 0:
+                self.cmb_res.setCurrentIndex(idx)
+            fps_idx = self.cmb_fps.findText(str(target.fps))
+            if fps_idx >= 0:
+                self.cmb_fps.setCurrentIndex(fps_idx)
+            q_idx = self.cmb_quality.findData(target.quality)
+            if q_idx >= 0:
+                self.cmb_quality.setCurrentIndex(q_idx)
+
+            duration = 0.0
+            try:
+                duration = float(self.controller.project.total_duration())
+            except Exception:
+                duration = 0.0
+            size = human_size(target.expected_size_mb(duration))
+            parts = [tr("export_preset_hint", lang, size=size)]
+            if social_aspect_mismatch(self.controller.project.aspect_ratio, target):
+                parts.append(tr("export_preset_aspect", lang, aspect=target.aspect,
+                                current=self.controller.project.aspect_ratio))
+            if target.over_length(duration):
+                parts.append(tr("export_preset_long", lang, limit=target.max_duration_s,
+                                duration=int(duration)))
+            self.lbl_preset_hint.setText(" ".join(parts))
 
         def _browse_output(self) -> None:
             file_path, _ = QFileDialog.getSaveFileName(
