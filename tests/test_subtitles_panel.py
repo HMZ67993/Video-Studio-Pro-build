@@ -152,6 +152,57 @@ class SubtitlesDialogTests(unittest.TestCase):
         self.assertEqual(dialog.cmb_style.currentData(), "box")
         dialog.close()
 
+    def _make_cue_with_source(self, dialog, source):
+        dialog.txt_ar.setPlainText("هاذا النص لاكن")
+        self.app.processEvents()
+        dialog._add_cue()
+        self.app.processEvents()
+        for clip in self._cue_clips():
+            clip.ai_metadata["subtitle_source"] = source
+        dialog.lst_cues.setCurrentRow(0)
+        self.app.processEvents()
+
+    def test_the_correction_button_is_off_for_text_a_person_typed(self):
+        dialog = self._dialog()
+        self._make_cue_with_source(dialog, "typed")
+        self.assertFalse(dialog.btn_fix.isEnabled())
+        dialog.close()
+
+    def test_the_correction_button_is_on_for_a_transcript(self):
+        dialog = self._dialog()
+        self._make_cue_with_source(dialog, "transcription")
+        self.assertTrue(dialog.btn_fix.isEnabled())
+        dialog.close()
+
+    def test_accepting_a_suggestion_changes_the_field_and_not_the_project(self):
+        from PySide6.QtWidgets import QDialog
+        dialog = self._dialog()
+        self._make_cue_with_source(dialog, "transcription")
+        before = [c.text_style.text for c in self._cue_clips()]
+        opened = {}
+
+        class _AutoAccept:
+            def __init__(self, *a, **k):
+                opened["items"] = a[1] if len(a) > 1 else k.get("items")
+
+            def exec(self):
+                return QDialog.DialogCode.Accepted
+
+            def accepted_by_field(self):
+                return {"ar": [s for f, s in opened["items"] if f == "ar"]}
+
+        original = vs.SuggestionsDialog
+        vs.SuggestionsDialog = _AutoAccept
+        try:
+            dialog._review_text()
+            self.app.processEvents()
+        finally:
+            vs.SuggestionsDialog = original
+        self.assertIn("هذا النص لكن", dialog.txt_ar.toPlainText())
+        self.assertEqual([c.text_style.text for c in self._cue_clips()], before,
+                         "nothing reaches the timeline until the user updates the cue")
+        dialog.close()
+
     def test_the_info_line_reports_the_direction_and_the_line_count(self):
         dialog = self._dialog()
         dialog.txt_ar.setPlainText("افتح Settings ثم أغلق")

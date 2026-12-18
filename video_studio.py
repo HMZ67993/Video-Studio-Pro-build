@@ -139,6 +139,12 @@ STICKER_MIME = "application/x-hmz-sticker"
 
 
 from video_studio_channel import STORE, install_channel, updates_managed_externally
+from video_studio_textfix import (
+    SOURCE_KEY as transcript_source_key,
+    TRANSCRIBED as transcript_flag,
+    apply_suggestions as apply_textfix,
+    suggest_for_transcript,
+)
 from video_studio_subtitles import (
     CUE_KEY as subtitle_cue_key,
     STYLES as subtitle_styles,
@@ -1295,6 +1301,52 @@ if HAS_QT:
                 else:
                     QMessageBox.information(self, "HMZ", "لا يوجد رابط شراء منشور لهذا التطبيق على السيرفر." if self.controller.lang == "ar" else "No purchase URL is currently published for this application.")
 
+    class SuggestionsDialog(QDialog):
+        """Original and proposal side by side, one tick per change, nothing applied by itself.
+
+        The list is deliberately short: a proposal the rules were unsure about is not shown at all,
+        because a long list of maybes teaches people to ignore the whole feature.
+        """
+
+        def __init__(self, parent: QWidget, items: List[tuple], lang: str):
+            super().__init__(parent)
+            self.setWindowTitle(tr("fix_dialog_title", lang))
+            self.resize(640, 380)
+            self.items = items
+            self.checks: List[QCheckBox] = []
+            layout = QVBoxLayout(self)
+            layout.addWidget(QLabel(tr("fix_dialog_hint", lang)))
+            self.list_host = QWidget()
+            self.form = QFormLayout(self.list_host)
+            for _field, suggestion in items:
+                box = QCheckBox()
+                box.setChecked(True)
+                before = suggestion.before if suggestion.before else tr("fix_empty", lang)
+                after = suggestion.after if suggestion.after else tr("fix_empty", lang)
+                reason = suggestion.reason_ar if lang == "ar" else suggestion.reason_en
+                box.setText(f"{before}  →  {after}")
+                box.setToolTip(reason)
+                self.form.addRow(f"{reason}", box)
+                self.checks.append(box)
+            layout.addWidget(self.list_host, 1)
+            buttons = QHBoxLayout()
+            buttons.addStretch(1)
+            self.btn_none = QPushButton(tr("fix_accept_none", lang))
+            self.btn_none.clicked.connect(self.reject)
+            self.btn_some = QPushButton(tr("fix_accept_some", lang))
+            self.btn_some.setObjectName("AcceptSuggestions")
+            self.btn_some.clicked.connect(self.accept)
+            buttons.addWidget(self.btn_none)
+            buttons.addWidget(self.btn_some)
+            layout.addLayout(buttons)
+
+        def accepted_by_field(self) -> Dict[str, List[Any]]:
+            out: Dict[str, List[Any]] = {}
+            for index, (field, suggestion) in enumerate(self.items):
+                if index < len(self.checks) and self.checks[index].isChecked():
+                    out.setdefault(field, []).append(suggestion)
+            return out
+
     class SubtitlesDialog(QDialog):
         """Write a bilingual cue and see it as it will burn in.
 
@@ -1351,9 +1403,14 @@ if HAS_QT:
             self.btn_update = QPushButton(tr("subs_update", lang))
             self.btn_update.setObjectName("SubtitleUpdate")
             self.btn_update.clicked.connect(self._update_cue)
+            self.btn_fix = QPushButton(tr("subs_check_text", lang))
+            self.btn_fix.setObjectName("SubtitleFixButton")
+            self.btn_fix.clicked.connect(self._review_text)
+            self.btn_fix.setEnabled(False)
+            self.btn_fix.setToolTip(tr("subs_check_text_hint", lang))
             self.btn_delete = QPushButton(tr("subs_delete", lang))
             self.btn_delete.clicked.connect(self._delete_cue)
-            for btn in (self.btn_add, self.btn_update, self.btn_delete):
+            for btn in (self.btn_add, self.btn_update, self.btn_delete, self.btn_fix):
                 buttons.addWidget(btn)
             left.addLayout(buttons)
             body.addLayout(left, 1)
@@ -1414,6 +1471,7 @@ if HAS_QT:
             self.txt_en.blockSignals(False)
             cue_clips = [c for c in self._subtitle_clips()
                          if (c.ai_metadata or {}).get(subtitle_cue_key) == self._cue_id]
+            self.btn_fix.setEnabled(self._is_transcript_cue())
             index = self.cmb_style.findData(subtitle_style_of(cue_clips))
             if index >= 0:
                 self.cmb_style.blockSignals(True)
@@ -1470,6 +1528,31 @@ if HAS_QT:
             self.lbl_preview.setPixmap(pixmap)
 
         # ---- actions ------------------------------------------------------------------
+        def _is_transcript_cue(self) -> bool:
+            cue_clips = [c for c in self._subtitle_clips()
+                         if (c.ai_metadata or {}).get(subtitle_cue_key) == self._cue_id]
+            return any(str((c.ai_metadata or {}).get(transcript_source_key, "")).lower() == transcript_flag
+                       for c in cue_clips)
+
+        def _review_text(self) -> None:
+            """Propose corrections to transcribed text; the accepted ones land in the fields only."""
+            lang = self.controller.lang
+            items: List[tuple] = []
+            for field, editor in (("ar", self.txt_ar), ("en", self.txt_en)):
+                for suggestion in suggest_for_transcript(editor.toPlainText(), "transcription"):
+                    items.append((field, suggestion))
+            if not items:
+                self.lbl_info.setText(tr("fix_none", lang))
+                return
+            dialog = SuggestionsDialog(self, items, lang)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            accepted = dialog.accepted_by_field()
+            for field, editor in (("ar", self.txt_ar), ("en", self.txt_en)):
+                if field in accepted:
+                    editor.setPlainText(apply_textfix(editor.toPlainText(), accepted[field]))
+            self._refresh_preview()
+
         def _insert(self, clips) -> None:
             project = self.controller.project
             with project.undo_group():
@@ -1511,6 +1594,7 @@ if HAS_QT:
                     track.clips[:] = [c for c in track.clips
                                       if (c.ai_metadata or {}).get(subtitle_cue_key) != self._cue_id]
             self._cue_id = ""
+            self.btn_fix.setEnabled(False)
             self.txt_ar.clear()
             self.txt_en.clear()
             self._reload_cues()
