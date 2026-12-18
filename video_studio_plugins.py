@@ -163,28 +163,52 @@ def detect_beats(samples: np.ndarray, rate: int, cancel: Cancel = None) -> Optio
 # ---------------------------------------------------------------------------
 def detect_gradual_transition_times(diffs: List[Tuple[float, float]], start: float, duration: float,
                                     min_scene: float = 0.8, min_run: int = 3) -> List[float]:
-    """Detect sustained histogram change patterns (dissolves/fades), not just hard cuts."""
+    """Times of sustained transitions (dissolves, fades) - not hard cuts, and not camera motion.
+
+    The hard part is telling a dissolve from a pan. Both produce a run of medium frame differences,
+    so a run on its own proves nothing: a dissolve moves from one stable picture to another, while a
+    pan keeps moving. The rule here is therefore about the run's edges - a transition has calm on
+    both sides of it, and a pan does not. That is what stops a long tracking shot from being cut into
+    pieces, which is the failure that costs an editor most, because a wrong cut silently loses a
+    shot boundary while a wrong merge is at least visible.
+
+    A run that reaches the end of the sampled window has no right-hand edge to judge; it is accepted
+    only when it is short enough to be a transition rather than motion.
+    """
     if len(diffs) < min_run:
         return []
     values = [float(v) for _, v in diffs]
+    # A dissolve moves a little per sample; a whip pan or a flash moves a lot. 0.26 is the boundary
+    # between "gradual" and "violent", and violent changes belong to the hard-cut path, not here.
+    low, high = 0.055, 0.26
+    quiet = low * 0.8                     # "calm": clearly below a transition's own differences
+    max_transition_samples = 24           # ~4 s at 6 fps: longer than any dissolve worth a cut
+
+    def calm(index: int) -> bool:
+        return 0 <= index < len(values) and values[index] < quiet
+
     candidates: List[float] = []
     i = 0
     while i < len(values):
-        # Medium consecutive changes form a gradual transition; a single large spike is a hard cut.
-        if 0.055 <= values[i] <= 0.42:
-            j = i
-            while j < len(values) and 0.055 <= values[j] <= 0.42:
-                j += 1
-            run = values[i:j]
-            if len(run) >= min_run and sum(run) >= 0.55:
-                mid = (i + j - 1) // 2
-                t = float(diffs[mid][0])
-                if t - start >= min_scene and start + duration - t >= min_scene:
-                    if not candidates or t - candidates[-1] >= min_scene:
-                        candidates.append(t)
-            i = max(i + 1, j)
-        else:
+        if not (low <= values[i] <= high):
             i += 1
+            continue
+        j = i
+        while j < len(values) and low <= values[j] <= high:
+            j += 1
+        run = values[i:j]
+        bounded_left = i == 0 or calm(i - 1)
+        bounded_right = calm(j) if j < len(values) else True
+        # Length is the strongest signal: a dissolve is short, a pan or a whip is not. Without this
+        # a long tracking shot with calm at both ends passes every other test.
+        if (min_run <= len(run) <= max_transition_samples
+                and sum(run) >= 0.45 and bounded_left and bounded_right):
+            mid = (i + j - 1) // 2
+            t = float(diffs[mid][0])
+            if t - start >= min_scene and start + duration - t >= min_scene:
+                if not candidates or t - candidates[-1] >= min_scene:
+                    candidates.append(t)
+        i = j
     return candidates
 
 
@@ -251,10 +275,20 @@ def detect_scene_cuts(
                 if t - start >= min_scene and (start + duration) - t >= min_scene:
                     cuts.append(t)
     gradual = detect_gradual_transition_times(diffs, start, duration, min_scene=min_scene)
-    for t in gradual:
-        if all(abs(t-existing) >= min_scene for existing in cuts):
-            cuts.append(t)
-    return sorted(cuts)
+    return merge_cut_candidates(cuts, gradual, min_scene=min_scene)
+
+
+def merge_cut_candidates(cuts: List[float], gradual: List[float], min_scene: float = 0.8) -> List[float]:
+    """Hard cuts and gradual transitions in one list, without a transition counted twice.
+
+    A dissolve that begins on a cut produces both signals at almost the same instant; keeping both
+    would split the clip twice within a fraction of a second, which leaves a sliver nobody wants.
+    """
+    merged = sorted(cuts)
+    for t in sorted(gradual):
+        if all(abs(t - existing) >= min_scene for existing in merged):
+            merged.append(t)
+    return sorted(merged)
 
 
 # ---------------------------------------------------------------------------
