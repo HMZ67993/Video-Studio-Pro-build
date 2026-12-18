@@ -139,6 +139,13 @@ STICKER_MIME = "application/x-hmz-sticker"
 
 
 from video_studio_channel import STORE, install_channel, updates_managed_externally
+from video_studio_subtitles import (
+    CUE_KEY as subtitle_cue_key,
+    cue_groups as subtitle_cue_groups,
+    base_direction as subtitle_direction,
+    subtitle_clips,
+    wrap as wrap_subtitle,
+)
 from video_studio_templates import (
     Template,
     apply_template,
@@ -1286,6 +1293,207 @@ if HAS_QT:
                 else:
                     QMessageBox.information(self, "HMZ", "لا يوجد رابط شراء منشور لهذا التطبيق على السيرفر." if self.controller.lang == "ar" else "No purchase URL is currently published for this application.")
 
+    class SubtitlesDialog(QDialog):
+        """Write a bilingual cue and see it as it will burn in.
+
+        The preview is the real renderer drawing the real clips, not a text box: Arabic shaping,
+        line breaks, alignment and the stacking of the two languages are only checkable by looking
+        at them. Everything shown here is what the export will contain.
+        """
+
+        def __init__(self, controller: StudioAppController, parent: Optional[QWidget] = None):
+            super().__init__(parent)
+            self.controller = controller
+            lang = controller.lang
+            self.setWindowTitle(tr("subs_dialog_title", lang))
+            self.resize(820, 560)
+            self._cue_id = ""
+
+            layout = QVBoxLayout(self)
+            body = QHBoxLayout()
+
+            left = QVBoxLayout()
+            self.txt_ar = QPlainTextEdit()
+            self.txt_ar.setObjectName("SubtitleArabic")
+            self.txt_ar.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+            self.txt_ar.setPlaceholderText(tr("subs_arabic_hint", lang))
+            self.txt_ar.setFixedHeight(90)
+            left.addWidget(QLabel(tr("subs_arabic", lang)))
+            left.addWidget(self.txt_ar)
+            self.txt_en = QPlainTextEdit()
+            self.txt_en.setObjectName("SubtitleEnglish")
+            self.txt_en.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+            self.txt_en.setPlaceholderText(tr("subs_english_hint", lang))
+            self.txt_en.setFixedHeight(90)
+            left.addWidget(QLabel(tr("subs_english", lang)))
+            left.addWidget(self.txt_en)
+
+            self.lst_cues = QListWidget()
+            self.lst_cues.setObjectName("SubtitleCueList")
+            self.lst_cues.currentRowChanged.connect(self._on_cue_selected)
+            left.addWidget(QLabel(tr("subs_cue_list", lang)))
+            left.addWidget(self.lst_cues, 1)
+
+            buttons = QHBoxLayout()
+            self.btn_add = QPushButton(tr("subs_add", lang))
+            self.btn_add.setObjectName("AccentButton")
+            self.btn_add.clicked.connect(self._add_cue)
+            self.btn_update = QPushButton(tr("subs_update", lang))
+            self.btn_update.setObjectName("SubtitleUpdate")
+            self.btn_update.clicked.connect(self._update_cue)
+            self.btn_delete = QPushButton(tr("subs_delete", lang))
+            self.btn_delete.clicked.connect(self._delete_cue)
+            for btn in (self.btn_add, self.btn_update, self.btn_delete):
+                buttons.addWidget(btn)
+            left.addLayout(buttons)
+            body.addLayout(left, 1)
+
+            right = QVBoxLayout()
+            self.lbl_preview = QLabel()
+            self.lbl_preview.setObjectName("SubtitlePreview")
+            self.lbl_preview.setMinimumSize(360, 220)
+            self.lbl_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.lbl_preview.setStyleSheet("background:#101418;border:1px solid #2a3138;")
+            right.addWidget(self.lbl_preview, 1)
+            self.lbl_info = QLabel("")
+            self.lbl_info.setObjectName("SubtitleInfo")
+            self.lbl_info.setWordWrap(True)
+            right.addWidget(self.lbl_info)
+            body.addLayout(right, 1)
+
+            layout.addLayout(body, 1)
+            close_row = QHBoxLayout()
+            close_row.addStretch(1)
+            btn_close = QPushButton(tr("btn_close", lang))
+            btn_close.clicked.connect(self.accept)
+            close_row.addWidget(btn_close)
+            layout.addLayout(close_row)
+
+            self.txt_ar.textChanged.connect(self._refresh_preview)
+            self.txt_en.textChanged.connect(self._refresh_preview)
+            self._reload_cues()
+            self._refresh_preview()
+
+        # ---- state -------------------------------------------------------------------
+        def _subtitle_clips(self):
+            return [c for t in self.controller.project.tracks if t.track_type == "text"
+                    for c in t.clips if (c.ai_metadata or {}).get(subtitle_cue_key)]
+
+        def _reload_cues(self) -> None:
+            self.lst_cues.blockSignals(True)
+            self.lst_cues.clear()
+            for entry in subtitle_cue_groups(self._subtitle_clips()):
+                first = entry["lines"][0][1].split("\n")[0] if entry["lines"] else ""
+                self.lst_cues.addItem(f"{entry['start']:.1f}s  {first}")
+            self.lst_cues.blockSignals(False)
+
+        def _on_cue_selected(self, row: int) -> None:
+            groups = subtitle_cue_groups(self._subtitle_clips())
+            if row < 0 or row >= len(groups):
+                self._cue_id = ""
+                return
+            entry = groups[row]
+            self._cue_id = entry["id"]
+            ar = next((text for lang, text in entry["lines"] if lang == "rtl"), "")
+            en = next((text for lang, text in entry["lines"] if lang != "rtl"), "")
+            self.txt_ar.blockSignals(True)
+            self.txt_en.blockSignals(True)
+            self.txt_ar.setPlainText(ar)
+            self.txt_en.setPlainText(en)
+            self.txt_ar.blockSignals(False)
+            self.txt_en.blockSignals(False)
+            self._refresh_preview()
+
+        # ---- preview ------------------------------------------------------------------
+        def _preview_clips(self):
+            start = self.controller.project.playhead_sec
+            duration = 3.0
+            if self._cue_id:
+                existing = [c for c in self._subtitle_clips() if (c.ai_metadata or {}).get(subtitle_cue_key) == self._cue_id]
+                if existing:
+                    start = min(c.timeline_start for c in existing)
+                    duration = max(c.duration for c in existing)
+            return subtitle_clips(self.controller.project, self.txt_ar.toPlainText(),
+                                  self.txt_en.toPlainText(), start, duration,
+                                  primary="ar", cue_id=self._cue_id or "preview"), start, duration
+
+        def _refresh_preview(self) -> None:
+            lang = self.controller.lang
+            clips, start, duration = self._preview_clips()
+            ar_lines = wrap_subtitle(self.txt_ar.toPlainText(), 42) if self.txt_ar.toPlainText().strip() else []
+            en_lines = wrap_subtitle(self.txt_en.toPlainText(), 42) if self.txt_en.toPlainText().strip() else []
+            info = []
+            if ar_lines:
+                info.append(tr("subs_info_ar", lang, lines=len(ar_lines),
+                               direction=subtitle_direction(self.txt_ar.toPlainText())))
+            if en_lines:
+                info.append(tr("subs_info_en", lang, lines=len(en_lines)))
+            self.lbl_info.setText("  |  ".join(info) if info else tr("subs_info_empty", lang))
+            if not clips:
+                self.lbl_preview.setPixmap(QPixmap())
+                return
+            preview = VideoStudioProject(name="subtitle-preview", aspect_ratio=self.controller.project.aspect_ratio)
+            for clip in clips:
+                next(t for t in preview.tracks if t.track_type == "text").clips.append(clip)
+            frame = preview.render_composite_frame(start + duration / 2.0, 0.5)
+            rgb = frame[:, :, ::-1].copy()
+            height, width = rgb.shape[:2]
+            image = QImage(rgb.data, width, height, 3 * width, QImage.Format.Format_RGB888).copy()
+            pixmap = QPixmap.fromImage(image)
+            # Fit the whole frame in the box: a cropped preview would hide exactly the overflow the
+            # preview exists to show.
+            box = self.lbl_preview.size()
+            if box.width() > 8 and box.height() > 8:
+                pixmap = pixmap.scaled(box, Qt.AspectRatioMode.KeepAspectRatio,
+                                       Qt.TransformationMode.SmoothTransformation)
+            self.lbl_preview.setPixmap(pixmap)
+
+        # ---- actions ------------------------------------------------------------------
+        def _insert(self, clips) -> None:
+            project = self.controller.project
+            with project.undo_group():
+                track = next((t for t in project.tracks if t.track_type == "text"), None) or project.add_track("text")
+                for clip in clips:
+                    track.clips.append(clip)
+
+        def _add_cue(self) -> None:
+            clips, _start, _duration = self._preview_clips()
+            if not clips:
+                return
+            self._insert(clips)
+            self._cue_id = clips[0].ai_metadata.get(subtitle_cue_key, "")
+            self._reload_cues()
+
+        def _update_cue(self) -> None:
+            if not self._cue_id:
+                return
+            project = self.controller.project
+            start = min(c.timeline_start for c in self._subtitle_clips()
+                        if (c.ai_metadata or {}).get(subtitle_cue_key) == self._cue_id)
+            duration = max(c.duration for c in self._subtitle_clips()
+                           if (c.ai_metadata or {}).get(subtitle_cue_key) == self._cue_id)
+            clips = subtitle_clips(project, self.txt_ar.toPlainText(), self.txt_en.toPlainText(),
+                                   start, duration, cue_id=self._cue_id)
+            with project.undo_group():
+                for track in project.tracks:
+                    track.clips[:] = [c for c in track.clips
+                                      if (c.ai_metadata or {}).get(subtitle_cue_key) != self._cue_id]
+                self._insert(clips)
+            self._reload_cues()
+
+        def _delete_cue(self) -> None:
+            if not self._cue_id:
+                return
+            project = self.controller.project
+            with project.undo_group():
+                for track in project.tracks:
+                    track.clips[:] = [c for c in track.clips
+                                      if (c.ai_metadata or {}).get(subtitle_cue_key) != self._cue_id]
+            self._cue_id = ""
+            self.txt_ar.clear()
+            self.txt_en.clear()
+            self._reload_cues()
+
     class TemplatesDialog(QDialog):
         """Pick a template, type the words, insert it at the playhead.
 
@@ -2270,6 +2478,8 @@ if HAS_QT:
             self.act_lang = menu.addAction("")
             self.act_lang.triggered.connect(lambda _checked=False: self._on_toggle_language())
             menu.addSeparator()
+            self.act_subtitles = menu.addAction("")
+            self.act_subtitles.triggered.connect(lambda _checked=False: self._open_subtitles())
             self.act_templates = menu.addAction("")
             self.act_templates.triggered.connect(lambda _checked=False: self._open_templates())
             self.act_guide = menu.addAction("")
@@ -2295,6 +2505,7 @@ if HAS_QT:
                 act.setText(tr(ACCENT_COLORS[key]["name_key"], lang))
                 act.setChecked(key == cur_accent)
             self.act_lang.setText(f"{tr('menu_language', lang)}:  {tr('lang_toggle', lang)}")
+            self.act_subtitles.setText(tr("btn_subtitles", lang))
             self.act_templates.setText(tr("btn_templates", lang))
             self.act_guide.setText(tr("btn_guide", lang))
             self.act_license.setText(tr("btn_license", lang))
@@ -2308,6 +2519,11 @@ if HAS_QT:
         def _set_accent(self, key: str) -> None:
             self.controller.set_theme_and_accent(str(self.controller.settings.data.get("theme", "dark")), key)
             self.apply_language_and_theme()
+
+        def _open_subtitles(self) -> None:
+            dialog = SubtitlesDialog(self.controller, self)
+            dialog.exec()
+            self.refresh_all()
 
         def _open_templates(self) -> None:
             dialog = TemplatesDialog(self.controller, self)

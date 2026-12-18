@@ -48,6 +48,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from video_studio_subtitles import (
+    CUE_KEY as export_cue_key,
+    export_cues_to_srt as export_bilingual_srt,
+)
 from video_studio_core import (
     ANIM_IN_KEYS,
     ANIM_LOOP_KEYS,
@@ -610,7 +614,13 @@ class BrowserPanel(SideTabs):
         if not path:
             return
         clips = [cl for trk in self.c.project.tracks if trk.track_type == "text" for cl in trk.clips]
-        Path(path).write_text(export_clips_to_srt(clips), encoding="utf-8")
+        # Cues built in the subtitle panel carry both languages; export them as one block per cue
+        # rather than one block per clip, or the pair would arrive as two separate subtitles.
+        if any((cl.ai_metadata or {}).get(export_cue_key()) for cl in clips):
+            text = export_bilingual_srt(clips)
+        else:
+            text = export_clips_to_srt(clips)
+        Path(path).write_text(text, encoding="utf-8")
 
     def _export_vtt(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Export WebVTT", "subtitles.vtt", "WebVTT (*.vtt)")

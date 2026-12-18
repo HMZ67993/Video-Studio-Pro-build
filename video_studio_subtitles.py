@@ -303,3 +303,168 @@ def line_direction_note(text: str) -> str:
     if mixed:
         return f"{direction} (mixed Arabic and Latin)"
     return direction
+
+
+# ---------------------------------------------------------------------------------------------
+# Cue clips: what the module's decisions look like once they are on the timeline
+# ---------------------------------------------------------------------------------------------
+
+CUE_KEY = "subtitle_cue"          # ai_metadata key that ties a language pair to one cue
+LANG_KEY = "subtitle_lang"
+
+# Subtitle block size as a fraction of the frame's short side, and where the block sits.
+SIZE_FRACTION = 0.045
+BOTTOM_MARGIN_FRACTION = 0.05
+GAP_FRACTION = 0.010
+SIDE_MARGIN_FRACTION = 0.05
+
+
+def _render_box(style, width: int, height: int):
+    """(centre x, centre y, half width, half height) of where this text really draws."""
+    from video_studio_core import TextStyleSettings  # local import: keeps the module importable alone
+    from video_studio_text import alpha_bounds, render_text_layer
+
+    if not isinstance(style, TextStyleSettings):
+        return None
+    try:
+        _bgr, alpha = render_text_layer(style, width, height)
+        x0, y0, x1, y1 = alpha_bounds(alpha)
+    except Exception:
+        return None
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0, (y1 - y0) / 2.0)
+
+
+def auto_max_width(base_w: int, font_size: int) -> int:
+    """How many display columns fit inside the side margins at this font size.
+
+    A fixed 42 is right for 1080p wide and wrong for a vertical 1080-wide frame, where it produces
+    lines wider than the picture. The wrap width has to come from the frame, not from a habit.
+    """
+    usable = base_w * (1.0 - 2.0 * SIDE_MARGIN_FRACTION)
+    # Measured on the real renderer: a column of Arabic at 48px advances about 30px, and Latin is
+    # much the same (0.62-0.65 of the font size). Guessing 0.55 produced lines 1077px wide in a
+    # 1080px frame, i.e. text running off the picture.
+    per_column = max(1.0, font_size * 0.66)
+    return max(12, int(usable / per_column))
+
+
+def subtitle_clips(project, arabic: str, english: str, start: float, duration: float,
+                   primary: str = "ar", max_width: Optional[int] = None, color_hex: str = "#FFFFFF",
+                   cue_id: str = "") -> List["object"]:
+    """Build the text clips for one bilingual cue, laid out as they will be burned in.
+
+    One clip per language, because a clip carries a single alignment and Arabic needs the right
+    edge while English needs the left. They are stacked as a block anchored to the bottom of the
+    frame: the primary language on top, the other underneath, both measured rather than assumed.
+    """
+    import uuid
+
+    from video_studio_core import ASPECT_RATIOS, TextStyleSettings, TimelineClip
+
+    cue = cue_id or uuid.uuid4().hex[:10]
+    base_w, base_h = ASPECT_RATIOS.get(getattr(project, "aspect_ratio", "16:9"), (1920, 1080))
+    size = max(14, int(round(min(base_w, base_h) * SIZE_FRACTION)))
+    if not max_width:
+        max_width = auto_max_width(base_w, size)
+    gap = base_h * GAP_FRACTION
+    bottom = base_h * (1.0 - BOTTOM_MARGIN_FRACTION)
+
+    blocks = []
+    for text, direction in ((arabic, "rtl"), (english, "ltr")):
+        if not (text or "").strip():
+            continue
+        lines = wrap(text, max_width)
+        style = TextStyleSettings(
+            text="\n".join(lines),
+            font_size=size,
+            bold=True,
+            align="right" if direction == "rtl" else "left",
+            text_color_hex=color_hex,
+            stroke_color_hex="#000000",
+            stroke_width=max(2, size // 14),
+        )
+        # A column count is an estimate; the renderer is the truth. Narrow the wrap until the drawn
+        # block fits between the margins, so a line can never run off the picture.
+        usable = base_w * (1.0 - 2.0 * SIDE_MARGIN_FRACTION)
+        width_limit = max_width
+        box = _render_box(style, base_w, base_h)
+        for _attempt in range(4):
+            if box is None or box[2] * 2.0 <= usable:
+                break
+            width_limit = max(8, int(width_limit * 0.85))
+            lines = wrap(text, width_limit)
+            style.text = "\n".join(lines)
+            box = _render_box(style, base_w, base_h)
+        blocks.append({"direction": direction, "lines": lines, "style": style, "box": box})
+
+    if not blocks:
+        return []
+    if primary.lower() != "ar":
+        blocks.reverse()          # English on top when English is the primary language
+
+    # Stack from the bottom up, so the block grows upwards instead of pushing off the frame.
+    cursor = bottom
+    clips = []
+    for block in reversed(blocks):
+        box = block["box"]
+        height = (box[3] * 2.0) if box else size * len(block["lines"]) * 1.2
+        centre_y = cursor - height / 2.0
+        cursor -= height + gap
+        if block["direction"] == "rtl":
+            target_x = base_w * (1.0 - SIDE_MARGIN_FRACTION)
+        else:
+            target_x = base_w * SIDE_MARGIN_FRACTION
+        if box:
+            pos_x = target_x - (box[0] + box[2] if block["direction"] == "rtl" else box[0] - box[2])
+            pos_y = centre_y - box[1]
+        else:
+            pos_x = 0.0 if block["direction"] == "rtl" else 0.0
+            pos_y = centre_y - base_h / 2.0
+        clips.append(TimelineClip(
+            name=f"Subtitle {block['direction'].upper()}",
+            clip_type="text",
+            timeline_start=max(0.0, float(start)),
+            duration=max(0.3, float(duration)),
+            source_out=max(0.3, float(duration)),
+            pos_x=round(pos_x, 2),
+            pos_y=round(pos_y, 2),
+            text_style=block["style"],
+            ai_metadata={CUE_KEY: cue, LANG_KEY: block["direction"],
+                         "subtitle_text": " ".join(block["lines"])},
+        ))
+    return clips
+
+
+def cue_groups(clips: Iterable["object"]) -> List[dict]:
+    """Group subtitle clips into cues, in timeline order.
+
+    A clip with no cue metadata is its own single-language cue, so an ordinary text clip still
+    exports rather than disappearing from the file.
+    """
+    groups: dict = {}
+    for clip in clips:
+        meta = getattr(clip, "ai_metadata", {}) or {}
+        key = str(meta.get(CUE_KEY) or getattr(clip, "id", ""))
+        entry = groups.setdefault(key, {"id": key, "start": clip.timeline_start,
+                                        "end": clip.timeline_end, "lines": []})
+        entry["start"] = min(entry["start"], clip.timeline_start)
+        entry["end"] = max(entry["end"], clip.timeline_end)
+        lang = str(meta.get(LANG_KEY) or ("rtl" if has_arabic(clip.text_style.text) else "ltr"))
+        entry["lines"].append((lang, clip.text_style.text))
+    ordered = sorted(groups.values(), key=lambda g: (g["start"], g["end"]))
+    for entry in ordered:
+        # Arabic (rtl) first, then any other language: the same order the cues are laid out in.
+        entry["lines"].sort(key=lambda pair: 0 if pair[0] == "rtl" else 1)
+    return ordered
+
+
+def export_cues_to_srt(clips: Iterable["object"]) -> str:
+    """Bilingual-aware SRT: one block per cue, both languages, logical order."""
+    cues = []
+    for entry in cue_groups(clips):
+        lines = [SubtitleLine(text, "right" if lang == "rtl" else "left", lang)
+                 for lang, text in entry["lines"]]
+        cues.append((entry["start"], entry["end"], lines))
+    return cues_to_srt(cues)

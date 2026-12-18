@@ -156,3 +156,79 @@ class SrtTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CueClipTests(unittest.TestCase):
+    """The module's decisions, once they are clips on the timeline."""
+
+    def setUp(self):
+        import video_studio_core as core
+        self.core = core
+        self.project = core.VideoStudioProject()
+
+    def test_a_pair_becomes_two_clips_arabic_on_top_and_higher_in_the_frame(self):
+        clips = sub.subtitle_clips(self.project, "مرحبا بالعالم", "Hello world", 1.0, 3.0)
+        self.assertEqual(len(clips), 2)
+        arabic = next(c for c in clips if c.ai_metadata[sub.LANG_KEY] == "rtl")
+        english = next(c for c in clips if c.ai_metadata[sub.LANG_KEY] == "ltr")
+        self.assertEqual(arabic.text_style.align, "right")
+        self.assertEqual(english.text_style.align, "left")
+        self.assertLess(arabic.pos_y, english.pos_y, "Arabic is the primary line and sits above")
+
+    def test_english_can_be_the_primary_line(self):
+        clips = sub.subtitle_clips(self.project, "مرحبا", "Hello", 0.0, 2.0, primary="en")
+        arabic = next(c for c in clips if c.ai_metadata[sub.LANG_KEY] == "rtl")
+        english = next(c for c in clips if c.ai_metadata[sub.LANG_KEY] == "ltr")
+        self.assertLess(english.pos_y, arabic.pos_y)
+
+    def test_one_language_alone_makes_one_clip(self):
+        self.assertEqual(len(sub.subtitle_clips(self.project, "مرحبا", "", 0.0, 2.0)), 1)
+        self.assertEqual(len(sub.subtitle_clips(self.project, "", "Hello", 0.0, 2.0)), 1)
+        self.assertEqual(len(sub.subtitle_clips(self.project, "", "", 0.0, 2.0)), 0)
+
+    def test_both_languages_are_inside_the_frame_in_every_aspect(self):
+        import numpy as np
+        for aspect in self.core.ASPECT_RATIOS:
+            project = self.core.VideoStudioProject(aspect_ratio=aspect)
+            clips = sub.subtitle_clips(project, ARABIC, "A fairly long English subtitle line as well", 0.0, 3.0)
+            preview = self.core.VideoStudioProject(aspect_ratio=aspect)
+            for clip in clips:
+                next(t for t in preview.tracks if t.track_type == "text").clips.append(clip)
+            frame = preview.render_composite_frame(1.5, 1.0)
+            ys, xs = np.nonzero(frame.max(axis=2) > 40)
+            self.assertGreater(len(xs), 0, aspect)
+            height, width = frame.shape[:2]
+            self.assertLess(xs.max(), width - 1, aspect)
+            self.assertLess(ys.max(), height - 1, aspect)
+            self.assertGreater(ys.min(), 0, aspect)
+
+    def test_the_pair_stays_in_the_lower_part_of_the_frame(self):
+        import numpy as np
+        clips = sub.subtitle_clips(self.project, "مرحبا", "Hello", 0.0, 3.0)
+        preview = self.core.VideoStudioProject()
+        for clip in clips:
+            next(t for t in preview.tracks if t.track_type == "text").clips.append(clip)
+        frame = preview.render_composite_frame(1.5, 1.0)
+        ys, _xs = np.nonzero(frame.max(axis=2) > 40)
+        self.assertGreater(ys.min() / frame.shape[0], 0.55, "subtitles belong near the bottom")
+
+    def test_cues_group_back_into_one_block_per_pair(self):
+        clips = sub.subtitle_clips(self.project, "مرحبا", "Hello", 2.0, 2.0)
+        groups = sub.cue_groups(clips)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual([lang for lang, _text in groups[0]["lines"]], ["rtl", "ltr"])
+        self.assertEqual(groups[0]["start"], 2.0)
+        self.assertEqual(groups[0]["end"], 4.0)
+
+    def test_a_plain_text_clip_still_exports(self):
+        clip = self.core.TimelineClip(clip_type="text", timeline_start=0.0, duration=1.0,
+                                      text_style=self.core.TextStyleSettings(text="عادي"))
+        out = sub.export_cues_to_srt([clip])
+        self.assertIn("عادي", out)
+        self.assertIn("00:00:00,000 --> 00:00:01,000", out)
+
+    def test_bilingual_srt_has_one_block_per_cue(self):
+        clips = sub.subtitle_clips(self.project, "مرحبا", "Hello", 0.0, 2.0)
+        out = sub.export_cues_to_srt(clips)
+        self.assertEqual(out.count("-->"), 1, out)
+        self.assertIn("مرحبا\nHello", out)
