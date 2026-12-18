@@ -1352,7 +1352,8 @@ if HAS_QT:
                 # each run is isolated; otherwise "9:16, 8s" reads as "8 9:16".
                 aspect = f"\u2066{item.preferred_aspect}\u2069"
                 seconds = f"\u2066{item.duration_s:g}\u2069"
-                unit = "ث" if lang == "ar" else "s"
+                # A lone "ث" after the number reads as a stray letter; the full word does not.
+                unit = "ثانية" if lang == "ar" else "s"
                 self.lst.addItem(f"{label}  -  {aspect}  -  {seconds} {unit}")
             if self.lst.count():
                 self.lst.setCurrentRow(0)

@@ -90,6 +90,7 @@ class TextSlot:
     bold: bool = True
     background: bool = False
     bg_hex: str = "#0D3B42"
+    align_group: str = ""   # slots in one group share a right edge (a name plate's two lines)
 
 
 @dataclass(frozen=True)
@@ -167,6 +168,18 @@ def slot_x(slot: TextSlot, lang: str) -> float:
     return slot.x
 
 
+def _text_box(style: TextStyleSettings, width: int, height: int):
+    """(centre x, centre y, half width, half height) of where this text actually draws."""
+    try:
+        _bgr, alpha = render_text_layer(style, width, height)
+        x0, y0, x1, y1 = alpha_bounds(alpha)
+    except Exception:
+        return None
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0, (y1 - y0) / 2.0)
+
+
 def _text_anchor(style: TextStyleSettings, width: int, height: int) -> Tuple[Optional[float], Optional[float]]:
     """Centre of where this text actually draws, in frame pixels, before any pos offset.
 
@@ -199,6 +212,7 @@ def apply_template(template_id: str, project, values: Optional[Dict[str, str]] =
 
     base_w, base_h = ASPECT_RATIOS.get(getattr(project, "aspect_ratio", "16:9"), (1920, 1080))
     result = TemplateApplication(template=target)
+    boxes = {}
 
     for slot in target.text_slots:
         size, clamped = _font_size(slot.role, base_w, base_h)
@@ -226,7 +240,10 @@ def apply_template(template_id: str, project, values: Optional[Dict[str, str]] =
         # anchor (bottom-centre, like a subtitle). pos_x/pos_y are offsets from that anchor, so the
         # offset has to be measured against where the glyphs actually land, not against the middle
         # of the frame. Getting this wrong put every lower third off the bottom of the picture.
-        anchor_x, anchor_y = _text_anchor(style, base_w, base_h)
+        box = _text_box(style, base_w, base_h)
+        anchor_x = box[0] if box else None
+        anchor_y = box[1] if box else None
+        boxes[slot.key] = box
         pos_x = slot_x(slot, language) * base_w - anchor_x
         pos_y = slot.y * base_h - anchor_y
         if anchor_x is None:
@@ -247,6 +264,26 @@ def apply_template(template_id: str, project, values: Optional[Dict[str, str]] =
             ai_metadata={"template_id": target.id, "template_slot": slot.key, "template_role": slot.role},
         )
         result.clips.append(PlacedClip(clip=clip, track_type="text"))
+
+    # Slots in the same group share a right edge. Without this, a name plate's second line is
+    # aligned to the frame margin by its own font size and its edge does not meet the name's.
+    for group in {slot.align_group for slot in target.text_slots if slot.align_group}:
+        members = [c for c in result.clips
+                   if target.slot(str(c.clip.ai_metadata.get("template_slot", "")))
+                   and target.slot(str(c.clip.ai_metadata["template_slot"])).align_group == group]
+        measured = []
+        for placed in members:
+            box = boxes.get(str(placed.clip.ai_metadata["template_slot"]))
+            if box:
+                # In Arabic the group hangs off its right edge, in English off its left one.
+                edge = placed.clip.pos_x + box[2] if language == "ar" else placed.clip.pos_x - box[2]
+                measured.append((placed, edge))
+        if len(measured) < 2:
+            continue
+        target_edge = min(edge for _placed, edge in measured) if language == "ar" else \
+            max(edge for _placed, edge in measured)
+        for placed, edge in measured:
+            placed.clip.pos_x += target_edge - edge
 
     if target.media_slots:
         result.warnings.append(
@@ -389,9 +426,9 @@ TEMPLATES: Tuple[Template, ...] = (
         preferred_aspect="16:9", duration_s=4.0,
         text_slots=(
             TextSlot("name", "الاسم", "Name", "الاسم الكامل", "Full name", "lower_third",
-                     0.24, 0.82, 0.1, 3.6, background=True),
+                     0.24, 0.82, 0.1, 3.6, background=True, align_group="plate"),
             TextSlot("role", "الصفة", "Role", "المهنة أو الصفة", "Role or title", "label",
-                     0.24, 0.89, 0.2, 3.4, color_hex="#CFFAFE", bold=False),
+                     0.24, 0.89, 0.2, 3.4, color_hex="#CFFAFE", bold=False, align_group="plate"),
         ),
     ),
     Template(

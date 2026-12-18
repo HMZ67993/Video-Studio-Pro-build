@@ -160,6 +160,25 @@ class ApplyTests(unittest.TestCase):
                     self.assertAlmostEqual(ys.mean() / h, slot.y, delta=0.04,
                                            msg=f"{item.id}/{slot.key} y at {aspect}")
 
+    def test_the_name_plate_lines_share_a_right_edge(self):
+        """Two lines aligned to the frame margin by their own font size do not line up."""
+        import numpy as np
+        for lang in ("ar", "en"):
+            project = core.VideoStudioProject()
+            application = templates.apply_template("lower_third_name", project, lang=lang)
+            edges = []
+            for placed in application.clips:
+                single = core.VideoStudioProject()
+                next(t for t in single.tracks if t.track_type == "text").clips.append(placed.clip)
+                frame = single.render_composite_frame(1.0, 1.0)
+                ys, xs = np.nonzero(frame.max(axis=2) > 40)
+                self.assertGreater(len(xs), 0, f"{lang} {placed.clip.name} drew nothing")
+                edges.append((int(xs.max()), int(xs.min())))
+            if lang == "ar":
+                self.assertLessEqual(max(e[0] for e in edges) - min(e[0] for e in edges), 8, edges)
+            else:
+                self.assertLessEqual(max(e[1] for e in edges) - min(e[1] for e in edges), 8, edges)
+
     def test_start_at_shifts_the_whole_template(self):
         project = core.VideoStudioProject()
         result = templates.apply_template("intro_bold", project, start_at=10.0)
@@ -240,6 +259,17 @@ class TemplatesDialogTests(unittest.TestCase):
         texts = [c.text_style.text for t in self.controller.project.tracks for c in t.clips
                  if c.clip_type == "text"]
         self.assertIn("My own words", texts)
+        dialog.close()
+
+    def test_the_list_row_has_no_stray_unit_letter(self):
+        """The row used to end with a lone "ث", which reads as a typo."""
+        self.controller.settings.data["lang"] = "ar"
+        dialog = self.vs.TemplatesDialog(self.controller)
+        rows = [dialog.lst.item(i).text() for i in range(dialog.lst.count())]
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertIn("ثانية", row, row)
+            self.assertFalse(row.rstrip().endswith(" ث"), row)
         dialog.close()
 
     def test_cancel_leaves_the_project_alone(self):
