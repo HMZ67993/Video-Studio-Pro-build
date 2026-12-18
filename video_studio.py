@@ -139,6 +139,11 @@ STICKER_MIME = "application/x-hmz-sticker"
 
 
 from video_studio_channel import STORE, install_channel, updates_managed_externally
+from video_studio_audio_templates import (
+    TEMPLATES as audio_templates,
+    apply_template as audio_template_apply,
+    describe as audio_template_describe,
+)
 from video_studio_textfix import (
     SOURCE_KEY as transcript_source_key,
     TRANSCRIBED as transcript_flag,
@@ -1346,6 +1351,70 @@ if HAS_QT:
                 if index < len(self.checks) and self.checks[index].isChecked():
                     out.setdefault(field, []).append(suggestion)
             return out
+
+    class AudioTemplatesDialog(QDialog):
+        """Apply a mix recipe to the clips already on the timeline.
+
+        Nothing is inserted, because an audio template has no media of its own: it sets the levels,
+        fades, EQ and ducking that make the user's own voice and music sit together. A role with no
+        clips comes back as a warning instead of a silent half-apply.
+        """
+
+        def __init__(self, controller: StudioAppController, parent: Optional[QWidget] = None):
+            super().__init__(parent)
+            self.controller = controller
+            lang = controller.lang
+            self.setWindowTitle(tr("audio_tpl_title", lang))
+            self.resize(560, 420)
+            layout = QVBoxLayout(self)
+            self.lst = QListWidget()
+            self.lst.setObjectName("AudioTemplateList")
+            for item in audio_templates():
+                self.lst.addItem(item.name_ar if lang == "ar" else item.name_en)
+            self.lst.currentRowChanged.connect(self._on_select)
+            layout.addWidget(self.lst, 1)
+            self.lbl_desc = QLabel("")
+            self.lbl_desc.setWordWrap(True)
+            layout.addWidget(self.lbl_desc)
+            self.lbl_result = QLabel("")
+            self.lbl_result.setWordWrap(True)
+            layout.addWidget(self.lbl_result)
+            buttons = QHBoxLayout()
+            buttons.addStretch(1)
+            btn_close = QPushButton(tr("btn_close", lang))
+            btn_close.clicked.connect(self.accept)
+            self.btn_apply = QPushButton(tr("audio_tpl_apply", lang))
+            self.btn_apply.setObjectName("ApplyAudioTemplate")
+            self.btn_apply.clicked.connect(self._apply)
+            buttons.addWidget(btn_close)
+            buttons.addWidget(self.btn_apply)
+            layout.addLayout(buttons)
+            if self.lst.count():
+                self.lst.setCurrentRow(0)
+
+        def _selected(self):
+            row = self.lst.currentRow()
+            items = audio_templates()
+            return items[row] if 0 <= row < len(items) else None
+
+        def _on_select(self, _row: int) -> None:
+            item = self._selected()
+            self.lbl_desc.setText(audio_template_describe(item, self.controller.lang) if item else "")
+            self.lbl_result.setText("")
+
+        def _apply(self) -> None:
+            item = self._selected()
+            if item is None:
+                return
+            lang = self.controller.lang
+            with self.controller.project.undo_group():
+                result = audio_template_apply(item.id, self.controller.project)
+            parts = []
+            if result.changed:
+                parts.append(tr("audio_tpl_changed", lang, n=len(result.changed)))
+            if result.warnings:
+                parts.append(tr("audio_tpl_warn", lang, what="; ".join(result.warnings)))
+            self.lbl_result.setText("  ".join(parts) or tr("audio_tpl_nothing", lang))
 
     class SubtitlesDialog(QDialog):
         """Write a bilingual cue and see it as it will burn in.
@@ -2583,6 +2652,8 @@ if HAS_QT:
             self.act_lang = menu.addAction("")
             self.act_lang.triggered.connect(lambda _checked=False: self._on_toggle_language())
             menu.addSeparator()
+            self.act_audio_tpl = menu.addAction("")
+            self.act_audio_tpl.triggered.connect(lambda _checked=False: self._open_audio_templates())
             self.act_subtitles = menu.addAction("")
             self.act_subtitles.triggered.connect(lambda _checked=False: self._open_subtitles())
             self.act_templates = menu.addAction("")
@@ -2610,6 +2681,7 @@ if HAS_QT:
                 act.setText(tr(ACCENT_COLORS[key]["name_key"], lang))
                 act.setChecked(key == cur_accent)
             self.act_lang.setText(f"{tr('menu_language', lang)}:  {tr('lang_toggle', lang)}")
+            self.act_audio_tpl.setText(tr("btn_audio_templates", lang))
             self.act_subtitles.setText(tr("btn_subtitles", lang))
             self.act_templates.setText(tr("btn_templates", lang))
             self.act_guide.setText(tr("btn_guide", lang))
@@ -2624,6 +2696,10 @@ if HAS_QT:
         def _set_accent(self, key: str) -> None:
             self.controller.set_theme_and_accent(str(self.controller.settings.data.get("theme", "dark")), key)
             self.apply_language_and_theme()
+
+        def _open_audio_templates(self) -> None:
+            AudioTemplatesDialog(self.controller, self).exec()
+            self.refresh_all()
 
         def _open_subtitles(self) -> None:
             dialog = SubtitlesDialog(self.controller, self)
