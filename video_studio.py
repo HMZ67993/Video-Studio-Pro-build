@@ -139,6 +139,13 @@ STICKER_MIME = "application/x-hmz-sticker"
 
 
 from video_studio_channel import STORE, install_channel, updates_managed_externally
+from video_studio_templates import (
+    Template,
+    apply_template,
+    by_category as templates_in_category,
+    categories as template_categories,
+    insert_template,
+)
 from video_studio_social import (
     aspect_mismatch as social_aspect_mismatch,
     human_size,
@@ -1279,6 +1286,122 @@ if HAS_QT:
                 else:
                     QMessageBox.information(self, "HMZ", "لا يوجد رابط شراء منشور لهذا التطبيق على السيرفر." if self.controller.lang == "ar" else "No purchase URL is currently published for this application.")
 
+    class TemplatesDialog(QDialog):
+        """Pick a template, type the words, insert it at the playhead.
+
+        The slots are the template's own: it fills them with the project's language, and anything
+        typed here wins. Nothing is written to the timeline until Insert is pressed, so Cancel is
+        always safe.
+        """
+
+        def __init__(self, controller: StudioAppController, parent: Optional[QWidget] = None):
+            super().__init__(parent)
+            self.controller = controller
+            lang = controller.lang
+            self.setWindowTitle(tr("templates_dialog_title", lang))
+            self.resize(680, 520)
+            self._fields: Dict[str, QLineEdit] = {}
+            self._current: Optional[Template] = None
+
+            layout = QVBoxLayout(self)
+            top = QHBoxLayout()
+            self.cmb_cat = QComboBox()
+            self.cmb_cat.addItem(tr("templates_all", lang), "")
+            for key, name_ar, name_en in template_categories():
+                self.cmb_cat.addItem(name_ar if lang == "ar" else name_en, key)
+            self.cmb_cat.currentIndexChanged.connect(self._reload_list)
+            top.addWidget(QLabel(tr("templates_category", lang)))
+            top.addWidget(self.cmb_cat, 1)
+            layout.addLayout(top)
+
+            body = QHBoxLayout()
+            self.lst = QListWidget()
+            self.lst.setObjectName("TemplateList")
+            self.lst.currentRowChanged.connect(self._on_select)
+            body.addWidget(self.lst, 1)
+            self.form_host = QWidget()
+            self.form = QFormLayout(self.form_host)
+            body.addWidget(self.form_host, 1)
+            layout.addLayout(body, 1)
+
+            self.lbl_info = QLabel("")
+            self.lbl_info.setWordWrap(True)
+            layout.addWidget(self.lbl_info)
+
+            buttons = QHBoxLayout()
+            buttons.addStretch(1)
+            btn_cancel = QPushButton(tr("btn_cancel", lang))
+            btn_cancel.clicked.connect(self.reject)
+            self.btn_insert = QPushButton(tr("templates_insert", lang))
+            self.btn_insert.setObjectName("AccentButton")
+            self.btn_insert.setEnabled(False)
+            self.btn_insert.clicked.connect(self._insert)
+            buttons.addWidget(btn_cancel)
+            buttons.addWidget(self.btn_insert)
+            layout.addLayout(buttons)
+
+            self._reload_list()
+
+        def _reload_list(self, *_args) -> None:
+            lang = self.controller.lang
+            category = str(self.cmb_cat.currentData() or "")
+            self.lst.clear()
+            for item in templates_in_category(category):
+                label = item.name_ar if lang == "ar" else item.name_en
+                # Latin digits inside an Arabic sentence get reordered by the bidi algorithm, so
+                # each run is isolated; otherwise "9:16, 8s" reads as "8 9:16".
+                aspect = f"\u2066{item.preferred_aspect}\u2069"
+                seconds = f"\u2066{item.duration_s:g}\u2069"
+                unit = "ث" if lang == "ar" else "s"
+                self.lst.addItem(f"{label}  -  {aspect}  -  {seconds} {unit}")
+            if self.lst.count():
+                self.lst.setCurrentRow(0)
+            else:
+                self._current = None
+                self.btn_insert.setEnabled(False)
+
+        def _on_select(self, row: int) -> None:
+            lang = self.controller.lang
+            category = str(self.cmb_cat.currentData() or "")
+            items = templates_in_category(category)
+            if row < 0 or row >= len(items):
+                self._current = None
+                self.btn_insert.setEnabled(False)
+                return
+            self._current = items[row]
+            while self.form.rowCount():
+                self.form.removeRow(0)
+            self._fields.clear()
+            for slot in self._current.text_slots:
+                edit = QLineEdit(slot.default_ar if lang == "ar" else slot.default_en)
+                edit.setObjectName(f"TemplateSlot_{slot.key}")
+                if lang == "ar":
+                    edit.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+                self._fields[slot.key] = edit
+                self.form.addRow(slot.label_ar if lang == "ar" else slot.label_en, edit)
+            info = tr("templates_info", lang, aspect=self._current.preferred_aspect,
+                      duration=f"{self._current.duration_s:g}")
+            if self._current.media_slots:
+                names = ", ".join(s.label_ar if lang == "ar" else s.label_en for s in self._current.media_slots)
+                info += " " + tr("templates_needs_media", lang, media=names)
+            self.lbl_info.setText(info)
+            self.btn_insert.setEnabled(True)
+
+        def _insert(self) -> None:
+            if self._current is None:
+                return
+            values = {key: edit.text() for key, edit in self._fields.items() if edit.text().strip()}
+            application = apply_template(
+                self._current.id, self.controller.project, values=values,
+                lang=self.controller.lang, start_at=self.controller.project.playhead_sec,
+            )
+            insert_template(self.controller.project, application)
+            # No "mark dirty" call: this app derives dirtiness from the project digest, so the new
+            # clips make it dirty by themselves. (There is no mark_dirty method to call.)
+            if application.warnings:
+                self.lbl_info.setText(" / ".join(application.warnings))
+            self.accept()
+
     class AboutDialog(QDialog):
         def __init__(self, controller: StudioAppController, parent: Optional[QWidget] = None):
             super().__init__(parent)
@@ -2146,6 +2269,8 @@ if HAS_QT:
             self.act_lang = menu.addAction("")
             self.act_lang.triggered.connect(lambda _checked=False: self._on_toggle_language())
             menu.addSeparator()
+            self.act_templates = menu.addAction("")
+            self.act_templates.triggered.connect(lambda _checked=False: self._open_templates())
             self.act_guide = menu.addAction("")
             self.act_guide.triggered.connect(lambda _checked=False: self._open_guide())
             self.act_license = menu.addAction("")
@@ -2169,6 +2294,7 @@ if HAS_QT:
                 act.setText(tr(ACCENT_COLORS[key]["name_key"], lang))
                 act.setChecked(key == cur_accent)
             self.act_lang.setText(f"{tr('menu_language', lang)}:  {tr('lang_toggle', lang)}")
+            self.act_templates.setText(tr("btn_templates", lang))
             self.act_guide.setText(tr("btn_guide", lang))
             self.act_license.setText(tr("btn_license", lang))
             self.act_store.setText(tr("btn_more_apps", lang))
@@ -2181,6 +2307,11 @@ if HAS_QT:
         def _set_accent(self, key: str) -> None:
             self.controller.set_theme_and_accent(str(self.controller.settings.data.get("theme", "dark")), key)
             self.apply_language_and_theme()
+
+        def _open_templates(self) -> None:
+            dialog = TemplatesDialog(self.controller, self)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.refresh_all()
 
         def _open_guide(self) -> None:
             GuideDialog(self.controller, self).exec()
