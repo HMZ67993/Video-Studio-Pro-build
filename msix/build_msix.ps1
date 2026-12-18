@@ -1,10 +1,11 @@
 # Packs the built EXE into a Microsoft Store MSIX.
 #
-#   pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro.exe -Version 1.0.0.0
+#   pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro.exe -Version 1.1.0.0
 #
-# Identity comes from Partner Center and only he can supply it. Until it is set, the script still
-# produces a structurally valid package (so CI proves the pipeline works) and prints a clear
-# STORE-READY: NO warning instead of failing the build.
+# Identity comes from Partner Center and only he can supply it. A release build with a placeholder
+# identity FAILS: a package that cannot be submitted must not be producible by accident. CI, which
+# has no identity, passes -AllowPlaceholder on purpose; that path produces a package whose name and
+# payload both say NOT-STORE-READY so it can never be mistaken for a submittable one.
 #
 # Environment/parameter equivalents:
 #   -IdentityName        reserved product identity, e.g. 12345HMZBytes.HMZVideoStudioPro
@@ -13,12 +14,13 @@
 #   -DisplayName
 param(
   [string]$Exe = "dist/HMZVideoStudioPro.exe",
-  [string]$Version = "1.0.0.0",
+  [string]$Version = "",   # empty = take it from APP_VERSION in video_studio.py
   [string]$IdentityName = $env:MSIX_IDENTITY_NAME,
   [string]$Publisher = $env:MSIX_PUBLISHER,
   [string]$PublisherDisplayName = $env:MSIX_PUBLISHER_DISPLAY_NAME,
   [string]$DisplayName = "HMZ Video Studio Pro",
-  [string]$OutDir = "dist"
+  [string]$OutDir = "dist",
+  [switch]$AllowPlaceholder
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,6 +28,19 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $msixDir = Join-Path $root "msix"
 
 if (-not (Test-Path $Exe)) { throw "EXE not found at $Exe. Build it first (build.bat or the GitHub Actions workflow)." }
+
+# --- version ----------------------------------------------------------------------------------
+# Defaulting to a literal "1.0.0.0" is how the README ended up documenting a build example that
+# disagreed with the application. Read the real version instead, and refuse anything MSIX rejects.
+if (-not $Version) {
+  $appVersion = (Select-String -Path (Join-Path $root "video_studio.py") -Pattern '^APP_VERSION\s*=\s*"([^"]+)"' |
+                 Select-Object -First 1).Matches[0].Groups[1].Value
+  if (-not $appVersion) { throw "Could not read APP_VERSION from video_studio.py; pass -Version explicitly." }
+  $Version = if ($appVersion -match '^\d+\.\d+\.\d+\.\d+$') { $appVersion } else { "$appVersion.0" }
+}
+if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+  throw "Version '$Version' is not a four-part MSIX version (expected x.y.z.w)."
+}
 
 # --- assets (regenerate if missing, so a fresh checkout never fails here) ---------------------
 $assets = Join-Path $msixDir "Assets"
@@ -41,12 +56,36 @@ if (-not $IdentityName) { $IdentityName = $placeholderIdentity }
 if (-not $Publisher) { $Publisher = $placeholderPublisher }
 if (-not $PublisherDisplayName) { $PublisherDisplayName = "HMZ-Bytes" }
 $storeReady = ($IdentityName -ne $placeholderIdentity) -and ($Publisher -ne $placeholderPublisher) -and ($Publisher -notlike "*Placeholder*")
+if (-not $storeReady -and -not $AllowPlaceholder) {
+  throw ("Refusing to build a Store package with a placeholder identity (Name='$IdentityName', Publisher='$Publisher'). " +
+         "Set MSIX_IDENTITY_NAME and MSIX_PUBLISHER from Partner Center. " +
+         "For a structure-only package in CI, pass -AllowPlaceholder; it is named NOT-STORE-READY and carries a marker file.")
+}
 
 $layout = Join-Path $OutDir "msix_layout"
 if (Test-Path $layout) { Remove-Item $layout -Recurse -Force }
 New-Item -ItemType Directory -Force $layout | Out-Null
 Copy-Item $Exe (Join-Path $layout "HMZVideoStudioPro.exe")
 Copy-Item $assets (Join-Path $layout "Assets") -Recurse
+# Licence material has to be inside the shipped artefact, not only in the repository: the LGPL
+# requires the licence text to travel with the binary, and the same package is what a reviewer sees.
+$notices = Join-Path $root "THIRD_PARTY_NOTICES.md"
+if (-not (Test-Path $notices)) { throw "THIRD_PARTY_NOTICES.md is missing from the repository root" }
+Copy-Item $notices (Join-Path $layout "THIRD_PARTY_NOTICES.md")
+$licenceDir = Join-Path $root "LICENSES"
+if (-not (Test-Path $licenceDir)) { throw "LICENSES/ is missing from the repository root" }
+Copy-Item $licenceDir (Join-Path $layout "LICENSES") -Recurse
+if (-not $storeReady) {
+  # Inside the payload as well as in the file name: whoever opens the package sees this first.
+  @(
+    "STORE-READY: NO",
+    "",
+    "This package was built with a placeholder identity and cannot be submitted to the Microsoft Store.",
+    "Identity : $IdentityName",
+    "Publisher: $Publisher",
+    "Set MSIX_IDENTITY_NAME and MSIX_PUBLISHER from Partner Center and rebuild without -AllowPlaceholder."
+  ) | Set-Content -Path (Join-Path $layout "STORE-READY-NO.txt") -Encoding UTF8
+}
 $manifest = Get-Content (Join-Path $msixDir "AppxManifest.xml") -Raw
 $manifest = $manifest.Replace('Name="HMZBytes.HMZVideoStudioPro"', "Name=`"$IdentityName`"")
 $manifest = $manifest.Replace('Publisher="CN=HMZ-Bytes-Placeholder"', "Publisher=`"$Publisher`"")
@@ -88,7 +127,8 @@ if (-not $makeappx) {
   }
 }
 
-$package = Join-Path $OutDir "HMZVideoStudioPro_$($Version)_x64.msix"
+$suffix = if ($storeReady) { "" } else { "_NOT-STORE-READY" }
+$package = Join-Path $OutDir "HMZVideoStudioPro_$($Version)_x64$suffix.msix"
 & $makeappx.FullName pack /d $layout /p $package /o
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
 
@@ -107,5 +147,5 @@ Write-Host "SHA-256: $hash"
 if ($storeReady) {
   Write-Host "STORE-READY: YES (identity $IdentityName, publisher $Publisher)"
 } else {
-  Write-Host "STORE-READY: NO - placeholder identity in use. Set MSIX_IDENTITY_NAME and MSIX_PUBLISHER from Partner Center before submitting to the Store."
+  Write-Warning "STORE-READY: NO - structure-only package produced because -AllowPlaceholder was passed. It is named $(Split-Path -Leaf $package) and contains STORE-READY-NO.txt. It cannot be submitted."
 }

@@ -108,6 +108,7 @@ try:
         QMainWindow,
         QMenu,
         QMessageBox,
+        QPlainTextEdit,
         QProgressBar,
         QPushButton,
         QSlider,
@@ -137,7 +138,7 @@ MEDIA_EXTS = (
 STICKER_MIME = "application/x-hmz-sticker"
 
 
-from video_studio_channel import updates_managed_externally
+from video_studio_channel import STORE, install_channel, updates_managed_externally
 
 
 def get_app_data_dir(custom_dir: Optional[Path] = None) -> Path:
@@ -1063,12 +1064,18 @@ if HAS_QT:
 
             btn_row2 = QHBoxLayout()
             self.btn_gumroad = QPushButton(tr("btn_buy_gumroad", lang))
+            self.btn_gumroad.setObjectName("GumroadPurchaseButton")
             self.btn_gumroad.clicked.connect(self._open_gumroad_purchase)
             self.btn_gumroad.setEnabled(bool(controller.license_mgr.get_gumroad_checkout_url()))
-            btn_manual_pay = QPushButton(tr("btn_manual_payment", lang))
-            btn_manual_pay.clicked.connect(lambda: ManualPaymentDialog(self.controller, self).exec())
             btn_row2.addWidget(self.btn_gumroad)
-            btn_row2.addWidget(btn_manual_pay)
+            # A Store copy is the free edition and unlocks with a key bought outside the Store, so
+            # it offers the purchase. It does not show local transfer details (InstaPay, wallet,
+            # bank): those are a direct-sale arrangement, not something a Store listing can point at.
+            if install_channel() != STORE:
+                btn_manual_pay = QPushButton(tr("btn_manual_payment", lang))
+                btn_manual_pay.setObjectName("ManualPaymentButton")
+                btn_manual_pay.clicked.connect(lambda: ManualPaymentDialog(self.controller, self).exec())
+                btn_row2.addWidget(btn_manual_pay)
             layout.addLayout(btn_row2)
             self._refresh_status_label()
             self._start_server_metadata_refresh()
@@ -1298,6 +1305,36 @@ if HAS_QT:
             btn_support = QPushButton(tr("about_support_btn", lang))
             btn_support.clicked.connect(self._open_support)
             layout.addWidget(btn_support)
+
+            # The same notices that ship beside the EXE are compiled into it, so they can be read
+            # from a Store copy or a single downloaded file where no LICENSES folder exists.
+            btn_notices = QPushButton(tr("about_notices_btn", lang))
+            btn_notices.setObjectName("NoticesButton")
+            btn_notices.clicked.connect(self._show_notices)
+            layout.addWidget(btn_notices)
+
+        def _show_notices(self) -> None:
+            try:
+                from video_studio_notices import full_text
+                body = full_text()
+            except Exception as exc:  # pragma: no cover - defensive
+                body = f"Third-party notices unavailable: {type(exc).__name__}: {exc}"
+            dlg = QDialog(self)
+            dlg.setWindowTitle(tr("about_notices_btn", self.controller.lang))
+            dlg.resize(760, 560)
+            lay = QVBoxLayout(dlg)
+            view = QPlainTextEdit()
+            view.setReadOnly(True)
+            view.setPlainText(body)
+            view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            lay.addWidget(view, 1)
+            close_btn = QPushButton(tr("btn_close", self.controller.lang))
+            close_btn.clicked.connect(dlg.accept)
+            row = QHBoxLayout()
+            row.addStretch(1)
+            row.addWidget(close_btn)
+            lay.addLayout(row)
+            dlg.exec()
 
         def _open_support(self) -> None:
             url = self.controller.license_mgr.get_support_url()
@@ -2916,6 +2953,41 @@ if HAS_QT:
             super().closeEvent(event)
 
 
+def selftest_multimedia(lines: List[str], plugins_root: Optional[str] = None) -> None:
+    """Prove the multimedia stack is really in the package.
+
+    This used to be WARN-only: a build that lost the QtMultimedia DLLs logged one warning and still
+    wrote RESULT PASS, so a release could ship with playback and recording dead for every user. A
+    failed import is a packaging fault and now raises, which `check()` records as FAIL.
+
+    A machine with no sound card is a different thing, not a build fault: the Windows runner that
+    builds the EXE has no audio device. An empty device list is recorded as WARN, with the count in
+    the log, so the build still passes where it cannot possibly test audio, and the reader can see
+    that audio was never exercised there.
+    """
+    from PySide6.QtMultimedia import QAudioSource, QMediaPlayer  # noqa: F401  (import is the test)
+    from PySide6.QtMultimedia import QMediaDevices
+    from PySide6.QtCore import QLibraryInfo
+
+    # The import is only half the proof: QtMultimedia imports fine while the multimedia *plugin*
+    # that actually decodes audio is missing, and then playback fails at the first Play click with
+    # nothing in the build log. The plugin is a separate file in the package, so check for it.
+    root = plugins_root or QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath)
+    plugin_dir = Path(root) / "multimedia"
+    plugins = sorted(p.name for p in plugin_dir.glob("*") if p.is_file()) if plugin_dir.is_dir() else []
+    if not plugins:
+        raise RuntimeError(f"no multimedia plugin in the package ({plugin_dir} is missing or empty)")
+    lines.append("INFO multimedia: plugins " + ", ".join(plugins))
+
+    outs = QMediaDevices.audioOutputs()
+    ins = QMediaDevices.audioInputs()
+    lines.append(f"INFO multimedia: {len(outs)} audio output(s), {len(ins)} audio input(s)")
+    if not outs:
+        lines.append("WARN multimedia: no audio output device on this machine (playback untested here)")
+    if not ins:
+        lines.append("WARN multimedia: no audio input device on this machine (recording untested here)")
+
+
 def run_selftest(out_path: Optional[str]) -> int:
     """Build-time smoke test (run against the compiled EXE). Writes PASS/FAIL lines to a file because
     the GUI build has no console. Exit code 0 only if every check passes."""
@@ -2971,11 +3043,7 @@ def run_selftest(out_path: Optional[str]) -> int:
         detect_beats(x[:22050], 22050)
 
     def t_multimedia() -> None:
-        # WARN-only: playback/recording will not work without it, but editing and export still do
-        try:
-            from PySide6.QtMultimedia import QAudioSource, QMediaPlayer  # noqa: F401
-        except Exception as exc:
-            lines.append(f"WARN multimedia: {type(exc).__name__}: {exc}")
+        selftest_multimedia(lines)
 
     def t_i18n() -> None:
         assert tr("app_title", "ar") and tr("app_title", "en")

@@ -7,6 +7,7 @@ the controller, the main window, the editor and the dialogs on the offscreen pla
 that signals are actually delivered, not merely declared.
 """
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -34,8 +35,12 @@ class BindingTests(unittest.TestCase):
 
     def test_no_source_file_still_imports_pyqt6_or_uses_pyqt_only_names(self):
         offenders = []
+        # video_studio_notices.py is generated data: it embeds the third-party notice, which
+        # explains in prose why the project left the old binding. It imports nothing from Qt at all
+        # (asserted below), so it is text, not code that could bind to the wrong library.
+        generated_data = {"video_studio_notices.py"}
         for path in ROOT.rglob("*.py"):
-            if "__pycache__" in path.parts:
+            if "__pycache__" in path.parts or path.name in generated_data:
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
             # Built from pieces so this file does not itself contain the needles it looks for.
@@ -43,6 +48,11 @@ class BindingTests(unittest.TestCase):
             if any(needle in text for needle in needles):
                 offenders.append(str(path.relative_to(ROOT)))
         self.assertEqual(offenders, [], f"PyQt-only constructs left: {offenders}")
+        # The exclusion above is only safe while that module stays data.
+        notices_source = (ROOT / "video_studio_notices.py").read_text(encoding="utf-8")
+        statements = [ln for ln in notices_source.splitlines()
+                      if re.match(r"\s*(import|from)\s+\S+\s+import\b|\s*import\s+\S+", ln)]
+        self.assertEqual(statements, [], "the notices module must stay data: it imports nothing")
 
 
 class HeadlessWidgetTests(unittest.TestCase):

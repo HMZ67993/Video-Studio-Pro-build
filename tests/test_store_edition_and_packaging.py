@@ -1,0 +1,277 @@
+# -*- coding: utf-8 -*-
+"""The Store edition is the free edition, and the licences travel with the package.
+
+Two failures this file exists to catch, both of which a green suite missed before:
+
+* a packaged copy was Pro with no key, which gives the paid edition away to anyone who installs
+  from the Store, and a Store copy showed local transfer details (InstaPay, wallet, bank) that
+  belong to a direct sale;
+* the licence texts lived only in the repository. The LGPL requires the licence to accompany the
+  binary, and the artefact people actually receive is the EXE or the MSIX, not the git checkout.
+
+The package tests read the build scripts as text. That is deliberate: the scripts cannot run here
+(no PowerShell, no Inno Setup, no Windows), so the only thing provable on this machine is what they
+are written to do. Each assertion names the line it depends on so a later edit that drops it fails
+here instead of in a release.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+
+import video_studio as vs  # noqa: E402
+import video_studio_channel as channel  # noqa: E402
+import video_studio_notices as notices  # noqa: E402
+from hmz_licensing import pro_entitlement  # noqa: E402
+from hmz_licensing.distribution import Distribution  # noqa: E402
+
+
+class _StubWorker:
+    """Stands in for the network worker the licence dialog starts, so no request leaves the box."""
+
+    def __init__(self, *a, **k):
+        self.update_fetched = _StubSignal()
+        self.finished = _StubSignal()
+
+    def isRunning(self):  # noqa: N802 - Qt spelling
+        return False
+
+    def start(self):
+        return None
+
+
+class _StubSignal:
+    def connect(self, *_a, **_k):
+        return None
+
+
+def _button_names(dialog) -> set:
+    return {b.objectName() for b in dialog.findChildren(QPushButton)}
+
+
+class StoreEditionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.controller = vs.StudioAppController(custom_data_dir=Path(self.tmp.name))
+        self._real_worker = vs.NetworkCheckWorkerThread
+        vs.NetworkCheckWorkerThread = _StubWorker
+
+    def tearDown(self):
+        vs.NetworkCheckWorkerThread = self._real_worker
+        self.tmp.cleanup()
+
+    def test_a_store_copy_is_not_pro_without_a_key(self):
+        self.assertFalse(pro_entitlement(distribution=Distribution.STORE))
+        self.assertFalse(self.controller.license_mgr.is_activated())
+
+    def test_the_store_dialog_offers_the_purchase_and_no_manual_transfer(self):
+        os.environ["HMZ_FORCE_CHANNEL"] = "store"
+        try:
+            self.assertEqual(channel.install_channel(), channel.STORE)
+            dialog = vs.LicenseDialog(self.controller)
+            names = _button_names(dialog)
+            dialog.close()
+        finally:
+            os.environ.pop("HMZ_FORCE_CHANNEL", None)
+        self.assertIn("GumroadPurchaseButton", names,
+                      "a Store copy must still offer the purchase: Pro unlocks with a key from outside")
+        self.assertNotIn("ManualPaymentButton", names,
+                         "a Store copy must not show local transfer details")
+
+    def test_a_portable_copy_still_shows_both_paths(self):
+        os.environ["HMZ_FORCE_CHANNEL"] = "portable"
+        try:
+            self.assertEqual(channel.install_channel(), channel.EXTERNAL)
+            dialog = vs.LicenseDialog(self.controller)
+            names = _button_names(dialog)
+            dialog.close()
+        finally:
+            os.environ.pop("HMZ_FORCE_CHANNEL", None)
+        self.assertIn("GumroadPurchaseButton", names)
+        self.assertIn("ManualPaymentButton", names)
+
+    def test_the_channel_check_does_not_leak_into_the_entitlement(self):
+        """Whatever channel the build thinks it is on, the licence answer is the same."""
+        os.environ["HMZ_FORCE_CHANNEL"] = "store"
+        try:
+            self.assertFalse(pro_entitlement(distribution=Distribution.STORE))
+        finally:
+            os.environ.pop("HMZ_FORCE_CHANNEL", None)
+
+
+class PolicyDocumentationTests(unittest.TestCase):
+    def test_no_document_still_says_a_store_copy_is_pro(self):
+        """hmz_licensing/README.md is the reference for all six apps: a stale line here spreads."""
+        phrases = ("Pro with no key", "Store copy is always True", "always True  # store")
+        offenders = []
+        for path in ROOT.rglob("*"):
+            if path.suffix not in (".py", ".md") or "__pycache__" in path.parts:
+                continue
+            if "tests" in path.parts:
+                continue  # the tests quote the old wording to explain what changed
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            if any(phrase in text for phrase in phrases):
+                offenders.append(str(path.relative_to(ROOT)))
+        self.assertEqual(offenders, [], f"stale Store-is-Pro wording in: {offenders}")
+
+
+class NoticesTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def test_the_notices_and_the_licence_texts_exist(self):
+        text = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        self.assertGreater(len(text), 1000)
+        for name in ("LGPL-3.0.txt", "GPL-3.0.txt"):
+            body = (ROOT / "LICENSES" / name).read_text(encoding="utf-8")
+            self.assertIn("Version 3", body, name)
+            self.assertGreater(len(body), 20000, f"{name} looks truncated")
+
+    def test_the_embedded_copy_matches_the_shipped_files(self):
+        """Drift here means the EXE carries a notice nobody reviewed."""
+        self.assertEqual(notices.notices_text(),
+                         (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"),
+                         "run python tools/embed_notices.py")
+        for key, filename in (("LGPL-3.0", "LGPL-3.0.txt"), ("GPL-3.0", "GPL-3.0.txt")):
+            self.assertEqual(notices.LICENCE_TEXTS[key],
+                             (ROOT / "LICENSES" / filename).read_text(encoding="utf-8"),
+                             "run python tools/embed_notices.py")
+
+    def test_the_notice_states_what_the_build_actually_does(self):
+        text = notices.notices_text()
+        # The distribution claim has to match the flags in the build script, not a hope.
+        self.assertIn("onefile-cache-mode=cached", (ROOT / "build.bat").read_text(encoding="utf-8", errors="replace"))
+        self.assertIn("LGPL", text)
+        self.assertIn("LICENSES/LGPL-3.0.txt", text)
+        self.assertIn("inside every distribution", text)
+        self.assertIn("not bundled", text.lower(), "FFmpeg and the AI runtime must be described as not bundled")
+        # The replaceability claim the build does not support. If a later edit puts it back, fail here.
+        self.assertIn("not replaceable in place", text)
+        self.assertIn("checkPayloadCache", text)
+        self.assertNotIn("can replace the Qt DLLs", text)
+
+    def test_the_about_dialog_opens_the_notices(self):
+        tmp = tempfile.TemporaryDirectory()
+        try:
+            controller = vs.StudioAppController(custom_data_dir=Path(tmp.name))
+            dialog = vs.AboutDialog(controller)
+            buttons = {b.objectName(): b for b in dialog.findChildren(QPushButton)}
+            self.assertIn("NoticesButton", buttons)
+            # The text the button opens is the embedded one, so it works with no LICENSES folder.
+            self.assertIn("GNU LESSER GENERAL PUBLIC LICENSE", notices.full_text())
+            dialog.close()
+        finally:
+            tmp.cleanup()
+
+
+class PackagingTests(unittest.TestCase):
+    def _read(self, rel: str) -> str:
+        return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
+
+    def test_the_msix_script_ships_the_notices(self):
+        script = self._read("msix/build_msix.ps1")
+        self.assertIn('"THIRD_PARTY_NOTICES.md"', script)
+        self.assertIn('"LICENSES"', script)
+        self.assertIn("Copy-Item $notices", script)
+        self.assertIn("Copy-Item $licenceDir", script)
+
+    def test_the_msix_script_refuses_a_placeholder_identity(self):
+        script = self._read("msix/build_msix.ps1")
+        self.assertIn("throw", script)
+        self.assertIn("-AllowPlaceholder", script)
+        # The refusal has to come before anything is written to the layout.
+        self.assertLess(script.index("Refusing to build a Store package"),
+                        script.index('New-Item -ItemType Directory -Force $layout'),
+                        "the identity check must run before the package is assembled")
+        # A structure-only package must be unmistakable.
+        self.assertIn("NOT-STORE-READY", script)
+        self.assertIn("STORE-READY-NO.txt", script)
+
+    def test_the_msix_version_comes_from_the_application(self):
+        script = self._read("msix/build_msix.ps1")
+        self.assertIn("APP_VERSION", script, "the script must read the real version, not a literal")
+        self.assertNotIn('[string]$Version = "1.0.0.0"', script)
+
+    def test_ci_asks_for_the_structure_only_package_on_purpose(self):
+        workflow = self._read(".github/workflows/build-windows.yml")
+        self.assertIn("-AllowPlaceholder", workflow)
+
+    def test_the_installer_ships_the_notices(self):
+        iss = self._read("installer.iss")
+        self.assertIn('Source: "THIRD_PARTY_NOTICES.md"', iss)
+        self.assertIn('Source: "LICENSES\\*"', iss)
+
+    def test_the_build_keeps_the_unpacked_directory(self):
+        for rel in ("build.bat", ".github/workflows/build-windows.yml"):
+            self.assertIn("--onefile-cache-mode=cached", self._read(rel), rel)
+
+    def test_ci_builds_on_every_push_to_main(self):
+        workflow = self._read(".github/workflows/build-windows.yml")
+        head = workflow.split("permissions:")[0]
+        self.assertIn("workflow_dispatch:", head)
+        self.assertIn("push:", head)
+        self.assertIn("branches:", head)
+        self.assertIn("- main", head)
+        self.assertIn('"v*"', head)
+
+    def test_the_workflow_uploads_the_notices_with_the_build(self):
+        workflow = self._read(".github/workflows/build-windows.yml")
+        self.assertIn("THIRD_PARTY_NOTICES.md", workflow)
+        self.assertIn("LICENSES/*", workflow)
+
+    def test_the_readme_build_example_matches_the_application(self):
+        readme = self._read("README.md")
+        expected = vs.APP_VERSION + ".0" if vs.APP_VERSION.count(".") == 2 else vs.APP_VERSION
+        self.assertIn(f"-Version {expected}", readme)
+        self.assertNotIn("-Version 1.0.0.0", readme)
+        self.assertNotIn("`v1.0.0`", readme)
+
+
+class SelfTestMultimediaTests(unittest.TestCase):
+    def test_a_missing_multimedia_stack_fails_the_selftest(self):
+        """It used to log WARN and still write RESULT PASS with audio dead for every user."""
+        saved = sys.modules.get("PySide6.QtMultimedia")
+        sys.modules["PySide6.QtMultimedia"] = None  # makes the import raise ImportError
+        lines = []
+        try:
+            with self.assertRaises(ImportError):
+                vs.selftest_multimedia(lines)
+        finally:
+            if saved is None:
+                sys.modules.pop("PySide6.QtMultimedia", None)
+            else:
+                sys.modules["PySide6.QtMultimedia"] = saved
+
+    def test_a_missing_multimedia_plugin_fails_the_selftest(self):
+        """The import succeeds without the plugin, so a build could pass and still not play audio."""
+        with tempfile.TemporaryDirectory() as empty:
+            with self.assertRaises(RuntimeError):
+                vs.selftest_multimedia([], plugins_root=empty)
+
+    def test_the_plugin_check_passes_on_a_real_qt_tree(self):
+        lines = []
+        vs.selftest_multimedia(lines)
+        self.assertTrue(any(ln.startswith("INFO multimedia: plugins ") for ln in lines), lines)
+
+    def test_a_machine_with_no_audio_device_is_only_a_warning(self):
+        """The build runner has no sound card; that is not a fault in the package."""
+        lines = []
+        vs.selftest_multimedia(lines)
+        self.assertTrue(any(ln.startswith("INFO multimedia:") for ln in lines), lines)
+
+
+if __name__ == "__main__":
+    unittest.main()

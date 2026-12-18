@@ -41,6 +41,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "dist\HMZVideoStudioPro.exe"; DestDir: "{app}"; Flags: ignoreversion
+; Licence material must travel with the shipped binary, not stay in the repository.
+Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LICENSES\*"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 ; Optional signed manifest (only exists when tools\keys\manifest.key was used). Never ship tools\, tests\ or keys.
 Source: "dist\integrity.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 

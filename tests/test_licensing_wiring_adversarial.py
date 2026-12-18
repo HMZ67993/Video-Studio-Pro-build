@@ -91,14 +91,21 @@ def test_no_network_means_no_crash_and_no_invented_data(manager):
 
 
 def test_a_store_build_never_contacts_the_licence_server(manager, monkeypatch):
-    """The Store owns the sale and the updates. Zero requests, Pro without a key."""
+    """The Store owns the updates only. Zero requests - and no free Pro either.
+
+    The second assertion used to say a packaged copy was Pro without a key, which gave the paid
+    edition away. The Store edition is the free edition; this test now pins both halves.
+    """
     mgr, transport = manager
     monkeypatch.setattr("hmz_licensing.updates.detect", lambda *a, **k: Distribution.STORE)
     before = len(transport.calls)
     check = app.check_updates()
     assert check.state.value == "store_managed"
     assert len(transport.calls) == before, "a packaged copy must not reach the licence server"
-    assert lic.pro_entitlement(distribution=Distribution.STORE) is True
+    assert lic.pro_entitlement(distribution=Distribution.STORE) is False
+    # A Store copy still gets the free allowance, and only that.
+    assert mgr.remaining_free_operations() > 0
+    assert mgr.is_activated() is False
 
 
 def test_the_free_allowance_runs_out_and_stays_out(manager):

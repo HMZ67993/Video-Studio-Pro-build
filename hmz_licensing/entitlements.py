@@ -6,7 +6,8 @@ uses are left?") and, for capped features, it owns the counter so the number sur
 restart and cannot be advanced by winding the clock forward or back: the counter only ever
 increases, it lives in the same protected state file as the licence, and it is mirrored.
 
-A packaged (Microsoft Store) copy is Pro with no key, so every feature is available there.
+The Microsoft Store edition is the free edition: it is governed by the same policy as every other
+distribution, and Pro comes only from a licence key.
 """
 
 from __future__ import annotations
@@ -15,8 +16,7 @@ from dataclasses import dataclass
 from typing import Dict, Optional
 
 from . import license as _license
-from .distribution import Distribution, detect
-from .profile import CAPPED, LOCKED, UNLIMITED, Entitlement
+from .profile import CAPPED, UNLIMITED, Entitlement
 
 
 @dataclass(frozen=True)
@@ -26,7 +26,7 @@ class FeatureAccess:
     remaining: Optional[int]     # None means unlimited
     used: int
     cap: Optional[int]
-    reason: str                  # "pro" | "free" | "cap_reached" | "locked" | "undeclared" | "store"
+    reason: str                  # "pro" | "free" | "cap_reached" | "locked" | "undeclared"
 
 
 def _policy(feature: str) -> Optional[Entitlement]:
@@ -53,18 +53,17 @@ def _save_counters(counters: Dict[str, int]) -> None:
 def access(feature: str, snapshot: Optional[_license.LicenseSnapshot] = None,
            distribution=None) -> FeatureAccess:
     """Whether `feature` may be used now, and how many uses are left."""
-    dist = distribution if distribution is not None else detect()
-    is_store = dist is Distribution.STORE or dist == "store"
+    # A Store copy is not privileged: the same policy applies to every distribution, so there is
+    # no store branch here any more. `distribution` is kept for callers and for future policy.
     snap = snapshot if snapshot is not None else _license.status()
     policy = _policy(feature)
     used = _counters().get(feature, 0)
     if policy is None:
         # Undeclared features fail closed and are reported, not silently allowed.
         return FeatureAccess(feature, False, 0, used, None, "undeclared")
-    if is_store or snap.is_pro:
+    if snap.is_pro:
         return FeatureAccess(feature, True, None, used,
-                             policy.cap if policy.kind == CAPPED else None,
-                             "store" if is_store else "pro")
+                             policy.cap if policy.kind == CAPPED else None, "pro")
     if policy.kind == UNLIMITED:
         return FeatureAccess(feature, True, None, used, None, "free")
     if policy.kind == CAPPED:
@@ -81,11 +80,12 @@ def consume(feature: str, snapshot: Optional[_license.LicenseSnapshot] = None,
     Call this *after* the action succeeded, so a failed or cancelled attempt is not counted.
     The returned access describes the use that was just granted (so `allowed` is True and
     `remaining` is what is left afterwards). A capped counter is only advanced for capped
-    features in the free state; Pro and Store use do not burn the free allowance.
+    features in the free state. Pro use does not burn the free allowance. The Store edition is the
+    free edition, so a Store copy does burn it, exactly like a portable copy.
     """
     current = access(feature, snapshot, distribution)
     if not current.allowed or current.reason != "free" or current.cap is None:
-        # Locked, cap reached, unlimited, Pro or Store: nothing to count.
+        # Locked, cap reached, unlimited or Pro: nothing to count.
         return current
     counters = _counters()
     counters[feature] = counters.get(feature, 0) + 1

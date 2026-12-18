@@ -210,6 +210,7 @@ if errorlevel 1 (
   --file-version=%FILE_VER% ^
   --product-version=%FILE_VER% ^
   --onefile-tempdir-spec="{CACHE_DIR}/HMZ-Bytes/VideoStudioPro/{VERSION}" ^
+  --onefile-cache-mode=cached ^
   --include-module=video_studio_guide_more ^
   --include-module=video_studio_record ^
   --include-module=video_studio_home ^

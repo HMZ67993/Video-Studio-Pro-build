@@ -8,7 +8,10 @@ Rules that the code enforces, not just documents:
 
 * No app module calls the licence server directly. All network goes through this package, which is
   what makes "the Store copy never contacts the licence server" checkable with a grep.
-* A packaged (Microsoft Store) copy is Pro with no key, on every app. The Store owns that sale.
+* The Microsoft Store edition is the free edition, on every app. A packaged copy behaves exactly
+  like a portable one: the same free allowance, and Pro only with a key bought outside the Store.
+  The Store owns the listing and the updates, not the licence. (This line used to say the
+  opposite, which gave the paid edition away to anyone who installed from the Store.)
 * Fail closed everywhere. An unreadable document, a bad signature, a missing field or an unknown
   state code never unlocks a feature.
 
@@ -69,7 +72,7 @@ Local, safe on the UI thread (file read plus signature check, no network):
 
 ```python
 status()            -> LicenseSnapshot   # state, expiry, grace, device counts, tampered flag
-pro_entitlement()   -> bool              # Store copy is always True
+pro_entitlement()   -> bool              # True only with a valid key; the Store copy is not special
 masked(serial)      -> "HMZX…1234"       # the only form the UI may show
 ```
 
@@ -97,7 +100,7 @@ offline grace window, which the server sets (`offline_grace_days` in its config 
 ```python
 access = feature_access("export")
 # FeatureAccess(feature, allowed, remaining, used, cap, reason)
-# reason: "pro" | "free" | "cap_reached" | "locked" | "undeclared" | "store"
+# reason: "pro" | "free" | "cap_reached" | "locked" | "undeclared"
 
 if access.allowed and access.reason == "free":
     consume_feature("export")   # only this call advances the counter

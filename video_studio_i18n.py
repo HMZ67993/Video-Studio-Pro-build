@@ -272,6 +272,7 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "about_dialog_title": ("عن البرنامج — HMZ Video Studio Pro", "About — HMZ Video Studio Pro"),
     "about_version": ("الإصدار:", "Version:"),
     "about_support_btn": ("التواصل مع الدعم الفني", "Contact Technical Support"),
+    "about_notices_btn": ("إشعارات الأطراف الثالثة والتراخيص", "Third-party notices and licences"),
     "update_available_title": ("تحديث جديد متوفر!", "New Update Available!"),
     "update_available_body": ("يتوفر الإصدار الجديد {ver}.\nالملاحظات: {notes}\nالبرنامج يفحص التحديث وينزّل الملف فقط، ولا يثبّته بنفسه: هيفتحلك صفحة التحميل وتشغّل الملف بنفسك.\nهل ترغب في فتح رابط التحميل؟", "Version {ver} is now available.\nNotes: {notes}\nThe app checks for updates and downloads the file, but does not install it for you: it opens the download page and you run the file yourself.\nWould you like to open the download page?"),
     "blend_normal": ("عادي", "Normal"),

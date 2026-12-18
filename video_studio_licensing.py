@@ -8,7 +8,8 @@ here re-implements licence logic: every decision comes from `hmz_licensing`.
 Policy declared for this app (data, not code - change it here and nowhere else):
   * export            free up to 5 uses, then Pro. The shipped 1.0 build already caps at five.
   * everything else   free and unlimited; editing must never depend on a licence.
-A packaged Microsoft Store copy is Pro with no key, handled inside the package.
+The Microsoft Store edition is the free edition: a packaged copy has the same free allowance
+as a portable one, and Pro unlocks with a key bought outside the Store.
 """
 
 from __future__ import annotations

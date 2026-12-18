@@ -224,11 +224,27 @@ def test_unlimited_and_undeclared_features(env):
     assert not feature_access("not_declared").allowed
 
 
-def test_store_distribution_is_pro_without_a_key(env):
+def test_store_distribution_is_the_free_edition(env):
+    """The Store edition is the free edition.
+
+    This test used to assert the opposite - that a packaged copy was Pro with no key. That is only
+    right if the app is sold outright on the Store; it is not, so a Store copy has to behave exactly
+    like a portable copy: the free allowance, and Pro only through a key bought outside the Store.
+    """
     env()
-    assert pro_entitlement(distribution=Distribution.STORE) is True
-    assert feature_access("export", distribution=Distribution.STORE).allowed
+    assert pro_entitlement(distribution=Distribution.STORE) is False
     assert pro_entitlement(distribution=Distribution.PORTABLE) is False
+    assert pro_entitlement(distribution=Distribution.STORE) == pro_entitlement(distribution=Distribution.PORTABLE)
+    # Same allowance as the portable copy, and it runs out the same way.
+    store = feature_access("export", distribution=Distribution.STORE)
+    portable = feature_access("export", distribution=Distribution.PORTABLE)
+    assert store.allowed and portable.allowed
+    assert store.remaining == portable.remaining and store.cap == portable.cap
+    assert store.reason == "free"
+    for _ in range(store.cap or 0):
+        assert consume_feature("export", distribution=Distribution.STORE).allowed
+    assert not feature_access("export", distribution=Distribution.STORE).allowed, "a Store copy must not outlast the free allowance"
+    assert feature_access("export", distribution=Distribution.STORE).reason == "cap_reached"
 
 
 def test_store_copy_makes_no_update_request(env):

@@ -1,11 +1,15 @@
 # Builds the single-file Windows EXE with Nuitka on GitHub's Windows runner.
-# Trigger: push a tag like v1.0.0, or run manually from the Actions tab.
+# Trigger: every push to main, a tag like v1.1.0, or run manually from the Actions tab.
+# Every push builds, because a commit that nobody built is a commit nobody can ship: one went out
+# that way and was only discovered when he asked for a build.
 # No secrets are needed. Code signing and the license keys are NOT part of CI (do those locally).
 name: Build Windows EXE
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -85,6 +89,7 @@ jobs:
             --file-version=${{ steps.ver.outputs.file_version }} `
             --product-version=${{ steps.ver.outputs.file_version }} `
             --onefile-tempdir-spec="{CACHE_DIR}/HMZ-Bytes/VideoStudioPro/{VERSION}" `
+            --onefile-cache-mode=cached `
             --include-module=video_studio_guide_more `
             --include-module=video_studio_record `
             --include-module=video_studio_home `
@@ -151,7 +156,7 @@ jobs:
           # Structure-only package while the Store identity is unset; the script prints
           # "STORE-READY: NO" and still produces a valid MSIX so the pipeline is proven.
           $v = python tools/print_version.py --four
-          pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro.exe -Version $v
+          pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro.exe -Version $v -AllowPlaceholder
           if (-not (Test-Path dist/HMZVideoStudioPro_*_x64.msix)) { throw "MSIX was not produced" }
 
       - name: SHA-256
@@ -171,6 +176,8 @@ jobs:
             dist/HMZ_AI_Runtime_Windows_Py312.zip
             dist/HMZ_AI_Runtime_Windows_Py312.sha256
             dist/SHA256.txt
+            THIRD_PARTY_NOTICES.md
+            LICENSES/*
           if-no-files-found: error
 
       - name: Attach to GitHub Release (tag builds only)
@@ -182,6 +189,9 @@ jobs:
             dist/HMZ_AI_Runtime_Windows_Py312.zip
             dist/HMZ_AI_Runtime_Windows_Py312.sha256
             dist/SHA256.txt
+            THIRD_PARTY_NOTICES.md
+            LICENSES/LGPL-3.0.txt
+            LICENSES/GPL-3.0.txt
 
       - name: Publish on-demand AI runtime release
         uses: softprops/action-gh-release@v2

@@ -638,15 +638,14 @@ def stored_serial_masked() -> str:
 def pro_entitlement(snapshot: Optional[LicenseSnapshot] = None, distribution=None) -> bool:
     """Whether Pro features are unlocked.
 
-    Policy: a packaged (Microsoft Store) copy is Pro with no key - the Store owns the sale and
-    the licence gate belongs to portable and setup builds only. That is the same answer for
-    every HMZ app.
-    """
-    from .distribution import Distribution, detect
+    Policy: the Microsoft Store edition is the free edition. A packaged copy behaves exactly like a
+    portable one - the same free allowance, and Pro only with a key bought outside the Store. The
+    Store owns the listing and the updates, not the licence.
 
-    dist = distribution if distribution is not None else detect()
-    if dist is Distribution.STORE or dist == "store":
-        return True
+    This used to return True for a packaged copy, which gave the paid edition away to anyone who
+    installed from the Store. `distribution` is still accepted so callers do not have to change,
+    but the answer no longer depends on it.
+    """
     snap = snapshot if snapshot is not None else status()
     return snap.is_pro
 
