@@ -277,6 +277,29 @@ _LUT_CACHE: Dict[Tuple[str, float, int], Optional[Tuple[int, np.ndarray]]] = {}
 _LUT_CACHE_LIMIT = 8
 
 
+_LUT_IDENTITY_CACHE: Dict[Tuple[str, float, int], bool] = {}
+
+
+def lut_identity_for_path(cube_path: str) -> bool:
+    """Whether this LUT is a no-op, cached with the file's identity like the table itself."""
+    parsed = parse_cube_lut(cube_path)
+    if parsed is None:
+        return True                     # unreadable LUT changes nothing
+    path = Path(cube_path)
+    try:
+        stat = path.stat()
+        key = (str(path.resolve()), round(stat.st_mtime, 3), int(stat.st_size))
+    except OSError:
+        key = (str(path), 0.0, 0)
+    if key in _LUT_IDENTITY_CACHE:
+        return _LUT_IDENTITY_CACHE[key]
+    verdict = lut_is_identity(parsed[0], parsed[1])
+    if len(_LUT_IDENTITY_CACHE) >= _LUT_CACHE_LIMIT:
+        _LUT_IDENTITY_CACHE.clear()
+    _LUT_IDENTITY_CACHE[key] = verdict
+    return verdict
+
+
 def parse_cube_lut(cube_path: str) -> Optional[Tuple[int, np.ndarray]]:
     path = Path(cube_path)
     try:
@@ -320,10 +343,53 @@ def _parse_cube_lut_uncached(path: Path) -> Optional[Tuple[int, np.ndarray]]:
         return None
 
 
+def lut_is_identity(lut_size: int, lut_table: np.ndarray, tolerance: float = 0.0015) -> bool:
+    """True when the LUT maps every node to itself, i.e. it changes nothing.
+
+    Most projects have no LUT, and the ones that do are often a neutral "log to log" or an identity
+    the user was handed. Detecting that once, at parse time, means the common case costs exactly
+    nothing: no colour conversion, no table lookups, no full-frame copy.
+    """
+    if lut_size <= 1 or lut_table is None:
+        return True
+    axis = np.linspace(0.0, 1.0, lut_size, dtype=np.float32)
+    # The table is indexed [b][g][r] with RGB values at each node.
+    r = axis[None, None, :]
+    g = axis[None, :, None]
+    b = axis[:, None, None]
+    return bool(np.max(np.abs(lut_table[..., 0] - r)) <= tolerance
+                and np.max(np.abs(lut_table[..., 1] - g)) <= tolerance
+                and np.max(np.abs(lut_table[..., 2] - b)) <= tolerance)
+
+
 def apply_cube_lut_to_frame(frame_bgr: np.ndarray, lut_size: int, lut_table: np.ndarray) -> np.ndarray:
+    """Sample the LUT trilinearly.
+
+    Nearest-node sampling bands every gradient: a sky that should ramp smoothly steps in visible
+    bands, and the number of steps is the LUT's resolution. Interpolating between the eight
+    surrounding nodes costs a little arithmetic and removes the banding.
+    """
+    if lut_size <= 1 or lut_table is None:
+        return frame_bgr
     rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-    idx = np.clip((rgb * (lut_size - 1)).round().astype(np.int32), 0, lut_size - 1)
-    mapped_rgb = lut_table[idx[..., 2], idx[..., 1], idx[..., 0]]
+    pos = np.clip(rgb * (lut_size - 1), 0.0, lut_size - 1.0)
+    i0 = np.floor(pos).astype(np.int32)
+    i1 = np.minimum(i0 + 1, lut_size - 1)
+    frac = pos - i0
+    fr, fg, fb = frac[..., 0:1], frac[..., 1:2], frac[..., 2:3]
+    r0, g0, b0 = i0[..., 0], i0[..., 1], i0[..., 2]
+    r1, g1, b1 = i1[..., 0], i1[..., 1], i1[..., 2]
+
+    def node(ri, gi, bi):
+        return lut_table[bi, gi, ri]
+
+    c00 = node(r0, g0, b0) * (1 - fr) + node(r1, g0, b0) * fr
+    c10 = node(r0, g1, b0) * (1 - fr) + node(r1, g1, b0) * fr
+    c01 = node(r0, g0, b1) * (1 - fr) + node(r1, g0, b1) * fr
+    c11 = node(r0, g1, b1) * (1 - fr) + node(r1, g1, b1) * fr
+    c0 = c00 * (1 - fg) + c10 * fg
+    c1 = c01 * (1 - fg) + c11 * fg
+    mapped_rgb = c0 * (1 - fb) + c1 * fb
     out_rgb = np.clip(mapped_rgb * 255.0, 0, 255).astype(np.uint8)
     return cv2.cvtColor(out_rgb, cv2.COLOR_RGB2BGR)
 
@@ -395,7 +461,8 @@ def _clip_needs_effects(clip: TimelineClip) -> bool:
         return True
     if (abs(cg.brightness) > 0.1 or abs(cg.contrast) > 0.1 or abs(cg.saturation) > 0.1
             or abs(cg.sharpness) > 0.5 or abs(cg.temperature) > 0.1 or abs(cg.tint) > 0.1
-            or abs(cg.highlights) > 0.1 or abs(cg.shadows) > 0.1 or cg.lut_path):
+            or abs(cg.highlights) > 0.1 or abs(cg.shadows) > 0.1
+            or (cg.lut_path and not lut_identity_for_path(cg.lut_path))):
         return True
     if clip.visual_effect and clip.visual_effect != "none":
         return True
@@ -476,7 +543,7 @@ def process_frame_effects(frame_bgr: np.ndarray, clip: TimelineClip, local_time:
         amount = cg.sharpness / 50.0
         img = cv2.addWeighted(img, 1.0 + amount, blurred, -amount, 0)
 
-    if cg.lut_path:
+    if cg.lut_path and not lut_identity_for_path(cg.lut_path):
         parsed_lut = parse_cube_lut(cg.lut_path)
         if parsed_lut is not None:
             img = apply_cube_lut_to_frame(img, parsed_lut[0], parsed_lut[1])
@@ -862,7 +929,7 @@ def build_ffmpeg_clip_filters(clip: TimelineClip) -> Tuple[List[str], List[str]]
         c = round(1.0 + cg.contrast / 100.0, 3)
         s = round(1.0 + cg.saturation / 100.0, 3)
         v_filters.append(f"eq=brightness={b}:contrast={c}:saturation={s}")
-    if cg.lut_path and os.path.exists(cg.lut_path):
+    if cg.lut_path and os.path.exists(cg.lut_path) and not lut_identity_for_path(cg.lut_path):
         safe_lut = cg.lut_path.replace("\\", "/")
         v_filters.append(f"lut3d=file='{safe_lut}'")
     if clip.chroma.enabled:
