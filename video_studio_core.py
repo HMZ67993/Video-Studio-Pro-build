@@ -1959,28 +1959,45 @@ class VideoStudioProject:
                     elif clip.transition_in == "wipe_right":
                         alpha[:, :int(w * (1.0 - tr_prog))] = 0.0
                     elif clip.transition_in == "wipe_up":
-                        alpha[int(h * (1.0 - tr_prog)):, :] = 0.0
+                        # Reveals a band at the bottom that grows upwards: everything above the
+                        # band is still hidden. (This used to hide only the top sliver, so the
+                        # layer appeared almost instantly and the wipe happened at the last moment.)
+                        alpha[:max(0, int(h * (1.0 - tr_prog))), :] = 0.0
                     elif clip.transition_in == "wipe_down":
-                        alpha[:int(h * tr_prog), :] = 0.0
+                        # Reveals a band at the top that grows downwards.
+                        alpha[min(h, int(h * tr_prog)):, :] = 0.0
                     elif clip.transition_in == "circle_reveal":
+                        # The radius has to reach the farthest CORNER at the end, not the diagonal of
+                        # the whole frame: with the old radius the circle covered the picture by
+                        # halfway through and the rest of the transition did nothing.
                         yy, xx = np.ogrid[:h, :w]
-                        radius = math.hypot(w, h) * tr_prog
+                        radius = math.hypot(w / 2.0, h / 2.0) * tr_prog
                         alpha[((xx-w/2)**2 + (yy-h/2)**2) > radius**2] = 0.0
                     elif clip.transition_in == "diamond":
                         yy, xx = np.ogrid[:h, :w]
                         dist = np.abs(xx-w/2)/(w/2) + np.abs(yy-h/2)/(h/2)
                         alpha[dist > 2.0 * tr_prog] = 0.0
                     elif clip.transition_in == "blinds":
+                        # Each pair of slats opens from its own start in proportion to the progress,
+                        # so the last frame of the transition shows the whole picture. The old rule
+                        # hid every second slat for the entire transition.
                         band = max(1, int(h / 12))
                         yy = np.arange(h)
-                        rows = ((yy % (band*2) >= band) | ((yy % (band*2)) > band * tr_prog))
-                        alpha[rows, :] = 0.0
+                        period = band * 2
+                        alpha[(yy % period) >= period * tr_prog, :] = 0.0
                     elif clip.transition_in == "checkerboard":
+                        # Two phases: the first set of squares fades in, then the second fills the
+                        # gaps. The old rule hid the second set for good, so half the picture never
+                        # arrived during the transition.
                         yy, xx = np.indices((h, w))
                         cell = max(8, min(w, h)//12)
-                        reveal = ((xx//cell + yy//cell) % 2) == 0
-                        alpha[~reveal] = 0.0
-                        alpha[reveal] *= min(1.0, tr_prog * 2)
+                        first = ((xx//cell + yy//cell) % 2) == 0
+                        if tr_prog <= 0.5:
+                            alpha[~first] = 0.0
+                            alpha[first] *= min(1.0, tr_prog * 2.0)
+                        else:
+                            alpha[first] *= 1.0
+                            alpha[~first] *= min(1.0, (tr_prog - 0.5) * 2.0)
                     elif clip.transition_in == "push_left":
                         px += (1.0 - tr_prog) * w
                     elif clip.transition_in == "push_right":
