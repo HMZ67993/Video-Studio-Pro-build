@@ -75,7 +75,7 @@ except Exception:
 MAX_CRASH_LOG_BYTES = 200 * 1024  # ~200 KB
 
 try:
-    from PySide6.QtCore import QByteArray, QPoint, QPointF, QRectF, Qt, QThread, QTimer, Signal
+    from PySide6.QtCore import QByteArray, QPoint, QPointF, QRectF, Qt, QThread, QTimer, Signal, qVersion
     from PySide6.QtGui import (
         QColor,
         QGuiApplication,
@@ -1369,7 +1369,10 @@ if HAS_QT:
             self.setMinimumHeight(160)
             self.setMouseTracking(True)
             self.duration = max(0.1, audiocurve.finite_or(getattr(clip, "duration", 1.0), 1.0))
-            self.points = audiocurve.to_points((getattr(clip, "keyframes", {}) or {}).get("volume_db", []))
+            # The clip's own duration, so a stored time outside the clip is pulled inside it here as
+            # well as on load: this was the one conversion that did not pass the bound.
+            self.points = audiocurve.to_points((getattr(clip, "keyframes", {}) or {}).get("volume_db", []),
+                                               duration=self.duration)
             self._drag = -1
             self._hit_radius = 9
             self._added_at_ms = -10000      # when the last click added a point, for the double-click rule
@@ -2063,10 +2066,16 @@ if HAS_QT:
 
             layout.addWidget(QLabel(tr("about_integrity", lang, status=controller.integrity_status)))
             layout.addWidget(QLabel(tr("about_copyright", lang)))
-            # The components' own copyright lines, where a user will actually look for them.
+            # The components' own copyright lines, where a user will actually look for them, and the
+            # versions this process actually loaded: a notice that names a version nobody checks is
+            # how a licence reference drifts away from the binaries.
             credits = QLabel(tr("about_component_copyright", lang))
             credits.setWordWrap(True)
             layout.addWidget(credits)
+            versions = QLabel(tr("about_component_versions", lang, qt=qVersion(),
+                                 pyside=_pyside_version(), python=f"{sys.version_info.major}.{sys.version_info.minor}"))
+            versions.setWordWrap(True)
+            layout.addWidget(versions)
             btn_support = QPushButton(tr("about_support_btn", lang))
             btn_support.clicked.connect(self._open_support)
             layout.addWidget(btn_support)
@@ -3999,6 +4008,16 @@ def run_selftest(out_path: Optional[str]) -> int:
     else:
         print(text)
     return 0 if ok_all else 1
+
+
+def _pyside_version() -> str:
+    """The PySide6 version this process imported, or "unknown". Never raises: About must open."""
+    try:
+        import PySide6
+
+        return str(getattr(PySide6, "__version__", "unknown"))
+    except Exception:  # pragma: no cover - About must open even in a broken build
+        return "unknown"
 
 
 def make_splash(pal: Dict[str, str], lang: str) -> Any:

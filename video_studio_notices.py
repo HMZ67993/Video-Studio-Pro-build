@@ -43,6 +43,31 @@ the terms of the components inside it.
   together with the Corresponding Application Code in a form and under terms that permit relinking;
   this product does not use that route. See the MSIX note below for where that leaves the Store
   package.
+- **What every buyer is entitled to, and where to get it.** Every buyer, including one who bought from
+  the Microsoft Store, can download the same program free of charge from
+  https://hmzbytes.gumroad.com as a ZIP or an installer, and in those the Qt libraries are ordinary
+  files that can be replaced; the Store package is a convenience, never the only way to obtain the
+  program.
+- **Which Qt version ships, and where its source is.** PySide6 `6.12.1` with Qt `6.12.1`, pinned in
+  `requirements.txt` and in `build.bat`; the application prints the version it actually loaded in its
+  About window, so this line cannot drift from the binaries.
+  - Qt `6.12.1`: https://download.qt.io/official_releases/qt/6.12/6.12.1/single/ (per-module archives
+    at `.../6.12.1/submodules/`), repositories at
+    https://code.qt.io/cgit/qt/qtbase.git/tag/?h=v6.12.1 and the other `qt/*` repositories.
+  - PySide6 `6.12.1`: https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/
+    and https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.12.1.
+- **The application code, in a form you can relink.** Every release attaches
+  `HMZVideoStudioPro_Application_Source.zip`: the application's source modules, the exact dependency
+  pins in `requirements.txt`, and the build scripts (`build.bat`, the workflow, the packaging scripts)
+  that produced the shipped artefact. With that and a modified Qt you can rebuild the program, or
+  replace the Qt files in the folder as `RELINK.md` describes. It is attached to every release next
+  to the download, not kept in a private repository.
+- **`RELINK.md` is written for the buyer**, not for the author: which files are Qt and which are the
+  application, how to swap a compatible Qt, how to rebuild from source, and what a correct result
+  looks like. It ships in the folder artefact and inside the MSIX, and it is in the source archive.
+- **Which channel ships what** is published as `SHIPMENT_MANIFEST.md`, generated at build time from
+  the folder artefact rather than written by hand: the ZIP and the installer carry the bundled
+  runtime, the Store package does not.
 - **In the signed MSIX package they are not replaceable, and this notice does not claim otherwise.**
   Windows protects `WindowsApps`, the package payload is signed, and swapping a DLL inside it breaks
   that signature and can be repaired or rolled back by Windows or the Store. Nobody has tested a
@@ -110,9 +135,11 @@ branch, so the binding was moved to PySide6 and PyQt6 is no longer a dependency.
   to the ZIP on the release page, so the source is delivered with the object code rather than
   reconstructed from a URL later. See https://github.com/HMZ67993/Video-Studio-Pro/releases.
 - **The editions differ on purpose.** The portable ZIP and the installer carry this runtime; the
-  Microsoft Store package (MSIX) contains **no FFmpeg at all** and downloads one into the user's own
-  profile on first use, so that the signed package never contains an LGPL binary whose libraries
-  cannot be replaced inside it.
+  Microsoft Store package (MSIX) does not bundle the runtime this application uses, and downloads one
+  into the user's own profile on first use. That is what this notice can state: Qt's own multimedia
+  backend ships its own FFmpeg-derived code inside Qt's plugin, and that code is part of Qt's
+  distribution, covered by Qt's licence and the Qt source reference above - it is not a copy of the
+  `ffmpeg/` runtime described here, and this application neither ships nor updates it.
 - The exact bytes are pinned by SHA-256 in `tools/fetch_ffmpeg.py`, together with a fixed release
   URL rather than the rolling "latest" tag, so the URL and the hash describe the same build
   permanently; a different archive is refused rather than shipped.

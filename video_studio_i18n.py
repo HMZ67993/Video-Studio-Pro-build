@@ -320,6 +320,7 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "about_dialog_title": ("عن البرنامج — HMZ Video Studio Pro", "About — HMZ Video Studio Pro"),
     "about_version": ("الإصدار:", "Version:"),
     "about_support_btn": ("التواصل مع الدعم الفني", "Contact Technical Support"),
+    "about_component_versions": ("Qt {qt} (PySide6 {pyside})، Python {python}. مصدر Qt متاح على download.qt.io، والمصدر المقابل لكل مكوّن مذكور في إشعارات الأطراف الثالثة.", "Qt {qt} (PySide6 {pyside}), Python {python}. Qt source is published at download.qt.io, and each component's corresponding source is named in the third-party notices."),
     "about_component_copyright": ("Qt وPySide6 © شركة Qt والمساهمون، برخصة LGPL v3. FFmpeg © مطوّرو FFmpeg، برخصة LGPL v2.1 أو أحدث.", "Qt and PySide6 © The Qt Company Ltd. and contributors, under LGPL v3. FFmpeg © the FFmpeg developers, under LGPL v2.1 or later."),
     "about_eula_missing": ("ملف الاتفاقية غير موجود بجانب البرنامج. راجع صفحة المنتج.", "The licence agreement file is not beside the application. See the product page."),
     "about_eula_btn": ("اتفاقية الترخيص", "Licence agreement"),

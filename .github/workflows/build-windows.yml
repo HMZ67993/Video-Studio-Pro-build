@@ -129,6 +129,10 @@ jobs:
           Copy-Item THIRD_PARTY_NOTICES.md dist/HMZVideoStudioPro/THIRD_PARTY_NOTICES.md
           Copy-Item LICENSES dist/HMZVideoStudioPro/LICENSES -Recurse
           Copy-Item EULA.md dist/HMZVideoStudioPro/EULA.md
+          Copy-Item RELINK.md dist/HMZVideoStudioPro/RELINK.md
+          # The hash of the EXE that is actually in the folder, written before anything that reads it.
+          $exeHash = (Get-FileHash dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Algorithm SHA256).Hash.ToLower()
+          "$exeHash  HMZVideoStudioPro.exe" | Out-File -Encoding ascii dist/HMZVideoStudioPro/SHA256.txt
           # FFmpeg ships as separate files in its own subfolder (LGPL shared build, libraries
           # replaceable). fetch_ffmpeg.py pins the archive by SHA-256 and refuses any other build.
           python tools/fetch_ffmpeg.py --target dist/HMZVideoStudioPro/ffmpeg
@@ -139,15 +143,26 @@ jobs:
           if (-not (Get-ChildItem "dist/HMZVideoStudioPro/ffmpeg" -Filter "avcodec-*.dll")) {
             throw "No FFmpeg DLLs beside ffmpeg.exe: a shared LGPL build must keep them separate"
           }
-          # The folder itself is the ZIP root: extracting it must produce one folder, not 200 loose files.
-          Compress-Archive -Path dist/HMZVideoStudioPro -DestinationPath dist/HMZVideoStudioPro_Windows_x64.zip -CompressionLevel Optimal
-          if (-not (Test-Path dist/HMZVideoStudioPro_Windows_x64.zip)) { throw "Folder ZIP was not created" }
           # The LGPL asks for the source that corresponds to the binary, not for a link to it, so the
           # release carries an archive of that source built from the same pinned commit.
           python tools/build_ffmpeg_source.py
           if (-not (Test-Path dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip)) {
             throw "The FFmpeg corresponding-source archive was not produced"
           }
+          # The application source a buyer needs to relink against their own Qt, and the manifest of
+          # what each channel ships. Both are deliverables, not documentation.
+          python tools/build_application_source.py
+          if (-not (Test-Path dist/HMZVideoStudioPro_Application_Source.zip)) {
+            throw "The application source archive was not produced"
+          }
+          python tools/build_channel_manifest.py --target dist/SHIPMENT_MANIFEST.md
+          if (-not (Test-Path dist/SHIPMENT_MANIFEST.md)) { throw "The shipment manifest was not produced" }
+          Copy-Item dist/SHIPMENT_MANIFEST.md dist/HMZVideoStudioPro/SHIPMENT_MANIFEST.md -Force
+
+          # The folder itself is the ZIP root: extracting it must produce one folder, not 200 loose
+          # files. Compressed after the manifest is in place, so the ZIP contains what it lists.
+          Compress-Archive -Path dist/HMZVideoStudioPro -DestinationPath dist/HMZVideoStudioPro_Windows_x64.zip -CompressionLevel Optimal -Force
+          if (-not (Test-Path dist/HMZVideoStudioPro_Windows_x64.zip)) { throw "Folder ZIP was not created" }
 
       - name: Build optional AI runtime bundle
         shell: pwsh
@@ -194,6 +209,13 @@ jobs:
           $v = python tools/print_version.py --four
           pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version $v -AllowPlaceholder
           if (-not (Test-Path dist/HMZVideoStudioPro_*_x64.msix)) { throw "MSIX was not produced" }
+          # Regenerated after packing, so the release manifest records the hash of the exact package
+          # that was uploaded, next to the commit, pins and toolchain that produced it.
+          $msix = Get-ChildItem dist/HMZVideoStudioPro_*_x64.msix | Select-Object -First 1
+          python tools/build_channel_manifest.py --target dist/SHIPMENT_MANIFEST.md --msix $msix.FullName
+          if (-not (Select-String -Path dist/SHIPMENT_MANIFEST.md -Pattern "SHA-256" -Quiet)) {
+            throw "The release manifest does not record the package hash"
+          }
 
       - name: Record the shipped FFmpeg build configuration
         shell: pwsh
@@ -227,6 +249,8 @@ jobs:
             dist/HMZVideoStudioPro_Windows_x64.sha256
             dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip
             dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
+            dist/HMZVideoStudioPro_Application_Source.zip
+            dist/SHIPMENT_MANIFEST.md
             dist/HMZVideoStudioPro_*_x64.msix
             dist/HMZVideoStudioPro_MSIX.sha256
             dist/HMZ_AI_Runtime_Windows_Py312.zip
@@ -259,11 +283,14 @@ jobs:
             dist/HMZVideoStudioPro_Windows_x64.sha256
             dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip
             dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
+            dist/HMZVideoStudioPro_Application_Source.zip
+            dist/SHIPMENT_MANIFEST.md
             dist/HMZ_AI_Runtime_Windows_Py312.zip
             dist/HMZ_AI_Runtime_Windows_Py312.sha256
             dist/SHA256.txt
             THIRD_PARTY_NOTICES.md
             EULA.md
+            RELINK.md
             LICENSES/LGPL-3.0.txt
             LICENSES/GPL-3.0.txt
 

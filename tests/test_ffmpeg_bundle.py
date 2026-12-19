@@ -366,10 +366,11 @@ class LicenceWordingTests(unittest.TestCase):
     """The notice has to state FFmpeg's licence correctly, and name the LGPL clause it relies on."""
 
     def setUp(self):
+        import re as _re
         self.notice = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
-        self.qt = self.notice[:self.notice.index("## FFmpeg")]
+        self.qt = _re.sub(r"\s+", " ", self.notice[:self.notice.index("## FFmpeg")])
         start = self.notice.index("## FFmpeg")
-        self.ffmpeg = self.notice[start:self.notice.index("## AI runtime", start)]
+        self.ffmpeg = _re.sub(r"\s+", " ", self.notice[start:self.notice.index("## AI runtime", start)])
 
     def test_ffmpeg_is_described_as_lgpl_2_1_or_later(self):
         self.assertIn("version 2.1 or later", self.ffmpeg)
@@ -383,13 +384,31 @@ class LicenceWordingTests(unittest.TestCase):
         self.assertIn("does not link the FFmpeg libraries", self.ffmpeg)
 
     def test_the_editions_are_explained(self):
-        self.assertIn("no FFmpeg at all", self.ffmpeg)
+        self.assertIn("does not bundle the runtime this application uses", self.ffmpeg)
+        # The claim this replaced was not true: Qt's own multimedia backend carries FFmpeg-derived
+        # code, so "the package contains no FFmpeg" could not be published unproven.
+        self.assertNotIn("no FFmpeg at all", self.ffmpeg)
+        self.assertIn("Qt's own multimedia backend", self.ffmpeg)
 
     def test_the_source_archive_is_named(self):
         self.assertIn("HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip", self.ffmpeg)
 
     def test_the_eula_is_named(self):
         self.assertIn("EULA.md", self.notice)
+
+    def test_the_entitlement_sentence_and_address(self):
+        self.assertIn("Every buyer, including one who bought from the Microsoft Store", self.qt)
+        self.assertIn("https://hmzbytes.gumroad.com", self.qt)
+        self.assertIn("never the only way to obtain the program", self.qt)
+
+    def test_the_qt_version_and_its_source_are_named(self):
+        self.assertIn("6.12.1", self.qt)
+        self.assertIn("https://download.qt.io/official_releases/qt/6.12/6.12.1/single/", self.qt)
+        self.assertIn("https://code.qt.io/cgit/qt/qtbase.git/tag/?h=v6.12.1", self.qt)
+
+    def test_the_embedded_copy_carries_the_same_sentence(self):
+        import video_studio_notices as embedded
+        self.assertIn("hmzbytes.gumroad.com", embedded.NOTICES_MARKDOWN)
 
 
 class ApplicationDirTests(unittest.TestCase):
@@ -403,6 +422,30 @@ class ApplicationDirTests(unittest.TestCase):
 
     def test_buildconf_reads_the_configure_line(self):
         self.assertEqual(ffmpeg_mod.ffmpeg_buildconf("/nonexistent/ffmpeg"), "")
+
+
+class SourceArchiveTests(unittest.TestCase):
+    """The corresponding-source build must pin its inputs, not trust whatever arrived."""
+
+    def setUp(self):
+        self.source = (ROOT / "tools" / "build_ffmpeg_source.py").read_text(encoding="utf-8")
+
+    def test_both_tarballs_are_pinned(self):
+        import importlib
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tools"))
+        module = importlib.import_module("build_ffmpeg_source")
+        for digest in (module.FFMPEG_SHA256, module.BUILDS_SHA256):
+            self.assertEqual(len(digest), 64)
+            int(digest, 16)
+
+    def test_the_download_has_a_timeout_retries_and_a_hash_check(self):
+        self.assertIn("timeout=timeout", self.source)
+        self.assertIn("attempts: int = 3", self.source)
+        self.assertIn("does not match the pinned", self.source)
+
+    def test_the_readme_inside_says_the_tarballs_are_content_identical_only(self):
+        self.assertIn("content-identical", self.source)
 
 
 if __name__ == "__main__":

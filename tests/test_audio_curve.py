@@ -420,5 +420,24 @@ class RoundTwoCurveTests(unittest.TestCase):
         self.assertEqual(opened, [self.clip.id], "the button must use the clip the panel is showing")
 
 
+class DurationBoundTests(unittest.TestCase):
+    """Every conversion passes the clip bound, including the one the widget uses on load."""
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def test_a_stored_keyframe_outside_the_clip_is_clamped_when_the_widget_loads(self):
+        import video_studio as vs
+        with tempfile.TemporaryDirectory() as tmp:
+            controller = vs.StudioAppController(custom_data_dir=Path(tmp))
+            clip = core.TimelineClip(clip_type="audio", name="Bed", source_path="/tmp/x.wav",
+                                     duration=5.0, source_out=5.0)
+            clip.keyframes["volume_db"] = [core.Keyframe(time_offset=99.0, value=40.0)]
+            widget = vs.AudioCurveWidget(clip)
+            self.assertEqual([(p.time, p.db) for p in widget.points], [(5.0, curve.MAX_DB)])
+
+
 if __name__ == "__main__":
     unittest.main()

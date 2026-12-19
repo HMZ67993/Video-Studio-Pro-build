@@ -100,7 +100,7 @@ Copy-Item $assets (Join-Path $layout "Assets") -Recurse
 # requires the licence text to travel with the binary, and the same package is what a reviewer sees.
 # It comes from the folder artefact and nowhere else, so the copy in the package is by construction
 # the copy that was built beside these binaries.
-foreach ($required in @("THIRD_PARTY_NOTICES.md", "EULA.md", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt")) {
+foreach ($required in @("THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt")) {
   if (-not (Test-Path (Join-Path $exeDir $required))) {
     throw ("$required is missing from the folder artefact. build.bat stages the notices and licence " +
            "texts into that folder; packaging must not take them from anywhere else.")

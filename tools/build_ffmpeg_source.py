@@ -24,16 +24,22 @@ import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import Optional
 
 # The exact FFmpeg commit inside the shipped build. The release asset is named
 # ffmpeg-n9.1-55-g7b14643730-...: 55 commits after the n9.1 tag, at 7b14643730.
 FFMPEG_COMMIT = "7b146437302f8fa39c94e26a088cc1b9ca0483fc"
 FFMPEG_COMMIT_SHORT = "7b14643730"
 FFMPEG_URL = f"https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/{FFMPEG_COMMIT}"
+# Measured on 2026-12-19. codeload builds these archives from the git tree on demand, so a change
+# here means GitHub changed how it packs them, not that the source changed - check the tree before
+# moving the constant, and never "fix" it by accepting whatever arrived.
+FFMPEG_SHA256 = "af45dfc68d3d1c63fdbe2822210ff13ddcd929072caf61d7cdfc14f0b8605a77"
 
 # The build scripts and configuration that produced the binaries.
 BUILDS_TAG = "autobuild-2026-12-18-12-47"
 BUILDS_URL = f"https://codeload.github.com/FFmpeg-Builds/FFmpeg-Builds/tar.gz/refs/tags/{BUILDS_TAG}"
+BUILDS_SHA256 = "e2d9bf284309b713d095d6a126b8bc8ee828809b8436d3c1e0a8c250cf9da03b"
 
 # The binary this source corresponds to, so nobody has to guess which build a tarball belongs to.
 SHIPPED_ASSET = "ffmpeg-n9.1-55-g7b14643730-win64-lgpl-shared-9.1.zip"
@@ -65,6 +71,14 @@ Studio Pro, published to satisfy the GNU Lesser General Public License version 3
   There is no `--enable-gpl` and no `--enable-nonfree`, which is what makes the result LGPL v3
   rather than GPL, and `--enable-shared` is what keeps the code in replaceable DLLs.
 
+## About these tarballs
+
+The two archives were downloaded from GitHub's codeload service and checked against the SHA-256
+values recorded in `SHA256SUMS.txt` at the time this source archive was built. codeload packs a git
+tree on demand, so the tarballs are content-identical to the commits named here but are not
+guaranteed to be byte-identical if they are fetched again later; the commits and the tag are what
+identify the source, and the checksums identify the copies shipped in this archive.
+
 ## How to rebuild it
 
 The build is reproducible from the two tarballs here, on Linux with Docker, using the FFmpeg-Builds
@@ -84,11 +98,45 @@ first use, so there is no LGPL binary inside the signed package to replace.
 """
 
 
-def download(url: str, target: Path) -> Path:
+def download(url: str, target: Path, expected_sha256: str = "", attempts: int = 3,
+             timeout: int = 120) -> Path:
+    """Fetch `url`, with a timeout per attempt, a few retries, and the pinned digest checked.
+
+    A source archive that arrives truncated or different is worse than none: it would be published
+    as the corresponding source for a binary it does not correspond to. So the bytes are checked
+    against the constant, and a mismatch stops the build with the reason rather than shipping.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
-    print(f"downloading {url}")
-    urllib.request.urlretrieve(url, target)
-    return target
+    last: Optional[Exception] = None
+    for attempt in range(1, attempts + 1):
+        partial = target.with_suffix(target.suffix + ".part")
+        try:
+            print(f"downloading {url}")
+            with urllib.request.urlopen(url, timeout=timeout) as response, open(partial, "wb") as handle:
+                while True:
+                    chunk = response.read(1 << 20)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+            digest = sha256_of(partial)
+            if expected_sha256 and digest != expected_sha256:
+                raise SystemExit(
+                    f"refusing {target.name}: sha256 {digest} does not match the pinned {expected_sha256}. "
+                    "If GitHub has changed how it packs archives, check that the git tree is still the "
+                    "same commit and update the constant deliberately; never accept the new bytes blind.")
+            partial.replace(target)
+            return target
+        except SystemExit:
+            raise
+        except Exception as exc:      # network, timeout, disk
+            last = exc
+            try:
+                partial.unlink()
+            except OSError:
+                pass
+            if attempt < attempts:
+                print(f"attempt {attempt} failed ({exc}); retrying")
+    raise SystemExit(f"could not download {url}: {last}")
 
 
 def sha256_of(path: Path) -> str:
@@ -105,8 +153,8 @@ def build(target: Path, work_dir: Path | None = None) -> Path:
         staging = Path(work_dir) if work_dir else Path(tmp)
         ffmpeg_tar = staging / f"FFmpeg-{FFMPEG_COMMIT}.tar.gz"
         builds_tar = staging / f"FFmpeg-Builds-{BUILDS_TAG}.tar.gz"
-        download(FFMPEG_URL, ffmpeg_tar)
-        download(BUILDS_URL, builds_tar)
+        download(FFMPEG_URL, ffmpeg_tar, FFMPEG_SHA256)
+        download(BUILDS_URL, builds_tar, BUILDS_SHA256)
 
         with tarfile.open(ffmpeg_tar) as probe:      # a source tarball, not a zip
             first = probe.getnames()[0]

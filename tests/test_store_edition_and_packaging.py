@@ -415,5 +415,170 @@ class RoundTwoPackagingTests(unittest.TestCase):
         self.assertTrue(callable(vs.AudioCurveDialog))
 
 
+class EulaTests(unittest.TestCase):
+    """A document that ships to buyers cannot carry a placeholder or a bracketed decision."""
+
+    def setUp(self):
+        import re as _re
+        self.eula = _re.sub(r"\s+", " ", (ROOT / "EULA.md").read_text(encoding="utf-8"))
+
+    def test_no_bracketed_placeholders_survive(self):
+        self.assertNotIn("[", self.eula)
+        self.assertNotIn("]", self.eula)
+        self.assertNotIn("draft", self.eula.lower())
+        self.assertNotIn("to be confirmed", self.eula.lower())
+
+    def test_the_decisions_he_made_are_in_it(self):
+        self.assertIn("msham.2013@gmail.com", self.eula)
+        self.assertIn("laws of the Arab Republic of Egypt", self.eula)
+
+    def test_it_points_at_the_component_licences(self):
+        self.assertIn("THIRD_PARTY_NOTICES.md", self.eula)
+
+    def test_the_reverse_engineering_clause_carves_out_the_third_party_parts(self):
+        """A blanket ban would contradict the LGPL rights the same package grants."""
+        self.assertIn("does not apply to Qt, PySide6 or FFmpeg", self.eula)
+        self.assertIn("GNU Lesser General Public License version 3", self.eula)
+        self.assertIn("version 2.1 or later", self.eula)
+
+    def test_the_installer_refuses_a_folder_without_the_eula(self):
+        installer = (ROOT / "installer.iss").read_text(encoding="utf-8")
+        self.assertIn('dist\\HMZVideoStudioPro\\EULA.md', installer)
+
+
+class AboutVersionTests(unittest.TestCase):
+    """About prints the Qt the process actually loaded, so the notice's version cannot drift."""
+
+    def test_about_shows_the_runtime_versions(self):
+        source = (ROOT / "video_studio.py").read_text(encoding="utf-8")
+        self.assertIn("about_component_versions", source)
+        self.assertIn("qVersion()", source)
+        self.assertIn("def _pyside_version(", source)
+
+    def test_the_version_helper_returns_a_string(self):
+        import video_studio as vs
+        self.assertIsInstance(vs._pyside_version(), str)
+        self.assertTrue(vs._pyside_version())
+
+
+class RelinkDeliverableTests(unittest.TestCase):
+    """The five deliverables that make the relinking route real rather than described."""
+
+    def setUp(self):
+        import re as _re
+        self.flat = lambda text: _re.sub(r"\s+", " ", text)
+        self.notice = self.flat((ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"))
+        self.eula = self.flat((ROOT / "EULA.md").read_text(encoding="utf-8"))
+        self.relink = self.flat((ROOT / "RELINK.md").read_text(encoding="utf-8"))
+
+    def test_one_the_qt_and_pyside_sources_are_referenced(self):
+        self.assertIn("https://download.qt.io/official_releases/qt/6.12/6.12.1/single/", self.notice)
+        self.assertIn("https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/", self.notice)
+        self.assertIn("https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.12.1", self.notice)
+
+    def test_two_the_application_source_is_a_shipped_archive(self):
+        self.assertIn("HMZVideoStudioPro_Application_Source.zip", self.notice)
+        workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+        self.assertIn("tools/build_application_source.py", workflow)
+        self.assertIn("HMZVideoStudioPro_Application_Source.zip", workflow)
+        source = (ROOT / "tools" / "build_application_source.py").read_text(encoding="utf-8")
+        for required in ("requirements.txt", "build.bat", "RELINK.md"):
+            self.assertIn(required, source)
+
+    def test_three_relink_md_is_written_for_a_buyer(self):
+        for section in ("What is what", "Swap a compatible Qt without rebuilding",
+                        "Rebuild the application from source", "What a correct result looks like"):
+            self.assertIn(section, self.relink)
+        self.assertIn("qwindows.dll", self.relink)
+        self.assertIn("RESULT PASS", self.relink)
+
+    def test_four_the_eula_permits_the_acts_the_licences_grant(self):
+        self.assertIn("This restriction does not apply to Qt, PySide6 or FFmpeg", self.eula)
+        self.assertIn("you may modify, replace and reverse engineer Qt and PySide6", self.eula)
+        self.assertIn("rebuild this application against a modified Qt or PySide6", self.eula)
+
+    def test_five_the_channel_manifest_is_generated_not_written(self):
+        tool = (ROOT / "tools" / "build_channel_manifest.py").read_text(encoding="utf-8")
+        self.assertIn("does not exist. Build the folder artefact first", tool)
+        self.assertIn("ffmpeg/", tool)
+        self.assertIn("MSIX", tool)
+        workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+        self.assertIn("tools/build_channel_manifest.py", workflow)
+        self.assertIn("SHIPMENT_MANIFEST.md", workflow)
+
+    def test_the_manifest_tool_reads_the_artefact_and_refuses_a_missing_one(self):
+        import importlib
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tools"))
+        module = importlib.import_module("build_channel_manifest")
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                module.build(Path(tmp) / "m.md", Path(tmp) / "nope")
+            folder = Path(tmp) / "artefact"
+            (folder / "LICENSES").mkdir(parents=True)
+            (folder / "ffmpeg").mkdir()
+            for name in ("HMZVideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
+                         "SHA256.txt", "Qt6Core.dll", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt",
+                         "ffmpeg/ffmpeg.exe"):
+                (folder / name).write_bytes(b"x")
+            written = module.build(Path(tmp) / "m.md", folder)
+            text = written.read_text(encoding="utf-8")
+            self.assertIn("Portable ZIP and installer", text)
+            self.assertIn("Microsoft Store package (MSIX)", text)
+            self.assertIn("not** included", text)
+
+    def test_the_folder_artefact_carries_relink_and_the_manifest(self):
+        bat = (ROOT / "build.bat").read_text(encoding="utf-8")
+        self.assertIn('copy /y "RELINK.md"', bat)
+        self.assertIn("SHIPMENT_MANIFEST.md", bat)
+        msix = (ROOT / "msix" / "build_msix.ps1").read_text(encoding="utf-8")
+        self.assertIn("RELINK.md", msix)
+
+
+class ManifestRecordsTheBuildTests(unittest.TestCase):
+    """The manifest has to show that the source materials match what was actually distributed."""
+
+    def _manifest(self, msix: bool = False):
+        import importlib
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tools"))
+        module = importlib.import_module("build_channel_manifest")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "artefact"
+            (folder / "LICENSES").mkdir(parents=True)
+            (folder / "ffmpeg").mkdir()
+            for name in ("HMZVideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
+                         "SHA256.txt", "Qt6Core.dll", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt",
+                         "ffmpeg/ffmpeg.exe"):
+                (folder / name).write_bytes(b"x")
+            package = Path(tmp) / "HMZVideoStudioPro_1.1.1.0_x64.msix"
+            if msix:
+                package.write_bytes(b"package bytes")
+            return module.build(Path(tmp) / "m.md", folder, package if msix else None).read_text(encoding="utf-8")
+
+    def test_it_records_the_commit_pins_and_script(self):
+        text = self._manifest()
+        self.assertIn("source commit:", text)
+        self.assertIn("PySide6==6.12.1", text)
+        self.assertIn("build.bat", text)
+        self.assertIn("--include-module=PySide6.QtMultimedia", text)
+
+    def test_it_records_the_toolchain(self):
+        text = self._manifest()
+        self.assertIn("toolchain:", text)
+        self.assertIn("Python ", text)
+
+    def test_it_records_the_package_hash_when_it_has_the_package(self):
+        text = self._manifest(msix=True)
+        self.assertIn("HMZVideoStudioPro_1.1.1.0_x64.msix", text)
+        self.assertIn("SHA-256", text)
+
+    def test_it_says_what_reproduction_means_and_what_differs(self):
+        text = self._manifest()
+        self.assertIn("will not be byte-identical", text)
+        self.assertIn("timestamps", text)
+        self.assertIn("RELINK.md", text)
+
+
 if __name__ == "__main__":
     unittest.main()

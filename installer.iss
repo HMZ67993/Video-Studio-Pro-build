@@ -49,6 +49,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 #if !FileExists("dist\HMZVideoStudioPro\LICENSES\GPL-3.0.txt")
   #error The licence texts are missing from the folder artefact; build.bat must copy LICENSES in.
 #endif
+#if !FileExists("dist\HMZVideoStudioPro\EULA.md")
+  #error The licence agreement is missing from the folder artefact; build.bat must copy EULA.md in.
+#endif
 #if !FileExists("dist\HMZVideoStudioPro\ffmpeg\ffmpeg.exe")
   #error The bundled FFmpeg is missing from the folder artefact; run tools\fetch_ffmpeg.py.
 #endif

@@ -1,8 +1,7 @@
 # End-user licence agreement — HMZ Video Studio Pro
 
-**This is a draft.** It states the terms the product is sold under in plain language, and the author
-must read and accept it before the first sale. Items in square brackets are decisions only he can
-make.
+This agreement is written in plain language on purpose: it is the same text the application shows
+from its About window, and it ships inside every package.
 
 ## 1. What you may do
 
@@ -14,21 +13,32 @@ as you like, with the limits shown in the application.
 
 - Redistribute, sell, rent, sublicense or publish the application or your licence key.
 - Remove or alter any copyright, licence or attribution notice in the application or its files.
-- Reverse engineer, decompile or disassemble the application, except where the law expressly permits
-  it despite this clause.
+- Reverse engineer, decompile or disassemble the parts of the application that HMZ-Bytes owns, except
+  where the law expressly permits it. **This restriction does not apply to Qt, PySide6 or FFmpeg.**
+  Nothing in this agreement limits any right you have under the licences of those components, and
+  specifically: you may modify, replace and reverse engineer Qt and PySide6, and the parts of this
+  application that link to them, for the purpose of exercising the rights the GNU Lesser General
+  Public License gives you over those libraries, including debugging your modifications; you may
+  rebuild this application against a modified Qt or PySide6 using the source and build scripts
+  published with every release; and you may replace the Qt, PySide6 or FFmpeg files in your copy with
+  your own builds. Those acts are permitted by this agreement, not merely tolerated by it.
 - Use the application to break the law, or to process material you have no right to use.
 
 ## 3. What stays ours
 
 The application, its source code and its name remain the property of HMZ-Bytes. This agreement gives
-you a licence, not ownership.
+you a licence, not ownership. The third-party components in section 4 are not owned by HMZ-Bytes and
+are not covered by this paragraph.
 
 ## 4. Third-party components
 
-The application contains third-party components, including Qt, PySide6 and FFmpeg. Their licences and
-copyright notices are in `THIRD_PARTY_NOTICES.md` and in the `LICENSES` folder that ships with the
-application, and the same texts are readable inside the application. Where those licences give you
-rights, they override anything in this agreement that would restrict them.
+The application contains third-party components: Qt and PySide6, licensed under the GNU Lesser
+General Public License version 3, and FFmpeg, licensed under the GNU Lesser General Public License
+version 2.1 or later and conveyed here under version 3. Their licences and copyright notices are in
+`THIRD_PARTY_NOTICES.md` and in the `LICENSES` folder that ships with the application, and the same
+texts are readable inside the application. Where those licences give you rights, they override
+anything in this agreement that would restrict them, and if any term here conflicts with one of
+them, that licence governs for that component.
 
 ## 5. Updates and support
 
@@ -55,9 +65,17 @@ free edition may be used again under a new acceptance.
 
 ## 9. Which law applies
 
-This agreement is governed by the laws of [Egypt], and the courts of [Egypt] have jurisdiction,
-without affecting any right you have under the mandatory law of your own country.
+This agreement is governed by the laws of the Arab Republic of Egypt, and the courts of Egypt have
+jurisdiction, without affecting any right you have under the mandatory law of your own country.
 
-## 10. Contact
+## 10. The components you may modify
 
-[hmzbytes.support@gmail.com] — the support address published with the product.
+Qt, PySide6 and FFmpeg are licensed to you by their own licensors under the GNU Lesser General
+Public License, and the section above says what that means here: modifying, replacing, rebuilding
+against and reverse engineering those components is permitted. `RELINK.md`, which ships with the
+application, explains how to do it, and `THIRD_PARTY_NOTICES.md` names where their source is
+published.
+
+## 11. Contact
+
+msham.2013@gmail.com — the support address published with the product and with every release.

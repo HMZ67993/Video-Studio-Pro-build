@@ -279,9 +279,14 @@ if /i "%BUILD_KIND%"=="onefile" (
         echo [ERROR] EULA.md is missing. The terms of sale must ship with the binaries.
         goto :failed
     )
+    if not exist "RELINK.md" (
+        echo [ERROR] RELINK.md is missing. The relinking instructions must ship with the binaries.
+        goto :failed
+    )
     copy /y "THIRD_PARTY_NOTICES.md" "%DIST_DIR%\%APP_NAME%\THIRD_PARTY_NOTICES.md" >nul
     xcopy /e /i /y /q "LICENSES" "%DIST_DIR%\%APP_NAME%\LICENSES" >nul
     copy /y "EULA.md" "%DIST_DIR%\%APP_NAME%\EULA.md" >nul
+    copy /y "RELINK.md" "%DIST_DIR%\%APP_NAME%\RELINK.md" >nul
     rem FFmpeg ships as separate files in its own subfolder: an LGPL shared build, so the
     rem libraries stay replaceable. tools\fetch_ffmpeg.py pins the exact archive by SHA-256 and
     rem refuses anything else, including any GPL-configured build.
@@ -343,6 +348,13 @@ if /i not "%BUILD_KIND%"=="onefile" (
     "%PY%" -c "import pathlib,zipfile; root=pathlib.Path(r'%DIST_DIR%'); folder=root/'%APP_NAME%'; out=root/'%APP_NAME%_Windows_x64.zip'; z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,compresslevel=6); [z.write(f, str(f.relative_to(root))) for f in sorted(folder.rglob('*')) if f.is_file()]; z.close(); print('ZIP:', out)"
     if errorlevel 1 goto :failed
     "%PY%" -c "import hashlib,pathlib; p=pathlib.Path(r'%DIST_DIR%\%APP_NAME%_Windows_x64.zip'); h=hashlib.sha256(p.read_bytes()).hexdigest(); pathlib.Path(r'%DIST_DIR%\%APP_NAME%_Windows_x64.sha256').write_text(h+'  '+p.name+'\n',encoding='ascii')"
+    if errorlevel 1 goto :failed
+    rem What each channel ships, generated from the folder that was just built, and the source a
+    rem buyer needs in order to relink the program against their own Qt.
+    "%PY%" tools\build_channel_manifest.py --target "%DIST_DIR%\SHIPMENT_MANIFEST.md" --folder "%DIST_DIR%\%APP_NAME%"
+    if errorlevel 1 goto :failed
+    copy /y "%DIST_DIR%\SHIPMENT_MANIFEST.md" "%DIST_DIR%\%APP_NAME%\SHIPMENT_MANIFEST.md" >nul
+    "%PY%" tools\build_application_source.py
     if errorlevel 1 goto :failed
 )
 
