@@ -162,10 +162,10 @@ class TextEditorPanel(QScrollArea):
         self._row(gl, 3, "txt_letter_spacing", self.sp_ls)
         self._row(gl, 4, "txt_line_spacing", self.sp_line)
 
-        # Three fonts are free. The rest of the list stays visible and says what unlocks it: a free
-        # copy keeps working with the font it already has rather than being reset behind its back.
-        if not entitlements.is_pro():
-            locks.apply_lock(self.cmb_font, "custom_fonts", self.c.lang)
+        # Three fonts are free, so the box itself stays enabled: disabling it locked a free user out
+        # of the fonts the free edition promises. A Pro family carries the lock mark and is refused
+        # on selection by _on_font_changed, which puts the clip's own font back.
+        self._mark_pro_fonts()
 
         # ---- fill ----
         g, gl = self._group("txt_grp_fill", body)
@@ -343,6 +343,20 @@ class TextEditorPanel(QScrollArea):
         if now - self._last_snapshot > 1.0:
             self.c.project.push_undo_snapshot()
             self._last_snapshot = now
+
+    def _mark_pro_fonts(self) -> None:
+        """Mark the families this copy may not use, leaving the free ones plain and selectable."""
+        if entitlements.is_pro():
+            return
+        model = self.cmb_font.model()
+        for row in range(self.cmb_font.count()):
+            family = self.cmb_font.itemText(row)
+            if entitlements.font_allowed(family):
+                continue
+            self.cmb_font.setItemText(row, family + locks.LOCK_MARK)
+            item = model.item(row) if hasattr(model, "item") else None
+            if item is not None:
+                item.setToolTip(locks.tooltip("custom_fonts", self.c.lang))
 
     def _on_font_changed(self, font) -> None:
         """Three fonts are free; picking another explains instead of silently changing the style."""

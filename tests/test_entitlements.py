@@ -184,7 +184,11 @@ class FreeCopyCanWorkTests(unittest.TestCase):
 
 
 class LockedControlsAreVisibleTests(unittest.TestCase):
-    """Free must not feel like a crippled demo: the control is there, disabled, with the reason."""
+    """Free must not feel like a crippled demo: the control is there, disabled, with the reason.
+
+    The per-gate controls are driven for real in tests/test_entitlement_controls.py; this class
+    covers the mechanism they all use and the two export controls, which live in a dialog.
+    """
 
     @classmethod
     def setUpClass(cls):
@@ -206,6 +210,12 @@ class LockedControlsAreVisibleTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+        # A controller fills the licensing module's caches in the background; clear them so a later
+        # test in the same run does not inherit them.
+        import video_studio_licensing as licensing
+        licensing._payment_cache = []
+        licensing._support_url_cache = ""
+        licensing._update_hours_cache = 0
 
     def test_the_export_dialog_shows_4k_and_nvenc_locked(self):
         from PySide6.QtCore import Qt
@@ -240,29 +250,6 @@ class LockedControlsAreVisibleTests(unittest.TestCase):
             self.locks.lock_combo_item(combo, 1, "social_presets", "en")
         self.assertIn(self.locks.LOCK_MARK, combo.itemText(1))
         self.assertFalse(combo.model().item(1).isEnabled())
-
-    def test_every_panel_gate_is_wired_to_the_lock_helper(self):
-        """The panels must lock through the one helper, and never invent a rule of their own."""
-        panels = (ROOT / "video_studio_panels.py").read_text(encoding="utf-8")
-        text_panel = (ROOT / "video_studio_textpanel.py").read_text(encoding="utf-8")
-        app = (ROOT / "video_studio.py").read_text(encoding="utf-8")
-        expected = {
-            "video_studio_panels.py": [("cmb_curve", "speed_curve"), ("cmb_eq", "eq"),
-                                       ("cb_ducking", "ducking"), ("btn_curve", "audio_curve"),
-                                       ("ai_tools", "ai_tools")],
-            "video_studio_textpanel.py": [("cmb_font", "custom_fonts"), ("sp_stroke", "text_outline"),
-                                          ("ck_shadow", "text_shadow")],
-            "video_studio.py": [("export_4k", "export_4k"), ("export_nvenc", "export_nvenc"),
-                                ("social_presets", "social_presets"), ("templates", "templates"),
-                                ("subtitles", "subtitles")],
-        }
-        for name, pairs in expected.items():
-            body = {"video_studio_panels.py": panels, "video_studio_textpanel.py": text_panel,
-                    "video_studio.py": app}[name]
-            for anchor, key in pairs:
-                self.assertIn(key, body, f"{name} never mentions the {key} gate")
-                self.assertTrue(("apply_lock" in body or "lock_combo_item" in body
-                                 or "allowed(" in body or "explain(" in body), name)
 
     def test_no_panel_hides_a_pro_feature_by_removing_it(self):
         """Nothing may be deleted from the interface for being Pro: it is shown and locked."""

@@ -14,6 +14,8 @@ The split he set on 19 December 2026:
   Pro: 4K and NVENC, the eight AI tools, the audio curve, the speed curve, ducking, the equaliser,
   the subtitle editor (which is how a cue reaches the picture), templates and the social presets,
   custom fonts with shadow and outline, the full sticker library and adding your own images.
+  (There is no gradient control in this build, so there is no gradient gate either: a gate
+  nothing enforces would be a promise the program does not keep.)
 
 Two rules that are not obvious from that list, and that the interface depends on:
 
@@ -98,9 +100,6 @@ GATES: Dict[str, Gate] = dict([
     _gate("text_outline", "حدود النص", "Text outline",
           "حدود النص متاحة في Pro.",
           "Text outline is part of Pro."),
-    _gate("text_gradient", "تدرج النص", "Text gradient",
-          "تدرج النص متاح في Pro.",
-          "Text gradient is part of Pro."),
     _gate("sticker_library", "مكتبة الملصقات الكاملة", "The full sticker library",
           "المكتبة الكاملة للملصقات متاحة في Pro. المجموعة الأساسية مجانية.",
           "The full sticker library is part of Pro. The basic set is free."),
