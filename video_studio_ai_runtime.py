@@ -83,6 +83,27 @@ def swap_runtime_tree(source: Path, target: Path) -> Path:
     return target
 
 
+def extract_runtime_archive(archive: Path, staging: Path) -> Path:
+    """Unpack a downloaded runtime package into `staging` and return the tree that holds it.
+
+    Two rules, both about not trusting the package: an entry that would land outside `staging` is
+    refused before anything is written, and the archive must be a readable ZIP (a truncated
+    download is the common failure, not a rare one). pip --target produces a flat archive; a
+    hand-made one sometimes has a single enclosing folder, which is unwrapped here.
+    """
+    staging = Path(staging)
+    staging.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive) as zf:
+        for info in zf.infolist():
+            name = info.filename.replace("\\", "/")
+            member = PurePosixPath(name)
+            if member.is_absolute() or ".." in member.parts:
+                raise RuntimeError("Unsafe path in AI runtime package")
+        zf.extractall(staging)
+    entries = [entry for entry in staging.iterdir()]
+    return entries[0] if len(entries) == 1 and entries[0].is_dir() else staging
+
+
 def activate_runtime() -> bool:
     """Add an already downloaded runtime to sys.path and register native DLL dirs."""
     root = runtime_dir()
@@ -167,16 +188,7 @@ def install_runtime(progress: Optional[Callable[[int], None]] = None,
         if hasher.hexdigest().lower() != expected_hash:
             raise RuntimeError("AI runtime package checksum mismatch")
         staging.mkdir()
-        with zipfile.ZipFile(archive) as zf:
-            for info in zf.infolist():
-                name = info.filename.replace("\\", "/")
-                member = PurePosixPath(name)
-                if member.is_absolute() or ".." in member.parts:
-                    raise RuntimeError("Unsafe path in AI runtime package")
-            zf.extractall(staging)
-        # Support either a flat pip --target archive or one enclosing folder.
-        entries = list(staging.iterdir())
-        source = entries[0] if len(entries) == 1 and entries[0].is_dir() else staging
+        source = extract_runtime_archive(archive, staging)
         marker = source / ".hmz_ai_runtime_ready"
         marker.write_text(str(release.get("tag_name") or "latest"), encoding="utf-8")
         # Build the new tree beside the live one, validate it, then swap in one rename. The old

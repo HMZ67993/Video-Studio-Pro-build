@@ -74,6 +74,24 @@ jobs:
           Write-Host "probe exit code: $LASTEXITCODE"
           exit $code
 
+      - name: Integration tests (real export, real encoder, real files)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          HMZ_INTEGRATION: "1"
+          HMZ_INTEGRATION_HEAVY: "1"
+        run: |
+          # This group builds a project, exports it with the bundled FFmpeg, and measures the output
+          # file: both streams, resolution, duration, what is on screen at known seconds, and where
+          # the sound sits against the picture. It is slow on purpose - it is the only test that
+          # proves the product, not the parts - so it runs here rather than in the unit step.
+          # -s shows the measured numbers in the log; -rs lists every skip with its reason, so a
+          # group that quietly stopped running is visible instead of looking like a pass.
+          python -m pytest -q tests/test_integration_pipeline.py -s -rs --durations=12
+          $code = $LASTEXITCODE
+          Write-Host "integration pytest exit code: $code"
+          exit $code
+
       - name: Read version
         id: ver
         shell: pwsh
