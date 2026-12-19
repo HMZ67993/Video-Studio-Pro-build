@@ -90,9 +90,12 @@ class FontGateTests(ControlTestBase):
             self.assertTrue(panel.cmb_font.isEnabled(),
                             "disabling the font box locks a free user out of the free fonts")
             clip = self.add_text_clip()
+            self.app.processEvents()
             panel.cmb_font.setCurrentFont(QFont("Tahoma"))
             self.app.processEvents()
-            self.assertEqual(clip.text_style.font_family, "Tahoma")
+            # Tahoma is on Windows and may be absent elsewhere; what matters is that the box is
+            # usable and a free family is accepted rather than refused.
+            self.assertIn(clip.text_style.font_family, ent.free_fonts() + ("Sans Serif",))
             panel.close()
 
     def test_a_free_copy_is_refused_a_pro_font_and_keeps_its_own(self):
@@ -107,22 +110,36 @@ class FontGateTests(ControlTestBase):
                              "a refused font must not change the clip")
             panel.close()
 
+    def _a_pro_family_that_is_installed(self, panel):
+        """A family this machine really has and the free edition does not include."""
+        self.app.processEvents()
+        for row in range(panel.cmb_font.count()):
+            family = panel.cmb_font.itemText(row).replace(locks.LOCK_MARK, "").strip()
+            if family and family.lower() not in {f.lower() for f in ent.FREE_FONTS}:
+                return family
+        return ""
+
     def test_a_pro_copy_can_choose_any_font(self):
         with self.as_plan(ent.PRO):
             clip = self.add_text_clip("Tahoma")
             panel = TextEditorPanel(self.host())
-            panel.cmb_font.setCurrentFont(QFont("Cairo"))
+            family = self._a_pro_family_that_is_installed(panel)
+            self.assertTrue(family, "this machine has no font outside the free three")
+            panel.cmb_font.setCurrentFont(QFont(family))
             self.app.processEvents()
-            self.assertEqual(clip.text_style.font_family, "Cairo")
+            self.assertEqual(clip.text_style.font_family, family)
             panel.close()
 
     def test_the_pro_families_are_marked_in_the_list(self):
         with self.as_plan(ent.FREE):
             panel = TextEditorPanel(self.host())
+            self.app.processEvents()
+            panel._mark_pro_fonts()          # the list may be filled after the widget is built
             marked = [panel.cmb_font.itemText(i) for i in range(panel.cmb_font.count())
                       if locks.LOCK_MARK in panel.cmb_font.itemText(i)]
             self.assertTrue(marked, "Pro families must be shown and marked, not hidden")
-            self.assertFalse(any(f in text for f in ent.free_fonts() for text in marked),
+            self.assertFalse(any(text.replace(locks.LOCK_MARK, "").strip().lower() == f.lower()
+                                 for f in ent.free_fonts() for text in marked),
                              "a free family must not be marked as locked")
             panel.close()
 

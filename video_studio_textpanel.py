@@ -146,6 +146,15 @@ class TextEditorPanel(QScrollArea):
         self.cmb_font.setMaximumHeight(26)
         self.cmb_font.setMinimumContentsLength(7)
         self.cmb_font.currentFontChanged.connect(self._on_font_changed)
+        # The family list is filled by Qt's font database, which on some platforms happens after the
+        # widget is built. Mark again when the list is opened, so the lock is always on screen.
+        _show_popup = self.cmb_font.showPopup
+
+        def _mark_then_show() -> None:
+            self._mark_pro_fonts()
+            _show_popup()
+
+        self.cmb_font.showPopup = _mark_then_show
         self.sp_size = self._spin(6, 500, 1, "font_size", 0)
         self.btn_b = self._toggle("B", "txt_bold", "bold", QFont.Weight.Bold)
         self.btn_i = self._toggle("I", "txt_italic", "italic")
