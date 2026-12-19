@@ -60,44 +60,52 @@ success, so a build that cannot start fails there rather than on your machine.
 ## The acceptance test
 
 "It starts" is not the test. A swapped build that starts could still be the old one. The test is that
-the application reports the files it loaded, and that those are yours, and that it then does real
-work. Do this in order.
+the application reports the file it loaded, that the file is yours, and that it then does real work.
 
-1. Close the application and replace the Qt files as described above.
-2. Note the hash of the file you installed:
+**Before you begin.** Close every running instance of the application. A second copy still running
+holds the old libraries, and its output would be about the old build.
+
+1. Replace the Qt files as described above.
+2. Measure the hash of the file you installed, before you launch anything:
 
        Get-FileHash C:\path\to\your\Qt6Core.dll -Algorithm SHA256
 
-3. Start `HMZVideoStudioPro.exe` and open About. Under the version line the window prints two lines:
+   Do not change, move or re-sign that file during the test. If you rebuild it halfway through, the
+   hash you wrote down is no longer the hash of what is on disk and the comparison proves nothing.
+3. Start `HMZVideoStudioPro.exe`, and keep that one instance running for the whole test. The three
+   blocks below must come from the same process.
+4. Open About. Under the version line the window prints two lines:
 
-       Qt6Core: C:\path\to\Qt6Core.dll sha256=<64 hex characters>
-       Qt6Widgets: C:\path\to\Qt6Widgets.dll sha256=<64 hex characters>
+       Qt6Core: C:\path\to\Qt6Core.dll sha256=<64 hex characters> (loaded module, named by Windows)
+       Qt6Widgets: C:\path\to\Qt6Widgets.dll sha256=<64 hex characters> (loaded module, named by Windows)
 
-   The path must be the file you installed, and the hash must equal the one from step 2. If the
-   window says `path not determinable` instead, it also says why, and the same block in the log says
-   the same thing: that is the honest answer on a layout where the process cannot name its own
-   module, not a pass.
-
-4. The same block is written to `%APPDATA%\HMZVideoStudioPro\qt-provenance.log`, labelled
-   `[startup]` when the program starts and `[about]` when you open About. A third block, `[export]`,
-   is written at the moment an export begins, so the export you are looking at is tied to the Qt that
-   produced it.
-
-5. Play a few seconds in the preview, then export a short clip that has audio. The export must
-   finish, the file must play with sound, and the `[export]` block in the log must show your Qt's
-   path and hash.
+   The path must be the file you installed and the hash must equal the one from step 2. If the line
+   reads `loaded library unverified (...)`, Windows would not name the module that is in the process:
+   that is a failed check, not a pass, and the reason is in the brackets.
+5. Play a few seconds of the preview, then export a short clip that has audio. The export must finish
+   and the file must play with sound.
+6. Read `%APPDATA%\HMZVideoStudioPro\qt-provenance.log`. It holds three blocks from that one
+   process: `[startup]` from when it started, `[about]` from when you opened About, and `[export]`
+   from the moment the export began. All three must name the same path and the same hash, and they
+   must be your file.
 
 **The line that proves it** is this one, with your path and your hash in it:
 
-    Qt6Core: <the file you installed> sha256=<the hash you measured>
+    Qt6Core: <the file you installed> sha256=<the hash you measured> (loaded module, named by Windows)
+
+If that line names your file with your hash, and the preview played and the export completed with
+sound, the replacement worked. If it names the shipped file instead, the application is still running
+the old Qt and the replacement did not take.
+
+**A note on what the hash means.** A hash of a file on disk is a statement about that file. It is not
+a statement about what the process has loaded. The two are only the same when the operating system
+names the loaded module, which is why the path in brackets matters: `loaded module, named by Windows`
+is evidence, and `package on disk` is not. On Windows the report never substitutes a file found on
+disk for the loaded module; if it cannot ask the OS, it says the loaded library is unverified.
 
 If you rebuilt the application rather than only swapping files, its own self-test is the second half
 of the proof: run `HMZVideoStudioPro.exe --selftest --selftest-out selftest.txt`, and the last line of
 `selftest.txt` must read `RESULT PASS`.
-
-If that line names your file with your hash, and the preview played and the export completed with
-sound, the replacement worked. If the line names the shipped file instead, the application is still
-running the old Qt and the replacement did not take.
 
 ## Where the source of the components is
 

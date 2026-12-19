@@ -36,17 +36,33 @@ def _sha256(path: Path) -> str:
 
 
 def _loaded_on_windows(name: str) -> Tuple[Optional[Path], str]:
-    """Ask Windows for the full path of a module loaded into this process."""
+    """Ask Windows for the full path of a module loaded into this process.
+
+    The declarations matter here. `GetModuleHandleW` returns HMODULE, a pointer-sized handle: without
+    `restype = c_void_p` ctypes treats the return as a C int, which truncates it on 64-bit Windows
+    and hands a wrong handle to the next call. A provenance report that quietly reports the wrong
+    file is worse than no report at all, so every argument and every return is declared, and a null
+    handle, a zero length and a length that fills the buffer are all treated as failure.
+    """
     try:
         import ctypes
 
-        handle = ctypes.windll.kernel32.GetModuleHandleW(ctypes.c_wchar_p(name + ".dll"))
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+        kernel32.GetModuleFileNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32]
+        kernel32.GetModuleFileNameW.restype = ctypes.c_uint32
+
+        handle = kernel32.GetModuleHandleW(name + ".dll")
         if not handle:
-            return None, f"{name}.dll is not loaded in this process"
-        buffer = ctypes.create_unicode_buffer(32768)
-        written = ctypes.windll.kernel32.GetModuleFileNameW(handle, buffer, len(buffer))
-        if not written:
-            return None, f"Windows would not give the path of {name}.dll (error {ctypes.GetLastError()})"
+            return None, f"{name}.dll is not loaded in this process (GetModuleHandleW returned null)"
+        size = 32768
+        buffer = ctypes.create_unicode_buffer(size)
+        written = int(kernel32.GetModuleFileNameW(handle, buffer, size))
+        if written == 0:
+            return None, f"Windows would not name {name}.dll (error {ctypes.get_last_error()})"
+        if written >= size:
+            return None, f"the path of {name}.dll is longer than {size} characters; a truncated path is not evidence"
         return Path(buffer.value), ""
     except Exception as exc:  # pragma: no cover - Windows only
         return None, f"could not ask Windows for {name}.dll: {type(exc).__name__}: {exc}"
@@ -73,17 +89,26 @@ def _found_in_package(name: str) -> Tuple[Optional[Path], str]:
 
 
 def module_report(name: str) -> Dict[str, str]:
-    """One entry: the module's name, its path, its hash, and how it was determined."""
-    path, note = (None, "")
+    """One entry: the module's name, its path, its hash, its origin and any note.
+
+    `origin` is the honest part. On Windows it is "loaded" only when the OS named the module that is
+    in this process, and "unverified" when it would not - never a file found on disk, because a file
+    on disk is a different claim from a loaded module and this report exists to keep them apart.
+    Elsewhere the package on disk really is what is in use, and the report says that it is the
+    package on disk rather than a loaded module, so nobody reads it as Windows evidence.
+    """
+    path: Optional[Path] = None
+    note = ""
+    origin = "none"
     if sys.platform.startswith("win"):
         path, note = _loaded_on_windows(name)
-    if path is None:
-        fallback, fallback_note = _found_in_package(name)
-        if path is None and fallback is not None:
-            path, note = fallback, fallback_note
-        elif not note:
-            note = fallback_note
-    entry = {"module": name, "path": str(path) if path else "", "sha256": "", "note": note}
+        origin = "loaded" if path is not None else "unverified"
+    else:
+        path, note = _found_in_package(name)
+        origin = "disk" if path is not None else "none"
+        if path is not None:
+            note = "package on disk, not a loaded module"
+    entry = {"module": name, "path": str(path) if path else "", "sha256": "", "note": note, "origin": origin}
     if path is not None:
         try:
             entry["sha256"] = _sha256(path)
@@ -101,11 +126,17 @@ def lines() -> List[str]:
     out = []
     for entry in provenance():
         if entry["path"] and entry["sha256"]:
-            out.append(f"{entry['module']}: {entry['path']} sha256={entry['sha256']}")
+            if entry["origin"] == "loaded":
+                out.append(f"{entry['module']}: {entry['path']} sha256={entry['sha256']} (loaded module, named by Windows)")
+            else:
+                out.append(f"{entry['module']}: {entry['path']} sha256={entry['sha256']} "
+                           f"(package on disk, not a loaded module: not evidence of what the process loaded)")
         elif entry["path"]:
             out.append(f"{entry['module']}: {entry['path']} (hash unavailable: {entry['note']})")
+        elif entry["origin"] == "unverified":
+            out.append(f"{entry['module']}: loaded library unverified ({entry['note']})")
         else:
-            out.append(f"{entry['module']}: path not determinable ({entry['note']})")
+            out.append(f"{entry['module']}: not determinable ({entry['note']})")
     return out
 
 

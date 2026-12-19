@@ -650,9 +650,42 @@ class QtProvenanceTests(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         for line in lines:
             self.assertTrue(line.startswith("Qt6Core:") or line.startswith("Qt6Widgets:"), line)
-            self.assertTrue("sha256=" in line or "not determinable" in line, line)
+            self.assertTrue("sha256=" in line or "unverified" in line or "not determinable" in line, line)
         joined = " ".join(lines)
         self.assertIn("sha256=", joined, "on this machine the libraries are findable; the report must show them")
+
+    def test_off_windows_the_report_says_it_is_the_package_on_disk(self):
+        """A file on disk is not evidence of what the process loaded, and the output must say so."""
+        import video_studio_qtinfo as qtinfo
+        if sys.platform.startswith("win"):
+            self.skipTest("Windows reports the loaded module instead")
+        for line in qtinfo.lines():
+            self.assertIn("package on disk, not a loaded module", line)
+
+    def test_windows_never_substitutes_a_disk_file_for_the_loaded_module(self):
+        """The failure that matters: the OS will not name the module, so the answer is 'unverified'."""
+        import video_studio_qtinfo as qtinfo
+        original_platform = qtinfo.sys.platform
+        original_lookup = qtinfo._loaded_on_windows
+        qtinfo.sys.platform = "win32"
+        qtinfo._loaded_on_windows = lambda name: (None, f"{name}.dll is not loaded in this process")
+        try:
+            for line in qtinfo.lines():
+                self.assertIn("loaded library unverified", line)
+                self.assertNotIn("sha256=", line, "a disk hash must never stand in for the loaded module")
+        finally:
+            qtinfo.sys.platform = original_platform
+            qtinfo._loaded_on_windows = original_lookup
+
+    def test_the_windows_calls_declare_their_types(self):
+        """Untyped ctypes truncates an HMODULE to a C int on 64-bit Windows."""
+        source = (ROOT / "video_studio_qtinfo.py").read_text(encoding="utf-8")
+        self.assertIn("GetModuleHandleW.argtypes = [ctypes.c_wchar_p]", source)
+        self.assertIn("GetModuleHandleW.restype = ctypes.c_void_p", source)
+        self.assertIn("GetModuleFileNameW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32]", source)
+        self.assertIn("GetModuleFileNameW.restype = ctypes.c_uint32", source)
+        self.assertIn("written >= size", source, "a path that fills the buffer is a truncated path")
+        self.assertIn("returned null", source)
 
     def test_a_module_that_cannot_be_found_says_so_instead_of_printing_nothing(self):
         import video_studio_qtinfo as qtinfo
@@ -675,6 +708,15 @@ class QtProvenanceTests(unittest.TestCase):
         self.assertIn("qtinfo.write_log", source)
         self.assertIn("QtProvenanceLabel", source)
 
+    def test_relink_md_says_how_to_avoid_a_false_pass(self):
+        import re as _re
+        relink = _re.sub(r"\s+", " ", (ROOT / "RELINK.md").read_text(encoding="utf-8"))
+        self.assertIn("Close every running instance", relink)
+        self.assertIn("before you launch anything", relink)
+        self.assertIn("Do not change, move or re-sign that file during the test", relink)
+        self.assertIn("must come from the same process", relink)
+        self.assertIn("A hash of a file on disk is a statement about that file", relink)
+
     def test_relink_md_states_the_acceptance_test_and_the_proving_line(self):
         import re as _re
         relink = _re.sub(r"\s+", " ", (ROOT / "RELINK.md").read_text(encoding="utf-8"))
@@ -682,7 +724,7 @@ class QtProvenanceTests(unittest.TestCase):
         self.assertIn("sha256=", relink)
         self.assertIn("Get-FileHash", relink)
         self.assertIn("the export completed with sound", relink)
-        self.assertIn("If the line names the shipped file instead", relink)
+        self.assertIn("If it names the shipped file instead", relink)
 
     def test_no_document_claims_the_store_package_contains_no_ffmpeg(self):
         """That claim cannot be made until the package's file list has been inspected."""
