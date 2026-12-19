@@ -45,6 +45,23 @@ PLACEHOLDER = {
 }
 
 
+class WorkflowGlobTests(unittest.TestCase):
+    """The workflow must find the package build_msix.ps1 actually writes."""
+
+    def test_the_workflow_glob_matches_the_not_store_ready_name(self):
+        import fnmatch
+        import re
+
+        workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+        globs = set(re.findall(r"dist/(HMZVideoStudioPro_[^\s'\"]*\.msix)", workflow))
+        self.assertTrue(globs, "the workflow has no MSIX glob at all")
+        # The suffix lands after x64, so a pattern that ends at "_x64.msix" finds nothing.
+        for name in ("HMZVideoStudioPro_1.1.1.0_x64_NOT-STORE-READY.msix",
+                     "HMZVideoStudioPro_1.1.1.0_x64.msix"):
+            self.assertTrue(any(fnmatch.fnmatch(name, glob) for glob in globs),
+                            f"no workflow glob matches {name}: {sorted(globs)}")
+
+
 class PackageTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

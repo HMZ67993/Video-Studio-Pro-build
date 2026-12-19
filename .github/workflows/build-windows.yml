@@ -243,7 +243,7 @@ jobs:
           $v = python tools/print_version.py --four
           pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version $v -AllowPlaceholder
           if ($LASTEXITCODE -ne 0) { throw "The test MSIX build failed" }
-          $pkg = Get-ChildItem dist/HMZVideoStudioPro_*_x64.msix | Select-Object -First 1
+          $pkg = Get-ChildItem dist/HMZVideoStudioPro_*.msix | Select-Object -First 1
           if (-not $pkg) { throw "MSIX was not produced" }
           python tools/verify_msix.py --package $pkg.FullName --mode test
           if ($LASTEXITCODE -ne 0) { throw "The test MSIX is not labelled as a test build" }
@@ -268,7 +268,7 @@ jobs:
           $v = python tools/print_version.py --four
           pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version $v
           if ($LASTEXITCODE -ne 0) { throw "The Store MSIX build failed" }
-          $pkg = Get-ChildItem dist/HMZVideoStudioPro_*_x64.msix | Select-Object -First 1
+          $pkg = Get-ChildItem dist/HMZVideoStudioPro_*.msix | Select-Object -First 1
           if (-not $pkg) { throw "MSIX was not produced" }
           python tools/verify_msix.py --package $pkg.FullName --mode store --version $v
           if ($LASTEXITCODE -ne 0) { throw "The Store package did not pass verification" }
@@ -278,7 +278,7 @@ jobs:
         run: |
           # Regenerated after packing, so the release manifest records the hash of the exact package
           # that was uploaded, next to the commit, pins and toolchain that produced it.
-          $msix = Get-ChildItem dist/HMZVideoStudioPro_*_x64.msix | Select-Object -First 1
+          $msix = Get-ChildItem dist/HMZVideoStudioPro_*.msix | Select-Object -First 1
           if (-not $msix) { throw "No MSIX to record" }
           python tools/build_channel_manifest.py --target dist/SHIPMENT_MANIFEST.md --msix $msix.FullName
           if (-not (Select-String -Path dist/SHIPMENT_MANIFEST.md -Pattern "SHA-256" -Quiet)) {
@@ -319,7 +319,7 @@ jobs:
             dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
             dist/HMZVideoStudioPro_Application_Source.zip
             dist/SHIPMENT_MANIFEST.md
-            dist/HMZVideoStudioPro_*_x64.msix
+            dist/HMZVideoStudioPro_*.msix
             dist/HMZVideoStudioPro_MSIX.sha256
             dist/HMZ_AI_Runtime_Windows_Py312.zip
             dist/HMZ_AI_Runtime_Windows_Py312.sha256
