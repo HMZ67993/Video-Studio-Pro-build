@@ -732,6 +732,15 @@ class QtProvenanceTests(unittest.TestCase):
             self.assertFalse(ok, "a required library without an OS-confirmed path and hash is a failure")
             self.assertTrue(reasons)
 
+    def test_the_failure_rule_covers_only_the_two_required_libraries(self):
+        import re as _re
+        relink = _re.sub(r"\s+", " ", (ROOT / "RELINK.md").read_text(encoding="utf-8"))
+        self.assertIn("Verification turns on the first two only", relink)
+        self.assertIn("`Qt6Multimedia` is **not** part of this rule", relink)
+        self.assertIn("that is expected and is not a failure", relink)
+        self.assertIn("If you also want a claim about Qt6Multimedia", relink)
+        self.assertIn("no claim is made about it either way", relink)
+
     def test_the_claim_is_scoped_to_the_modules_that_are_measured(self):
         import video_studio_qtinfo as qtinfo
         self.assertEqual(tuple(qtinfo.WATCHED), ("Qt6Core", "Qt6Widgets", "Qt6Multimedia"))

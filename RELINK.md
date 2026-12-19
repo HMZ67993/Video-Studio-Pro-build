@@ -63,9 +63,12 @@ success, so a build that cannot start fails there rather than on your machine.
 the application reports the file it loaded, that the file is yours, that the report comes from the
 run you just started, and that it then does real work.
 
-**What is covered.** The report measures `Qt6Core`, `Qt6Widgets` and `Qt6Multimedia`. The first two
-are the ones that must be confirmed; the third is recorded as evidence because the export path uses
-it. No other Qt library is measured, and no claim is made about any other.
+**What is covered, and what the verification turns on.** The report measures `Qt6Core`, `Qt6Widgets`
+and `Qt6Multimedia`. Verification turns on the first two only: those must be confirmed. `Qt6Multimedia`
+is recorded as evidence, not required - the application loads it only when a media path that needs it
+runs, so before that its line may legitimately read `loaded library unverified (Qt6Multimedia.dll is
+not loaded in this process)`, and that does not fail the test. No other Qt library is measured, and
+no claim is made about any other.
 
 **Before you begin.** Close every running instance of the application. A second copy still running
 holds the old libraries, and its output would be about the old build.
@@ -88,7 +91,9 @@ holds the old libraries, and its output would be about the old build.
        [run-...] Qt6Widgets: C:\path\to\Qt6Widgets.dll sha256=<64 hex characters> (loaded module, named by Windows)
        [run-...] Qt6Multimedia: ...
 
-   The path must be the file you installed, and the hash must equal the one from step 2.
+   `Qt6Core` and `Qt6Widgets` must name the files you installed, with the hashes you measured in
+   step 2. The `Qt6Multimedia` line may read `loaded library unverified (not loaded in this process)`
+   at this point; that is expected and is not a failure. See step 8 if you want to check it too.
 6. Play a few seconds of the preview, then export a short clip that has audio. The export must finish
    and the file must play with sound.
 7. Read `%APPDATA%\HMZVideoStudioPro\qt-provenance.log`. It holds three blocks from that one run:
@@ -99,12 +104,14 @@ holds the old libraries, and its output would be about the old build.
 
 - `Qt6Core` and `Qt6Widgets` each have a path named by Windows, not a file found on disk;
 - each of those paths is the file you installed, and its hash equals the hash you measured in step 2;
+- `Qt6Multimedia` is **not** part of this rule: it is evidence, and its absence or `unverified` line
+  does not fail anything;
 - the `[startup]`, `[about]` and `[export]` blocks carry the same run id, and that id did not exist
   before the test began;
 - the preview played and the export completed with sound.
 
-If any of those is missing, the verification has **failed**. A required library with no OS-confirmed
-path is a failure, not a partial pass. `loaded library unverified` in the output is a failure, with
+If any of the `Qt6Core` or `Qt6Widgets` conditions is missing, the verification has **failed**. A
+required library with no OS-confirmed path is a failure, not a partial pass. `loaded library unverified` in the output is a failure, with
 the reason in brackets. A hash with no OS-confirmed path beside it - `package on disk` - is a
 statement about a file, not about the process, and does not count.
 
@@ -114,6 +121,13 @@ statement about a file, not about the process, and does not count.
 
 If it names the shipped file instead, the application is still running the old Qt and the replacement
 did not take.
+
+8. **If you also want a claim about Qt6Multimedia**, make it its own check: play a preview with
+   sound, then reopen About in the same run. If the audio path loaded the library, its line now names
+   the file and its hash, and you can compare it with `Get-FileHash` of the multimedia file you
+   installed. If it still reads `loaded library unverified`, the application is not using it on this
+   machine, and no claim is made about it either way. The export block written when an export starts
+   is recorded before the export runs, so it is not where a multimedia check belongs.
 
 If you rebuilt the application rather than only swapping files, its own self-test is the second half
 of the proof: run `HMZVideoStudioPro.exe --selftest --selftest-out selftest.txt`, and the last line of
