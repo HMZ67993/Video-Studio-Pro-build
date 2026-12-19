@@ -50,7 +50,17 @@ jobs:
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q tests
+        run: |
+          # The first run of this step on Windows reported "672 passed, 1 skipped" and still exited
+          # 1 with nothing in the log to say why, so the exit code is printed and the interpreter is
+          # probed afterwards. A green summary with a non-zero exit is not a passing gate and is not
+          # a failing test either; it has to be named before it can be trusted.
+          python -X dev -X faulthandler -m pytest -q tests -rs
+          $code = $LASTEXITCODE
+          Write-Host "pytest exit code: $code"
+          python -c "import sys; print('interpreter healthy after pytest:', sys.version.split()[0])"
+          Write-Host "probe exit code: $LASTEXITCODE"
+          exit $code
 
       - name: Read version
         id: ver
