@@ -70,20 +70,41 @@ New-Item -ItemType Directory -Force $layout | Out-Null
 # replaceable files rather than something sealed inside one binary.
 $exeDir = Split-Path -Parent $Exe
 if (-not (Test-Path $Exe)) { throw "EXE not found at $Exe. Build the folder build first (build.bat)." }
-if ((Get-ChildItem $exeDir -Filter "Qt6*.dll" -ErrorAction SilentlyContinue).Count -eq 0) {
-  throw ("No Qt DLLs beside $Exe. This looks like a single-file build; the Store package must be the " +
-         "folder build so the Qt libraries stay replaceable. Run build.bat with no arguments.")
+# A single Qt6*.dll proves nothing: a package missing Qt6Widgets.dll, or the qwindows platform
+# plugin, installs cleanly and then does not start, which is the worst way to find out. Require the
+# libraries the application cannot run without, and the platform plugin by name.
+$requiredQt = @("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Multimedia.dll")
+foreach ($dll in $requiredQt) {
+  if (-not (Test-Path (Join-Path $exeDir $dll))) {
+    throw ("$dll is missing beside $Exe. This is not a complete folder build: build.bat must run " +
+           "Nuitka with --standalone so the Qt libraries ship beside the EXE.")
+  }
+}
+if ((Get-ChildItem $exeDir -Filter "qwindows.dll" -Recurse -ErrorAction SilentlyContinue).Count -eq 0) {
+  throw ("qwindows.dll (the Qt platform plugin) is missing from $exeDir. The application cannot open " +
+         "a window without it, so this package would install and then fail to start.")
+}
+# The bundled FFmpeg is part of the product now: a package without it cannot export audio.
+if (-not (Test-Path (Join-Path $exeDir "ffmpeg/ffmpeg.exe"))) {
+  throw ("ffmpeg/ffmpeg.exe is missing beside $Exe. Run tools/fetch_ffmpeg.py before packaging: " +
+         "the shipped build carries its own FFmpeg and must not fall back to a download.")
+}
+if ((Get-ChildItem (Join-Path $exeDir "ffmpeg") -Filter "avcodec-*.dll" -ErrorAction SilentlyContinue).Count -eq 0) {
+  throw ("The FFmpeg libraries are missing beside ffmpeg.exe. A shared LGPL build keeps its code in " +
+         "DLLs; without them the executable cannot run.")
 }
 Copy-Item (Join-Path $exeDir "*") $layout -Recurse -Force
 Copy-Item $assets (Join-Path $layout "Assets") -Recurse
 # Licence material has to be inside the shipped artefact, not only in the repository: the LGPL
 # requires the licence text to travel with the binary, and the same package is what a reviewer sees.
-$notices = Join-Path $root "THIRD_PARTY_NOTICES.md"
-if (-not (Test-Path $notices)) { throw "THIRD_PARTY_NOTICES.md is missing from the repository root" }
-Copy-Item $notices (Join-Path $layout "THIRD_PARTY_NOTICES.md")
-$licenceDir = Join-Path $root "LICENSES"
-if (-not (Test-Path $licenceDir)) { throw "LICENSES/ is missing from the repository root" }
-Copy-Item $licenceDir (Join-Path $layout "LICENSES") -Recurse
+# It comes from the folder artefact and nowhere else, so the copy in the package is by construction
+# the copy that was built beside these binaries.
+foreach ($required in @("THIRD_PARTY_NOTICES.md", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt")) {
+  if (-not (Test-Path (Join-Path $exeDir $required))) {
+    throw ("$required is missing from the folder artefact. build.bat stages the notices and licence " +
+           "texts into that folder; packaging must not take them from anywhere else.")
+  }
+}
 if (-not $storeReady) {
   # Inside the payload as well as in the file name: whoever opens the package sees this first.
   @(

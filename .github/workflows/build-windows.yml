@@ -115,8 +115,13 @@ jobs:
           if (-not (Test-Path "build/HMZVideoStudioPro.dist/HMZVideoStudioPro.exe")) {
             throw "Nuitka produced no standalone folder"
           }
-          if (-not (Get-ChildItem "build/HMZVideoStudioPro.dist" -Filter "Qt6*.dll")) {
-            throw "No Qt DLLs in the build output: the libraries must ship beside the EXE"
+          foreach ($dll in @("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Multimedia.dll")) {
+            if (-not (Test-Path "build/HMZVideoStudioPro.dist/$dll")) {
+              throw "$dll is missing: the Qt libraries must ship beside the EXE"
+            }
+          }
+          if (-not (Get-ChildItem "build/HMZVideoStudioPro.dist" -Filter "qwindows.dll" -Recurse)) {
+            throw "qwindows.dll (Qt platform plugin) is missing: the application could not open a window"
           }
           if (Test-Path dist/HMZVideoStudioPro) { Remove-Item dist/HMZVideoStudioPro -Recurse -Force }
           Copy-Item build/HMZVideoStudioPro.dist dist/HMZVideoStudioPro -Recurse
@@ -162,7 +167,7 @@ jobs:
           Copy-Item (Join-Path $runtimeRoot "*") $aiTarget -Recurse -Force
           New-Item -ItemType File -Force (Join-Path $aiTarget ".hmz_ai_runtime_ready") | Out-Null
           $out = Join-Path $PWD "build/selftest.txt"
-          $selfTestArgs = @("--selftest", "--require-ai", "--selftest-out", $out)
+          $selfTestArgs = @("--selftest", "--require-ai", "--require-ffmpeg", "--selftest-out", $out)
           $p = Start-Process -FilePath "dist/HMZVideoStudioPro/HMZVideoStudioPro.exe" -ArgumentList $selfTestArgs -Wait -PassThru
           if (-not (Test-Path $out)) { throw "EXE produced no self-test result (failed to start?)" }
           Get-Content $out

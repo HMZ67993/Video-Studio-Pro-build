@@ -15,9 +15,12 @@ The licence files in the downloaded archive were read, not assumed:
   * the archive also contains ffplay.exe, which this application never uses. It is not shipped: an
     unused binary is an unnecessary licence surface and unnecessary download weight.
 
-The archive is pinned by SHA-256 rather than by URL, because the upstream release is a rolling
-"latest" tag: the hash is the only thing that actually pins the bytes. A different build is refused
-rather than silently shipped.
+Both halves of the pin are fixed: the download URL names one immutable release tag, and the SHA-256
+names one set of bytes. The rolling "latest" tag is deliberately not used - it is republished every
+day, so a URL pointing at it stops describing what was tested the moment upstream rebuilds, and the
+build then fails for a reason that has nothing to do with this repository. With a dated tag, the URL
+and the hash agree permanently, and a build that breaks does so because the asset is gone or changed,
+which is a fact worth failing on.
 """
 from __future__ import annotations
 
@@ -27,11 +30,15 @@ import sys
 import zipfile
 from pathlib import Path
 
-DOWNLOAD_URL = ("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/"
-                "ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip")
+# An immutable dated release, not the rolling "latest" tag. n9.1-55-g7b14643730 is the FFmpeg
+# release/9.1 branch 55 commits after the n9.1 tag, at commit 7b14643730.
+RELEASE_TAG = "autobuild-2026-12-18-12-47"
+ASSET = "ffmpeg-n9.1-55-g7b14643730-win64-lgpl-shared-9.1.zip"
+DOWNLOAD_URL = (f"https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/"
+                f"{RELEASE_TAG}/{ASSET}")
 
-# Measured on 2026-12-19 from the archive above (ffmpeg n9.1, win64, lgpl, shared).
-SHA256 = "0d055d5df29077451fd6b255104115f4c806e52fdc8a66d25ecaf13ba7a9e771"
+# Measured on 2026-12-19 from that exact asset (82,626,756 bytes).
+SHA256 = "df8dc661e5fcfe83ded255c2bd48114db3491e12c10553f54761ea18eebcbc6f"
 
 # Only what the application actually runs. ffplay is deliberately absent.
 KEEP_BINARIES = ("ffmpeg.exe", "ffprobe.exe")

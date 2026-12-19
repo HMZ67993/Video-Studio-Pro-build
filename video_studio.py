@@ -53,7 +53,7 @@ from video_studio_license import (
     FREE_OPERATIONS,
     LicenseManager,
 )
-from video_studio_ffmpeg import FFMPEG_DOWNLOAD_PAGE, detect_nvenc, download_ffmpeg, find_ffmpeg, project_has_audio, validate_ffmpeg
+from video_studio_ffmpeg import FFMPEG_DOWNLOAD_PAGE, detect_nvenc, download_ffmpeg, find_ffmpeg, project_has_audio, selftest_bundled_ffmpeg, validate_ffmpeg
 from video_studio_integrity import check_integrity, is_compiled, launcher_path
 from video_studio_update import is_newer_version
 from video_studio_plugins import AIPluginRegistry
@@ -1368,24 +1368,32 @@ if HAS_QT:
             self.setObjectName("AudioCurveWidget")
             self.setMinimumHeight(160)
             self.setMouseTracking(True)
-            self.duration = max(0.1, float(getattr(clip, "duration", 1.0)))
+            self.duration = max(0.1, audiocurve.finite_or(getattr(clip, "duration", 1.0), 1.0))
             self.points = audiocurve.to_points((getattr(clip, "keyframes", {}) or {}).get("volume_db", []))
             self._drag = -1
             self._hit_radius = 9
 
         # ---- geometry ---------------------------------------------------------------
+        # Every geometry helper takes a number that may have come from a mouse event, a clip field
+        # or a corrupt project, so each one passes it through `finite_or` first. A NaN must never
+        # reach the curve: the maths rejects it, and the widget must not hand it over in the first
+        # place, because a click handler that raises takes the whole editor down with it.
         def _x_for(self, time: float) -> float:
+            time = audiocurve.finite_or(time)
             return 6.0 + (self.width() - 12.0) * max(0.0, min(1.0, time / self.duration))
 
         def _time_for(self, x: float) -> float:
             span = max(1.0, self.width() - 12.0)
+            x = audiocurve.finite_or(x, 6.0)
             return max(0.0, min(self.duration, (x - 6.0) / span * self.duration))
 
         def _y_for(self, db: float) -> float:
+            db = audiocurve.finite_or(db)
             return self.height() - 8.0 - (self.height() - 16.0) * audiocurve.db_to_fraction(db)
 
         def _db_for(self, y: float) -> float:
             span = max(1.0, self.height() - 16.0)
+            y = audiocurve.finite_or(y, self.height() / 2.0)
             return audiocurve.fraction_to_db((self.height() - 8.0 - y) / span)
 
         # ---- painting ---------------------------------------------------------------
@@ -1408,7 +1416,7 @@ if HAS_QT:
                 step = max(1, len(peaks) // max(1, self.width()))
                 for index in range(0, len(peaks), step):
                     x = self._x_for(self.duration * index / max(1, len(peaks)))
-                    amplitude = abs(float(peaks[index])) * (self.height() * 0.42)
+                    amplitude = abs(audiocurve.finite_or(peaks[index])) * (self.height() * 0.42)
                     painter.drawLine(int(x), int(mid - amplitude), int(x), int(mid + amplitude))
 
             painter.setPen(QPen(palette.highlight().color(), 3))
@@ -1433,7 +1441,17 @@ if HAS_QT:
         def mousePressEvent(self, event) -> None:
             if event.button() != Qt.MouseButton.LeftButton:
                 return
+            try:
+                self._press_at(event)
+            except ValueError:
+                return          # a non-finite coordinate: ignore the click, store nothing
+
+        def _press_at(self, event) -> None:
             position = event.position()
+            # Sanitising a click into a plausible place would edit the curve on its own: a bad
+            # coordinate means the event is not a gesture, so it is ignored rather than rounded.
+            if not (audiocurve.is_finite(position.x()) and audiocurve.is_finite(position.y())):
+                raise ValueError("non-finite click position")
             index = audiocurve.nearest_point(self.points, self._time_for(position.x()),
                                              self.duration * self._hit_radius / max(1.0, self.width() - 12.0))
             if index is not None:
@@ -1452,7 +1470,15 @@ if HAS_QT:
         def mouseMoveEvent(self, event) -> None:
             if self._drag < 0:
                 return
+            try:
+                self._drag_to(event)
+            except ValueError:
+                return
+
+        def _drag_to(self, event) -> None:
             position = event.position()
+            if not (audiocurve.is_finite(position.x()) and audiocurve.is_finite(position.y())):
+                raise ValueError("non-finite drag position")
             self.points = audiocurve.move_point(self.points, self._drag, self._time_for(position.x()),
                                                 self._db_for(position.y()), self.duration)
             self._commit()
@@ -3812,6 +3838,24 @@ def run_selftest(out_path: Optional[str]) -> int:
     def t_multimedia() -> None:
         selftest_multimedia(lines)
 
+    def t_ffmpeg() -> None:
+        """The FFmpeg beside the EXE has to exist and has to run.
+
+        A shared build whose DLLs are missing still leaves ffmpeg.exe on disk, so "the file is
+        there" proves nothing: the check runs `ffmpeg -version` and fails the build when it does
+        not answer. The folder artefact passes --require-ffmpeg, which turns "no runtime at all"
+        into a failure too. The single-file build bundles none on purpose - it offers a download -
+        so there a missing runtime stays a warning.
+        """
+        level, message = selftest_bundled_ffmpeg()
+        if level == "PASS":
+            lines.append("INFO ffmpeg: " + message)
+            return
+        if level == "WARN" and "--require-ffmpeg" not in sys.argv:
+            lines.append("WARN ffmpeg: " + message)
+            return
+        raise RuntimeError(message)
+
     def t_i18n() -> None:
         assert tr("app_title", "ar") and tr("app_title", "en")
 
@@ -3844,7 +3888,7 @@ def run_selftest(out_path: Optional[str]) -> int:
             win.refresh_all()
             win.close()
 
-    for name, fn in (("modules", t_modules), ("ai-dependencies", t_ai_dependencies), ("render", t_render), ("text", t_text), ("i18n", t_i18n), ("stickers", t_stickers), ("dsp", t_dsp), ("multimedia", t_multimedia), ("guide", t_guide),
+    for name, fn in (("modules", t_modules), ("ai-dependencies", t_ai_dependencies), ("render", t_render), ("text", t_text), ("i18n", t_i18n), ("stickers", t_stickers), ("dsp", t_dsp), ("multimedia", t_multimedia), ("ffmpeg", t_ffmpeg), ("guide", t_guide),
                      ("license", t_license), ("appdata", t_data_dir), ("qt-window", t_qt)):
         check(name, fn)
     lines.append("RESULT " + ("PASS" if ok_all else "FAIL"))

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 HMZ Video Studio Pro — FFmpeg integration (headless, no Qt):
-  * locate ffmpeg (user-chosen path, app data folder, next to the EXE, PATH)
+  * locate ffmpeg (settings choice, bundled beside the EXE, app data folder, PATH) and log which
   * optional download of the official Windows "essentials" build with SHA-256 verification
   * probing (audio stream present? version, hardware encoders)
   * audio mixdown filter graph built from the project timeline (volume, fades, speed, reverse, pitch, EQ, delay)
@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -44,29 +45,112 @@ def app_ffmpeg_dir(data_dir: Path) -> Path:
     return Path(data_dir) / "ffmpeg"
 
 
-def find_ffmpeg(data_dir: Path, configured: str = "") -> Optional[str]:
-    """Return a usable ffmpeg executable path, or None."""
-    candidates: List[Path] = []
-    if configured:
-        candidates.append(Path(configured))
-    exe = "ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg"
-    candidates.append(app_ffmpeg_dir(data_dir) / exe)
+FFMPEG_RESOLUTION_LOG = "ffmpeg.log"
+# Which binary the application is actually running, and why. Read by the About/diagnostics path and
+# by anyone answering a support report, so "no audio" can start with a fact instead of a guess.
+LAST_RESOLUTION: Dict[str, str] = {"path": "", "source": "unresolved"}
+_logged_resolution: Optional[str] = None
+
+
+def _record_resolution(data_dir: Path, path: Optional[str], source: str) -> None:
+    """Remember which ffmpeg was chosen and append a line to the app's ffmpeg.log when it changes.
+
+    One line per change, trimmed to the last ~200 lines: a support case needs the current answer,
+    not a history of every lookup. Failing to write the log must never break the lookup itself.
+    """
+    global _logged_resolution
+    LAST_RESOLUTION["path"] = path or ""
+    LAST_RESOLUTION["source"] = source
+    marker = source + "|" + (path or "")
+    if marker == _logged_resolution:
+        return
+    _logged_resolution = marker
     try:
-        here = Path(os.path.abspath(sys.argv[0])).parent
-        # The folder artefact ships FFmpeg beside the EXE, in its own subfolder, so a buyer never has
-        # to download anything to get audio. This is checked before the PATH fallback and after the
-        # user's own choice, so a deliberate setting still wins.
-        candidates.append(here / "ffmpeg" / exe)
-        candidates.append(here / exe)
-    except Exception:
+        log = Path(data_dir) / FFMPEG_RESOLUTION_LOG
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(f"{stamp} ffmpeg: {path or '(none)'} [{source}]\n")
+        if log.stat().st_size > 32 * 1024:
+            keep = log.read_text(encoding="utf-8", errors="replace").splitlines()[-200:]
+            log.write_text("\n".join(keep) + "\n", encoding="utf-8")
+    except OSError:
         pass
-    for c in candidates:
+
+
+def bundled_ffmpeg_dir(exe_dir: Optional[Path] = None) -> Optional[Path]:
+    """The `ffmpeg` folder that ships beside the EXE, or None when this build has none."""
+    try:
+        base = Path(exe_dir) if exe_dir is not None else Path(os.path.abspath(sys.argv[0])).parent
+        candidate = base / "ffmpeg"
+        return candidate if candidate.is_dir() else None
+    except OSError:
+        return None
+
+
+def selftest_bundled_ffmpeg(exe_dir: Optional[Path] = None) -> Tuple[str, str]:
+    """(level, message) for the build self-test: is the FFmpeg beside the EXE usable?
+
+    Level is "PASS", "WARN" or "FAIL". A folder artefact ships FFmpeg, so a bundled runtime that is
+    missing or does not run is a packaging fault. The single-file build ships none on purpose, so
+    there the same finding is only a warning. "Does not run" is the case worth testing: a shared
+    build whose DLLs were left behind keeps ffmpeg.exe on disk and cannot open a single file.
+    """
+    bundle = bundled_ffmpeg_dir(exe_dir)
+    if bundle is None:
+        return ("WARN", "no bundled ffmpeg: this build ships none, so audio export needs a downloaded one")
+    exe = bundle / ("ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg")
+    try:
+        present = exe.is_file()
+    except OSError:
+        present = False
+    if not present:
+        return ("FAIL", f"bundled ffmpeg folder {bundle} has no {exe.name}")
+    version = ffmpeg_version(str(exe))
+    if version is None:
+        return ("FAIL", f"bundled ffmpeg does not run: {exe} (missing DLL beside it?)")
+    shown = "unknown build" if version == (0,) else ".".join(str(part) for part in version)
+    return ("PASS", f"bundled ffmpeg runs: {exe.name} {shown}")
+
+
+def find_ffmpeg(data_dir: Path, configured: str = "") -> Optional[str]:
+    """Return a usable ffmpeg executable path, or None.
+
+    The order is deliberate, and it is the fix for a real upgrade bug:
+
+      1. the path chosen in Settings - an explicit instruction outranks everything;
+      2. the runtime bundled beside the EXE in `ffmpeg/` - the build this product ships and the one
+         its licence notice describes, so it is what a normal buyer runs;
+      3. the copy the application downloaded into its own data folder - a leftover from a build with
+         no bundle, kept only so an upgrade does not throw away a working install;
+      4. an executable sitting loose beside the EXE, from manual setups before the bundle;
+      5. PATH.
+
+    A directory the application created itself must never outrank the runtime we ship. When it did,
+    an upgrade kept running last year's FFmpeg and every bug report stopped matching the product.
+    """
+    exe = "ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg"
+    try:
+        here: Optional[Path] = Path(os.path.abspath(sys.argv[0])).parent
+    except Exception:
+        here = None
+    candidates: List[Tuple[str, Path]] = []
+    if configured:
+        candidates.append(("chosen in settings", Path(configured)))
+    if here is not None:
+        candidates.append(("bundled beside the EXE", here / "ffmpeg" / exe))
+    candidates.append(("downloaded earlier into app data", app_ffmpeg_dir(data_dir) / exe))
+    if here is not None:
+        candidates.append(("loose beside the EXE", here / exe))
+    for source, candidate in candidates:
         try:
-            if c.is_file():
-                return str(c)
+            if candidate.is_file():
+                _record_resolution(data_dir, str(candidate), source)
+                return str(candidate)
         except OSError:
             continue
-    return shutil.which("ffmpeg")
+    found = shutil.which("ffmpeg")
+    _record_resolution(data_dir, found, "PATH" if found else "not found")
+    return found
 
 
 def ffmpeg_version(path: str) -> Optional[Tuple[int, ...]]:

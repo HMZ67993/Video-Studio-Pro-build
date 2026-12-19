@@ -40,10 +40,22 @@ Name: "arabic"; MessagesFile: "compiler:Languages\Unofficial\Arabic.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
+#if !FileExists("dist\HMZVideoStudioPro\HMZVideoStudioPro.exe")
+  #error The folder artefact is missing. Run build.bat before compiling this installer.
+#endif
+#if !FileExists("dist\HMZVideoStudioPro\THIRD_PARTY_NOTICES.md")
+  #error The licence notice is missing from the folder artefact; build.bat must copy it in.
+#endif
+#if !FileExists("dist\HMZVideoStudioPro\LICENSES\GPL-3.0.txt")
+  #error The licence texts are missing from the folder artefact; build.bat must copy LICENSES in.
+#endif
+#if !FileExists("dist\HMZVideoStudioPro\ffmpeg\ffmpeg.exe")
+  #error The bundled FFmpeg is missing from the folder artefact; run tools\fetch_ffmpeg.py.
+#endif
+; One source, the folder artefact, for the program and for its paperwork alike. The notices and the
+; licence texts are staged into that folder by build.bat, so copying them a second time from the
+; repository root is exactly how the shipped notice drifts away from the binaries beside it.
 Source: "dist\HMZVideoStudioPro\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-; Licence material must travel with the shipped binary, not stay in the repository.
-Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "LICENSES\*"; DestDir: "{app}\LICENSES"; Flags: ignoreversion
 ; Optional signed manifest (only exists when tools\keys\manifest.key was used). Never ship tools\, tests\ or keys.
 Source: "dist\integrity.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 

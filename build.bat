@@ -205,9 +205,14 @@ if errorlevel 1 (
 if /i "%BUILD_KIND%"=="onefile" (
     set "PACK_FLAGS=--onefile --onefile-tempdir-spec={CACHE_DIR}/HMZ-Bytes/VideoStudioPro/{VERSION} --onefile-cache-mode=cached"
     set "APP_EXE=%DIST_DIR%\%APP_NAME%.exe"
+    rem The single-file build ships no FFmpeg on purpose: it offers the user a download instead, so
+    rem a missing runtime is a warning there, not a build failure.
+    set "SELFTEST_EXTRA="
 ) else (
     set "PACK_FLAGS=--standalone"
     set "APP_EXE=%DIST_DIR%\%APP_NAME%\%APP_NAME%.exe"
+    rem The folder artefact carries its own FFmpeg. If it is missing or will not run, the build stops.
+    set "SELFTEST_EXTRA=--require-ffmpeg"
 )
 
 "%PY%" -m nuitka ^
@@ -292,7 +297,7 @@ if errorlevel 1 goto :failed
 if exist "%SELFTEST_FILE%" del /q "%SELFTEST_FILE%"
 set "OLD_APPDATA=%APPDATA%"
 set "APPDATA=%TEST_APPDATA%"
-"%APP_EXE%" --selftest --require-ai --selftest-out "%SELFTEST_FILE%"
+"%APP_EXE%" --selftest --require-ai %SELFTEST_EXTRA% --selftest-out "%SELFTEST_FILE%"
 set "EXE_EXIT=%ERRORLEVEL%"
 set "APPDATA=%OLD_APPDATA%"
 if not exist "%SELFTEST_FILE%" (

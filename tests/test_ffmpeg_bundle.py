@@ -157,5 +157,156 @@ class NoticeTests(unittest.TestCase):
         self.assertIn("ffmpeg/ffmpeg.exe", workflow)
 
 
+class PinTests(unittest.TestCase):
+    """The pin has two halves and both must be fixed.
+
+    A rolling "latest" URL with a pinned hash fails the build the day upstream rebuilds, for a reason
+    that has nothing to do with this repository. A dated tag plus the hash describes one build
+    permanently.
+    """
+
+    def test_the_url_names_a_dated_release_not_the_rolling_tag(self):
+        self.assertNotIn("/download/latest/", fetch_ffmpeg.DOWNLOAD_URL)
+        self.assertIn("/releases/download/autobuild-", fetch_ffmpeg.DOWNLOAD_URL)
+        self.assertIn(fetch_ffmpeg.RELEASE_TAG, fetch_ffmpeg.DOWNLOAD_URL)
+        self.assertTrue(fetch_ffmpeg.DOWNLOAD_URL.endswith(fetch_ffmpeg.ASSET))
+
+    def test_the_pinned_build_is_named_in_the_asset(self):
+        self.assertIn("n9.1-55-g7b14643730", fetch_ffmpeg.ASSET)
+        self.assertIn("lgpl-shared", fetch_ffmpeg.ASSET)     # GPL builds cannot be redistributed here
+
+
+class ResolutionOrderTests(unittest.TestCase):
+    """Which ffmpeg the application runs, in order, and why that order.
+
+    The bug this pins: the copy the application once downloaded into its own data folder outranked
+    the runtime shipped beside the EXE, so an upgrade kept running last year's FFmpeg.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.app_dir = self.root / "app"
+        (self.app_dir / "ffmpeg").mkdir(parents=True)
+        self.bundled = self.app_dir / "ffmpeg" / "ffmpeg"
+        self.bundled.write_bytes(b"")
+        self.data_dir = self.root / "data"
+        (self.data_dir / "ffmpeg").mkdir(parents=True)
+        self.downloaded = self.data_dir / "ffmpeg" / "ffmpeg"
+        self.downloaded.write_bytes(b"")
+        self.original_argv = sys.argv[0]
+        sys.argv[0] = str(self.app_dir / "HMZVideoStudioPro")
+
+    def tearDown(self):
+        sys.argv[0] = self.original_argv
+        self.tmp.cleanup()
+
+    def test_the_bundled_runtime_beats_a_downloaded_copy(self):
+        found = ffmpeg_mod.find_ffmpeg(self.data_dir)
+        self.assertEqual(found, str(self.bundled))
+        self.assertEqual(ffmpeg_mod.LAST_RESOLUTION["source"], "bundled beside the EXE")
+
+    def test_an_explicit_settings_choice_still_wins(self):
+        chosen = self.root / "chosen-ffmpeg"
+        chosen.write_bytes(b"")
+        self.assertEqual(ffmpeg_mod.find_ffmpeg(self.data_dir, str(chosen)), str(chosen))
+        self.assertEqual(ffmpeg_mod.LAST_RESOLUTION["source"], "chosen in settings")
+
+    def test_a_downloaded_copy_is_still_used_when_nothing_is_bundled(self):
+        import shutil as _shutil
+        _shutil.rmtree(self.app_dir / "ffmpeg")
+        found = ffmpeg_mod.find_ffmpeg(self.data_dir)
+        self.assertEqual(found, str(self.downloaded))
+        self.assertEqual(ffmpeg_mod.LAST_RESOLUTION["source"], "downloaded earlier into app data")
+
+    def test_the_resolution_is_written_to_a_log_a_support_case_can_read(self):
+        ffmpeg_mod._logged_resolution = None      # the log records changes; start clean for the test
+        ffmpeg_mod.find_ffmpeg(self.data_dir)
+        log = self.data_dir / ffmpeg_mod.FFMPEG_RESOLUTION_LOG
+        self.assertTrue(log.is_file(), "the chosen ffmpeg must be recorded where support can see it")
+        text = log.read_text(encoding="utf-8")
+        self.assertIn("bundled beside the EXE", text)
+        self.assertIn(str(self.bundled), text)
+
+
+class BundledSelfTestTests(unittest.TestCase):
+    """The build self-test's verdict on the FFmpeg beside the EXE."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_no_bundled_folder_is_only_a_warning(self):
+        level, message = ffmpeg_mod.selftest_bundled_ffmpeg(self.root)
+        self.assertEqual(level, "WARN")
+        self.assertIn("ships none", message)
+
+    def test_a_folder_without_the_executable_fails(self):
+        (self.root / "ffmpeg").mkdir()
+        level, message = ffmpeg_mod.selftest_bundled_ffmpeg(self.root)
+        self.assertEqual(level, "FAIL")
+
+    def test_an_executable_that_does_not_run_fails(self):
+        """A shared build with its DLLs left behind keeps ffmpeg.exe on disk and cannot open a file."""
+        (self.root / "ffmpeg").mkdir()
+        exe = self.root / "ffmpeg" / ("ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg")
+        exe.write_bytes(b"")
+        original = ffmpeg_mod.ffmpeg_version
+        ffmpeg_mod.ffmpeg_version = lambda _path: None
+        try:
+            level, message = ffmpeg_mod.selftest_bundled_ffmpeg(self.root)
+        finally:
+            ffmpeg_mod.ffmpeg_version = original
+        self.assertEqual(level, "FAIL")
+        self.assertIn("does not run", message)
+
+    def test_a_working_runtime_passes(self):
+        (self.root / "ffmpeg").mkdir()
+        exe = self.root / "ffmpeg" / ("ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg")
+        exe.write_bytes(b"")
+        original = ffmpeg_mod.ffmpeg_version
+        ffmpeg_mod.ffmpeg_version = lambda _path: (9, 1, 0)
+        try:
+            level, message = ffmpeg_mod.selftest_bundled_ffmpeg(self.root)
+        finally:
+            ffmpeg_mod.ffmpeg_version = original
+        self.assertEqual(level, "PASS")
+        self.assertIn("9.1.0", message)
+
+
+class SourceRouteTests(unittest.TestCase):
+    """The LGPL needs the source for the shipped build to be reachable, so the notice must say how."""
+
+    def setUp(self):
+        self.notice = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        start = self.notice.index("## FFmpeg")
+        self.section = self.notice[start:self.notice.index("## AI runtime", start)]
+
+    def test_the_exact_build_is_named(self):
+        self.assertIn("7b14643730", self.section)
+        self.assertIn("autobuild-2026-12-18-12-47", self.section)
+
+    def test_the_source_route_is_concrete(self):
+        self.assertIn("https://github.com/FFmpeg/FFmpeg", self.section)
+        self.assertIn("https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-12-18-12-47", self.section)
+        self.assertIn("relinking", self.section)
+
+    def test_the_embedded_copy_carries_the_same_route(self):
+        import video_studio_notices as embedded
+        self.assertIn("7b14643730", embedded.NOTICES_MARKDOWN)
+
+
+class ReplaceabilityClaimTests(unittest.TestCase):
+    """The notice must not promise replaceability inside a signed MSIX unless it was proved."""
+
+    def test_the_msix_claim_is_scoped_to_the_artefacts_that_allow_it(self):
+        notice = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        self.assertNotIn("WindowsApps`, which an administrator can modify", notice)
+        self.assertIn("In the signed MSIX package they are not replaceable", notice)
+
+
 if __name__ == "__main__":
     unittest.main()

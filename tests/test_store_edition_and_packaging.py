@@ -184,12 +184,13 @@ class PackagingTests(unittest.TestCase):
         return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
 
     def test_the_msix_script_ships_the_notices(self):
+        """The package copies the folder, then refuses to pack one that is missing its paperwork."""
         script = self._read("msix/build_msix.ps1")
-        self.assertIn('"THIRD_PARTY_NOTICES.md"', script)
-        self.assertIn("Qt6*.dll", script, "the package must refuse a single-file build")
-        self.assertIn('"LICENSES"', script)
-        self.assertIn("Copy-Item $notices", script)
-        self.assertIn("Copy-Item $licenceDir", script)
+        self.assertIn("THIRD_PARTY_NOTICES.md", script)
+        self.assertIn("LICENSES/GPL-3.0.txt", script)
+        self.assertIn("Qt6Core.dll", script, "the package must refuse a single-file build")
+        self.assertIn("qwindows.dll", script, "without the platform plugin the app cannot open a window")
+        self.assertIn('Copy-Item (Join-Path $exeDir "*") $layout', script)
 
     def test_the_msix_script_refuses_a_placeholder_identity(self):
         script = self._read("msix/build_msix.ps1")
@@ -213,9 +214,12 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("-AllowPlaceholder", workflow)
 
     def test_the_installer_ships_the_notices(self):
+        """They travel inside the folder artefact, so the installer takes them from there once."""
         iss = self._read("installer.iss")
-        self.assertIn('Source: "THIRD_PARTY_NOTICES.md"', iss)
-        self.assertIn('Source: "LICENSES\\*"', iss)
+        self.assertIn('Source: "dist\\HMZVideoStudioPro\\*"', iss)
+        self.assertIn("recursesubdirs", iss)
+        self.assertIn("THIRD_PARTY_NOTICES.md", iss)      # the compile-time guard that refuses a folder without it
+        self.assertIn("LICENSES\\GPL-3.0.txt", iss)
 
     def test_the_shipping_build_is_a_folder(self):
         """The release artefact is a folder so the Qt DLLs stay replaceable beside the EXE."""
@@ -285,6 +289,49 @@ class SelfTestMultimediaTests(unittest.TestCase):
         lines = []
         vs.selftest_multimedia(lines)
         self.assertTrue(any(ln.startswith("INFO multimedia:") for ln in lines), lines)
+
+
+class PackagingSingleSourceTests(unittest.TestCase):
+    """Every packaging path takes the program and its paperwork from one place.
+
+    Two sources for the same file is how a shipped notice ends up describing a different build than
+    the binaries beside it. The folder artefact is the one source; these tests hold that line.
+    """
+
+    def setUp(self):
+        self.installer = (ROOT / "installer.iss").read_text(encoding="utf-8")
+        self.msix = (ROOT / "msix" / "build_msix.ps1").read_text(encoding="utf-8")
+        self.bat = (ROOT / "build.bat").read_text(encoding="utf-8")
+        self.workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+
+    def test_the_installer_copies_the_folder_once(self):
+        self.assertEqual(self.installer.count('Source: "dist\\HMZVideoStudioPro\\*"'), 1)
+        self.assertNotIn('Source: "LICENSES\\*"', self.installer)
+        self.assertNotIn('Source: "THIRD_PARTY_NOTICES.md"', self.installer)
+
+    def test_the_installer_refuses_to_compile_from_an_incomplete_folder(self):
+        for required in ("THIRD_PARTY_NOTICES.md", "LICENSES\\GPL-3.0.txt", "ffmpeg\\ffmpeg.exe"):
+            self.assertIn(required, self.installer)
+        self.assertGreaterEqual(self.installer.count("#error"), 4)
+
+    def test_the_msix_takes_the_paperwork_from_the_folder_not_the_repository(self):
+        self.assertNotIn('Join-Path $root "LICENSES"', self.msix)
+        self.assertNotIn('Join-Path $root "THIRD_PARTY_NOTICES.md"', self.msix)
+        self.assertIn('Join-Path $exeDir $required', self.msix)
+
+    def test_the_msix_requires_the_libraries_the_app_cannot_start_without(self):
+        for dll in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Multimedia.dll", "qwindows.dll"):
+            self.assertIn(dll, self.msix)
+        self.assertIn("ffmpeg/ffmpeg.exe", self.msix)
+
+    def test_both_build_paths_demand_a_working_bundled_runtime(self):
+        self.assertIn("--require-ffmpeg", self.bat)
+        self.assertIn("--require-ffmpeg", self.workflow)
+
+    def test_the_single_file_build_does_not_demand_one(self):
+        """It ships no FFmpeg on purpose, so demanding one there would fail every local build."""
+        onefile_block = self.bat.split('if /i "%BUILD_KIND%"=="onefile" (', 1)[1].split(") else (", 1)[0]
+        self.assertNotIn("--require-ffmpeg", onefile_block)
 
 
 if __name__ == "__main__":

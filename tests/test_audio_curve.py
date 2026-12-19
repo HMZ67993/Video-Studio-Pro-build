@@ -64,6 +64,133 @@ class CurveMathTests(unittest.TestCase):
         self.assertEqual([(k.time_offset, k.value) for k in keyframes], [(0.0, 0.0), (1.5, -9.0)])
 
 
+class NonFiniteTests(unittest.TestCase):
+    """NaN and infinity are not numbers a curve may hold.
+
+    The bug this pins: `min`/`max` pass NaN straight through, so `clamp_db(nan)` used to return
+    +12 dB - the loudest value the editor can draw - and a corrupt project silently rewrote its own
+    audio at full volume. Infinity looked harmless because it clamped to the ends, which is still a
+    number nobody drew. Every entry point now refuses, and the one place foreign data enters
+    (`to_points`, from a project file) drops the bad point instead of raising, so a corrupt file
+    cannot stop the editor opening.
+    """
+
+    def test_the_clamp_refuses_nan_and_infinity(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ValueError):
+                curve.clamp_db(bad)
+
+    def test_the_screen_mapping_refuses_nan_and_infinity(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ValueError):
+                curve.db_to_fraction(bad)
+            with self.assertRaises(ValueError):
+                curve.fraction_to_db(bad)
+
+    def test_adding_a_point_refuses_a_non_finite_value_or_time(self):
+        base = [curve.CurvePoint(1.0, -6.0)]
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ValueError):
+                curve.add_point(base, bad, 0.0, 5.0)
+            with self.assertRaises(ValueError):
+                curve.add_point(base, 2.0, bad, 5.0)
+
+    def test_moving_a_point_refuses_a_non_finite_value_or_time(self):
+        base = [curve.CurvePoint(1.0, -6.0), curve.CurvePoint(3.0, -3.0)]
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ValueError):
+                curve.move_point(base, 1, bad, -3.0, 5.0)
+            with self.assertRaises(ValueError):
+                curve.move_point(base, 1, 2.0, bad, 5.0)
+
+    def test_sampling_and_nearest_refuse_non_finite_arguments(self):
+        points = [curve.CurvePoint(1.0, -6.0)]
+        for bad in (float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                curve.sample(points, bad, 5.0)
+            with self.assertRaises(ValueError):
+                curve.sample(points, 1.0, bad)
+            with self.assertRaises(ValueError):
+                curve.nearest_point(points, bad, 0.5)
+
+    def test_a_corrupt_keyframe_is_dropped_not_drawn_at_the_top(self):
+        good = core.Keyframe(1.0, -6.0)
+        broken_value = core.Keyframe(2.0, float("nan"))
+        broken_time = core.Keyframe(float("inf"), 0.0)
+        points = curve.to_points([good, broken_value, broken_time])
+        self.assertEqual([(p.time, p.db) for p in points], [(1.0, -6.0)])
+
+    def test_points_that_leave_for_the_mixer_are_checked(self):
+        with self.assertRaises(ValueError):
+            curve.to_keyframes([curve.CurvePoint(1.0, float("nan"))])
+
+    def test_a_nan_keyframe_in_a_project_cannot_reach_the_clip(self):
+        points = curve.to_points([core.Keyframe(0.0, 0.0), core.Keyframe(1.0, float("nan"))])
+        self.assertEqual(len(points), 1)
+        self.assertEqual([(k.time_offset, k.value) for k in curve.to_keyframes(points)], [(0.0, 0.0)])
+
+
+class WidgetNonFiniteTests(unittest.TestCase):
+    """The same rule on the widget path: no crash, and nothing bad stored."""
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def setUp(self):
+        import video_studio as vs
+        self.vs = vs
+        self.tmp = tempfile.TemporaryDirectory()
+        self.controller = vs.StudioAppController(custom_data_dir=Path(self.tmp.name))
+        self.clip = core.TimelineClip(clip_type="audio", name="Bed", source_path="/tmp/x.wav",
+                                      duration=10.0, source_out=10.0)
+        self.clip.waveform_peaks = [0.2, float("nan"), 0.9, float("inf")] * 20
+        next(t for t in self.controller.project.tracks if t.track_type == "audio").clips.append(self.clip)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _dialog(self):
+        dialog = self.vs.AudioCurveDialog(self.controller, self.clip)
+        dialog.resize(720, 320)
+        dialog.show()
+        self.app.processEvents()
+        return dialog
+
+    def test_a_click_at_a_non_finite_position_stores_nothing_and_does_not_raise(self):
+        from PySide6.QtCore import QEvent, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        dialog = self._dialog()
+        widget = dialog.widget
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            event = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(bad, bad),
+                                Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                                Qt.KeyboardModifier.NoModifier)
+            widget.mousePressEvent(event)
+            widget.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, QPointF(bad, bad),
+                                              Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton,
+                                              Qt.KeyboardModifier.NoModifier))
+        self.app.processEvents()
+        self.assertEqual(widget.points, [])
+        self.assertNotIn("volume_db", self.clip.keyframes)
+        dialog.close()
+
+    def test_the_geometry_helpers_survive_non_finite_input(self):
+        dialog = self._dialog()
+        widget = dialog.widget
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            for value in (widget._y_for(bad), widget._x_for(bad), widget._time_for(bad), widget._db_for(bad)):
+                self.assertTrue(curve.is_finite(value), f"{bad} produced {value!r}")
+        dialog.close()
+
+    def test_painting_with_a_non_finite_waveform_does_not_raise(self):
+        dialog = self._dialog()
+        pixmap = dialog.widget.grab()          # forces a real paintEvent
+        self.assertFalse(pixmap.isNull())
+        dialog.close()
+
+
 class WidgetTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

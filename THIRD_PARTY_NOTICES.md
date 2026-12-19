@@ -14,11 +14,17 @@ payload, in the installer, and next to the portable build, as well as inside the
   built with Nuitka `--standalone`. It contains `HMZVideoStudioPro.exe` with the Qt and PySide6
   DLLs beside it in the same folder, together with this notice and the licence texts in
   `LICENSES/`. Nothing is packed into the executable, and nothing is unpacked at launch.
-- **The libraries are replaceable.** A user who wants to run the application against a different
-  build of Qt can replace the `Qt6*.dll` files in that folder with their own build of the same major
-  version and start the application; the program loads the DLLs from its own folder and does not
-  restore or verify them. In the MSIX the same folder is installed under `WindowsApps`, which an
-  administrator can modify; in the installer and the portable ZIP it is an ordinary folder.
+- **The libraries are replaceable in the portable ZIP and in the installer build.** A user who wants
+  to run the application against a different build of Qt can replace the `Qt6*.dll` files in that
+  folder with their own build of the same major version and start the application; the program loads
+  the DLLs from its own folder and does not restore or verify them.
+- **In the signed MSIX package they are not replaceable, and this notice does not claim otherwise.**
+  Windows protects `WindowsApps`, the package payload is signed, and swapping a DLL inside it breaks
+  that signature and can be repaired or rolled back by Windows or the Store. Nobody has tested a
+  replacement inside a signed package here, so no promise is made about it. The route that does work
+  is the plain folder build - the ZIP and the installer carry the same binaries in an ordinary
+  folder - and that is the supported way to run this application against your own build of Qt or
+  FFmpeg.
 - A single-file build still exists (`build.bat onefile`) for the author's own testing. It is not the
   artefact that is sold or submitted to the Store, and this notice does not apply to it: inside a
   Nuitka one-file executable the Qt libraries are sealed in the binary, and the launcher restores
@@ -48,8 +54,24 @@ branch, so the binding was moved to PySide6 and PyQt6 is no longer a dependency.
   `LICENSES/FFMPEG-LGPL-3.0.txt`.
 - What is not shipped: `ffplay.exe` is in the archive and is not used by this application, so it is
   not included. An unused binary is an unnecessary licence surface.
-- The exact bytes are pinned by SHA-256 in `tools/fetch_ffmpeg.py`; a build whose hash differs is
-  refused rather than shipped.
+- Exact build shipped: FFmpeg `release/9.1`, commit `7b14643730` (the asset is named
+  `ffmpeg-n9.1-55-g7b14643730-win64-lgpl-shared-9.1.zip`), produced by FFmpeg-Builds at the release
+  tag `autobuild-2026-12-18-12-47`.
+- **Where the corresponding source is.** The LGPL requires the source for the shipped binary to be
+  available, so here is the route, concretely:
+  - FFmpeg itself: https://github.com/FFmpeg/FFmpeg at commit `7b14643730`, or the release tarball
+    for the 9.1 branch from https://ffmpeg.org/releases/.
+  - The scripts and the exact configuration that produced this build:
+    https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-12-18-12-47
+  - `tools/fetch_ffmpeg.py` in this repository records the pinned URL and SHA-256, so anyone can
+    fetch the same archive and check it.
+  Because the build is a shared one and its DLLs sit beside the executable in an ordinary folder,
+  rebuilding those libraries from that source and replacing the DLLs is the relinking route the
+  LGPL asks for. If a link above ever stops working, ask and the source for this build will be
+  supplied directly.
+- The exact bytes are pinned by SHA-256 in `tools/fetch_ffmpeg.py`, together with a fixed release
+  URL rather than the rolling "latest" tag, so the URL and the hash describe the same build
+  permanently; a different archive is refused rather than shipped.
 - The portable single-file build (`build.bat onefile`) does not bundle FFmpeg; it still offers to
   download it, as before.
 
