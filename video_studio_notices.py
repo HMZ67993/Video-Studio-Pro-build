@@ -17,6 +17,13 @@ components that matter for that, and it ships **inside every distribution**: in 
 payload, in the installer, and next to the portable build, as well as inside the application itself
 (About, "Third-party notices").
 
+## The licence you accept when you use this product
+
+`EULA.md` is the end-user licence agreement for this application. It ships in the folder artefact,
+inside the MSIX package, inside the installer, and it is reachable from the About window. It is not a
+third-party notice; it is here so that every package carries the terms it is sold under as well as
+the terms of the components inside it.
+
 ## PySide6 and Qt
 
 - Component: PySide6 6.12.1 (Qt for Python) and the Qt 6 libraries it ships.
@@ -30,6 +37,12 @@ payload, in the installer, and next to the portable build, as well as inside the
   to run the application against a different build of Qt can replace the `Qt6*.dll` files in that
   folder with their own build of the same major version and start the application; the program loads
   the DLLs from its own folder and does not restore or verify them.
+- **Which LGPL v3 route this is.** The replaceable shared libraries are route **§4(d)(1)** - the
+  library is used under a form the user can replace - and that is what the ZIP and the installer
+  provide. The alternative route, **§4(d)(0)**, requires conveying the Minimal Corresponding Source
+  together with the Corresponding Application Code in a form and under terms that permit relinking;
+  this product does not use that route. See the MSIX note below for where that leaves the Store
+  package.
 - **In the signed MSIX package they are not replaceable, and this notice does not claim otherwise.**
   Windows protects `WindowsApps`, the package payload is signed, and swapping a DLL inside it breaks
   that signature and can be repaired or rolled back by Windows or the Store. Nobody has tested a
@@ -44,6 +57,10 @@ payload, in the installer, and next to the portable build, as well as inside the
 - What travels with every copy: the LGPL v3 text in `LICENSES/LGPL-3.0.txt` and the GPL v3 text it
   incorporates in `LICENSES/GPL-3.0.txt`, both inside the folder, inside the MSIX package, inside
   the installer, and inside the application itself (About, "Third-party notices").
+- Copyright: Qt and PySide6 are copyright The Qt Company Ltd. and the Qt and PySide6 contributors,
+  licensed to this product under the GNU Lesser General Public License version 3. FFmpeg is
+  copyright the FFmpeg developers, under the GNU Lesser General Public License version 2.1 or later.
+  These lines also appear in the application's About window.
 - Upstream: https://www.qt.io/qt-licensing and https://www.gnu.org/licenses/lgpl-3.0.html
 
 For the record: this project previously used PyQt6, which is GPL v3 or a paid commercial licence
@@ -55,11 +72,14 @@ branch, so the binding was moved to PySide6 and PyQt6 is no longer a dependency.
 - Bundled: the folder artefact contains `ffmpeg/ffmpeg.exe`, `ffmpeg/ffprobe.exe` and the shared
   libraries they load (`avcodec-63`, `avformat-63`, `avfilter-12`, `avutil-61`, `avdevice-63`,
   `swresample-7`, `swscale-10`), plus the build's own `LICENSE.txt`.
-- Which build, and why it can be shipped: an FFmpeg configured with `--enable-gpl` (most "essentials"
-  builds) is GPL, and a GPL binary cannot go inside a closed-source paid product. The bundled build
-  was configured without `--enable-gpl` and without `--enable-nonfree`, which makes it **LGPL v3**,
-  and it is a *shared* build: the code lives in DLLs beside the executables, so the libraries stay
-  replaceable by the user in the same way the Qt DLLs do.
+- Which build, and why it can be shipped: FFmpeg itself is licensed under the **GNU Lesser General
+  Public License, version 2.1 or later** - that is its own statement, not a version this product
+  chooses. A build configured with `--enable-gpl` (most "essentials" builds) adds GPL-only parts and
+  the whole binary becomes GPL, which cannot go inside a closed-source paid product. The bundled
+  build was configured without `--enable-gpl` and without `--enable-nonfree`, and with
+  `--enable-version3`, so it is conveyed here under **LGPL v3**: the "or later" in FFmpeg's own
+  licence is what allows that, and the version 3 text is the one that ships with it. It is a *shared*
+  build, so the FFmpeg code lives in DLLs beside the executables.
 - Licence texts: the archive's `LICENSE.txt` is the GNU Lesser General Public License version 3 and
   ships at `ffmpeg/LICENSE.txt`. The archive does **not** contain the GNU GPL version 3 text that the
   LGPL incorporates, so this product ships its own copy at `LICENSES/GPL-3.0.txt`, together with
@@ -77,10 +97,22 @@ branch, so the binding was moved to PySide6 and PyQt6 is no longer a dependency.
     https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-12-18-12-47
   - `tools/fetch_ffmpeg.py` in this repository records the pinned URL and SHA-256, so anyone can
     fetch the same archive and check it.
-  Because the build is a shared one and its DLLs sit beside the executable in an ordinary folder,
-  rebuilding those libraries from that source and replacing the DLLs is the relinking route the
-  LGPL asks for. If a link above ever stops working, ask and the source for this build will be
-  supplied directly.
+  This application runs `ffmpeg.exe` as a separate process; it does not link the FFmpeg libraries
+  into itself. So the FFmpeg obligation here is the one for conveying the binaries: the
+  corresponding source, available as described above and shipped with the release (see the next
+  point). Replacing the DLLs is a convenience of the shared build, not the thing the licence
+  depends on for FFmpeg. The replaceable-library route belongs to Qt, described in its own section.
+  If a link above ever stops working, ask and the source for this build will be supplied directly.
+- **The source archive itself travels with the release.** Every tagged release attaches
+  `HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip`, built by `tools/build_ffmpeg_source.py` from
+  the same pinned commit: the FFmpeg source tarball, the FFmpeg-Builds scripts at that tag, a README
+  naming the exact binary it corresponds to, and SHA-256 sums of both tarballs. It is attached next
+  to the ZIP on the release page, so the source is delivered with the object code rather than
+  reconstructed from a URL later. See https://github.com/HMZ67993/Video-Studio-Pro/releases.
+- **The editions differ on purpose.** The portable ZIP and the installer carry this runtime; the
+  Microsoft Store package (MSIX) contains **no FFmpeg at all** and downloads one into the user's own
+  profile on first use, so that the signed package never contains an LGPL binary whose libraries
+  cannot be replaced inside it.
 - The exact bytes are pinned by SHA-256 in `tools/fetch_ffmpeg.py`, together with a fixed release
   URL rather than the rolling "latest" tag, so the URL and the hash describe the same build
   permanently; a different archive is refused rather than shipped.

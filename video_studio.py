@@ -53,7 +53,7 @@ from video_studio_license import (
     FREE_OPERATIONS,
     LicenseManager,
 )
-from video_studio_ffmpeg import FFMPEG_DOWNLOAD_PAGE, detect_nvenc, download_ffmpeg, find_ffmpeg, project_has_audio, selftest_bundled_ffmpeg, validate_ffmpeg
+from video_studio_ffmpeg import FFMPEG_DOWNLOAD_PAGE, bundled_ffmpeg_dir, detect_nvenc, download_ffmpeg, export_audio_plan, ffmpeg_buildconf, find_ffmpeg, project_has_audio, selftest_bundled_ffmpeg, validate_ffmpeg
 from video_studio_integrity import check_integrity, is_compiled, launcher_path
 from video_studio_update import is_newer_version
 from video_studio_plugins import AIPluginRegistry
@@ -1372,6 +1372,7 @@ if HAS_QT:
             self.points = audiocurve.to_points((getattr(clip, "keyframes", {}) or {}).get("volume_db", []))
             self._drag = -1
             self._hit_radius = 9
+            self._added_at_ms = -10000      # when the last click added a point, for the double-click rule
 
         # ---- geometry ---------------------------------------------------------------
         # Every geometry helper takes a number that may have come from a mouse event, a clip field
@@ -1395,6 +1396,16 @@ if HAS_QT:
             span = max(1.0, self.height() - 16.0)
             y = audiocurve.finite_or(y, self.height() / 2.0)
             return audiocurve.fraction_to_db((self.height() - 8.0 - y) / span)
+
+        def _tolerances(self):
+            """Hit tolerance in clip units, for time and for level, from one radius in pixels.
+
+            There used to be two: the hit test used the radius, and the drag that follows an add used
+            a tenth of it, so a point could be added and then not grabbed. One radius, one tolerance.
+            """
+            time_tol = self.duration * self._hit_radius / max(1.0, self.width() - 12.0)
+            level_tol = (audiocurve.MAX_DB - audiocurve.MIN_DB) * self._hit_radius / max(1.0, self.height() - 16.0)
+            return time_tol, level_tol
 
         # ---- painting ---------------------------------------------------------------
         def paintEvent(self, _event) -> None:
@@ -1421,8 +1432,10 @@ if HAS_QT:
 
             painter.setPen(QPen(palette.highlight().color(), 3))
             if not self.points:
-                painter.drawLine(int(self._x_for(0.0)), int(self._y_for(0.0)),
-                                 int(self._x_for(self.duration)), int(self._y_for(0.0)))
+                # No automation is drawn as nothing at all. A flat line at 0 dB looked like a curve
+                # the user had drawn, and there was no way to tell an untouched clip from one set to
+                # unity by hand.
+                pass
             else:
                 path = QPainterPath()
                 path.moveTo(self._x_for(0.0), self._y_for(self.points[0].db))
@@ -1452,20 +1465,29 @@ if HAS_QT:
             # coordinate means the event is not a gesture, so it is ignored rather than rounded.
             if not (audiocurve.is_finite(position.x()) and audiocurve.is_finite(position.y())):
                 raise ValueError("non-finite click position")
-            index = audiocurve.nearest_point(self.points, self._time_for(position.x()),
-                                             self.duration * self._hit_radius / max(1.0, self.width() - 12.0))
+            time = self._time_for(position.x())
+            level = self._db_for(position.y())
+            time_tol, level_tol = self._tolerances()
+            index = audiocurve.nearest_point(self.points, time, time_tol, level, level_tol)
+            double = event.type() == event.Type.MouseButtonDblClick
             if index is not None:
-                if event.type() == event.Type.MouseButtonDblClick:
+                # A double-click deletes a point - except the one the opening click of that same
+                # double-click just added, which used to be added and deleted again, so a
+                # double-click on empty space did nothing at all.
+                just_added = int(event.timestamp()) - self._added_at_ms < 400
+                if double and not just_added:
                     self.points = audiocurve.remove_point(self.points, index)
+                    self._drag = -1          # the point it pointed at is gone; keep no stale index
                     self._commit()
                     return
                 self._drag = index
                 return
-            self.points = audiocurve.add_point(self.points, self._time_for(position.x()),
-                                               self._db_for(position.y()), self.duration)
+            if double:
+                return                        # nothing under the cursor: a double-click edits nothing
+            self.points = audiocurve.add_point(self.points, time, level, self.duration)
+            self._added_at_ms = int(event.timestamp())
             self._commit()
-            self._drag = audiocurve.nearest_point(self.points, self._time_for(position.x()),
-                                                  self.duration * 0.02)
+            self._drag = audiocurve.nearest_point(self.points, time, time_tol, level, level_tol)
 
         def mouseMoveEvent(self, event) -> None:
             if self._drag < 0:
@@ -1537,7 +1559,14 @@ if HAS_QT:
             self._on_changed()
 
         def _on_changed(self) -> None:
-            self.lbl.setText(audiocurve.describe(self.widget.points))
+            lang = self.controller.lang
+            points = self.widget.points
+            if not points:
+                self.lbl.setText(tr("audio_curve_none", lang))
+                return
+            values = [point.db for point in points]
+            self.lbl.setText(tr("audio_curve_summary", lang, n=str(len(points)),
+                                lo=f"{min(values):+.1f}", hi=f"{max(values):+.1f}"))
 
         def _clear(self) -> None:
             self.widget.points = []
@@ -1545,8 +1574,31 @@ if HAS_QT:
             self._on_changed()
 
         def accept(self) -> None:
-            self.controller.project.push_undo_snapshot()
-            self.widget.apply_to_clip()
+            """Write the curve, with one undo step and only when something actually changed.
+
+            Apply used to push an undo snapshot every time, so pressing it without touching anything
+            filled the undo history with steps that undo nothing. And it wrote straight through: a
+            ValueError from the maths would have come out of the dialog and up into the window. Now
+            the result is computed first, the snapshot is taken only for a real change, and a bad
+            value keeps the dialog open instead of closing on a half-written clip.
+            """
+            try:
+                planned = audiocurve.to_keyframes(self.widget.points)
+            except ValueError as exc:
+                QMessageBox.warning(self, "HMZ", tr("audio_curve_invalid", self.controller.lang, error=str(exc)))
+                return
+            current = list((getattr(self.clip, "keyframes", {}) or {}).get("volume_db", []))
+            unchanged = len(planned) == len(current) and all(
+                abs(float(a.time_offset) - float(b.time_offset)) < 1e-9
+                and abs(float(a.value) - float(b.value)) < 1e-9
+                for a, b in zip(planned, current))
+            if not unchanged:
+                self.controller.project.push_undo_snapshot()
+                try:
+                    self.widget.apply_to_clip()
+                except ValueError as exc:      # pragma: no cover - apply cannot fail after `planned`
+                    QMessageBox.warning(self, "HMZ", tr("audio_curve_invalid", self.controller.lang, error=str(exc)))
+                    return
             super().accept()
 
     class AudioTemplatesDialog(QDialog):
@@ -2011,6 +2063,10 @@ if HAS_QT:
 
             layout.addWidget(QLabel(tr("about_integrity", lang, status=controller.integrity_status)))
             layout.addWidget(QLabel(tr("about_copyright", lang)))
+            # The components' own copyright lines, where a user will actually look for them.
+            credits = QLabel(tr("about_component_copyright", lang))
+            credits.setWordWrap(True)
+            layout.addWidget(credits)
             btn_support = QPushButton(tr("about_support_btn", lang))
             btn_support.clicked.connect(self._open_support)
             layout.addWidget(btn_support)
@@ -2021,6 +2077,37 @@ if HAS_QT:
             btn_notices.setObjectName("NoticesButton")
             btn_notices.clicked.connect(self._show_notices)
             layout.addWidget(btn_notices)
+
+            # The terms of sale, from the same copy that ships in the package.
+            btn_eula = QPushButton(tr("about_eula_btn", lang))
+            btn_eula.setObjectName("EulaButton")
+            btn_eula.clicked.connect(self._show_eula)
+            layout.addWidget(btn_eula)
+
+        def _show_eula(self) -> None:
+            """Show the terms of sale from the copy that ships, or from the compiled-in one."""
+            body = ""
+            for candidate in (Path("EULA.md"), Path(os.path.abspath(sys.argv[0])).parent / "EULA.md"):
+                try:
+                    if candidate.is_file():
+                        body = candidate.read_text(encoding="utf-8")
+                        break
+                except OSError:
+                    continue
+            if not body:
+                body = tr("about_eula_missing", self.controller.lang)
+            dlg = QDialog(self)
+            dlg.setWindowTitle(tr("about_eula_btn", self.controller.lang))
+            dlg.resize(760, 560)
+            lay = QVBoxLayout(dlg)
+            view = QPlainTextEdit()
+            view.setReadOnly(True)
+            view.setPlainText(body)
+            lay.addWidget(view)
+            close = QPushButton(tr("btn_cancel", self.controller.lang))
+            close.clicked.connect(dlg.accept)
+            lay.addWidget(close)
+            dlg.exec()
 
         def _show_notices(self) -> None:
             try:
@@ -3523,21 +3610,26 @@ if HAS_QT:
             self.controller.settings.save()
 
             ffmpeg = self.controller.ffmpeg_path()
-            if ffmpeg is None and ext != ".gif":
-                needs_ffmpeg = ext in (".wav", ".mp3") or project_has_audio(self.controller.project, None)
-                if needs_ffmpeg:
-                    fd = FfmpegDialog(self.controller, "audio_only" if ext in (".wav", ".mp3") else "export", self)
-                    fd.exec()
-                    if fd.action == "cancel":
-                        return
-                    if fd.action == "installed":
-                        ffmpeg = self.controller.ffmpeg_path()
-                    elif ext in (".wav", ".mp3"):
-                        return
+            export_without_audio = False
+            plan = export_audio_plan(ffmpeg, ext, project_has_audio(self.controller.project, None))
+            if plan != "ok":
+                fd = FfmpegDialog(self.controller, "audio_only" if plan == "refuse" else "export", self)
+                fd.exec()
+                if fd.action == "cancel":
+                    return
+                if fd.action == "installed":
+                    ffmpeg = self.controller.ffmpeg_path()
+                if plan == "refuse" and ffmpeg is None:
+                    return
+                # Either the user chose to export silently, or the install attempt left no runtime.
+                # Both mean the file will have no sound, and the user is told that now - on screen
+                # while it happens - rather than discovering it when the video plays.
+                export_without_audio = ffmpeg is None
+            self._export_without_audio = export_without_audio
             self.progress_bar.setValue(0)
             self.progress_bar.setVisible(True)
             self.btn_cancel_task.setVisible(True)
-            self.lbl_status.setText(tr("status_rendering", lang))
+            self.lbl_status.setText(tr("status_export_no_audio" if export_without_audio else "status_rendering", lang))
             self._export_worker = ExportWorkerThread(self.controller.project, out_path, res_label, fps_val, quality, use_gpu, ffmpeg)
             _track_qt_worker(self._export_worker)
             self._export_worker.progress_changed.connect(self.progress_bar.setValue)
@@ -3568,7 +3660,10 @@ if HAS_QT:
                 self.controller.license_mgr.consume_operation()
                 self._refresh_license_badge()
                 msg = tr("export_success_msg", lang, path=path)
-                msg += "\n\n" + tr({"mixed": "export_audio_mixed", "skipped_no_ffmpeg": "export_audio_skipped"}.get(info.get("audio", "none"), "export_audio_none"), lang)
+                audio_state = info.get("audio", "none")
+                if getattr(self, "_export_without_audio", False):
+                    audio_state = "skipped_no_ffmpeg"
+                msg += "\n\n" + tr({"mixed": "export_audio_mixed", "skipped_no_ffmpeg": "export_audio_skipped"}.get(audio_state, "export_audio_none"), lang)
                 QMessageBox.information(self, "HMZ", msg)
             elif cancelled:
                 QMessageBox.information(self, "HMZ", tr("export_cancelled_msg", lang))
@@ -3850,6 +3945,9 @@ def run_selftest(out_path: Optional[str]) -> int:
         level, message = selftest_bundled_ffmpeg()
         if level == "PASS":
             lines.append("INFO ffmpeg: " + message)
+            configured = ffmpeg_buildconf(str(bundled_ffmpeg_dir() or "") + "/ffmpeg.exe")
+            if configured:
+                lines.append("INFO ffmpeg: " + configured)
             return
         if level == "WARN" and "--require-ffmpeg" not in sys.argv:
             lines.append("WARN ffmpeg: " + message)

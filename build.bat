@@ -30,7 +30,7 @@ echo.
 rem ------------------------------------------------------------
 rem 1) Require the same Python ABI used by the published AI wheels.
 rem    Do not silently build with Python 3.13/3.14 or 32-bit Python.
-echo [1/9] Checking Python 3.12 x64 ...
+echo [1/10] Checking Python 3.12 x64 ...
 where py >nul 2>&1
 if errorlevel 1 (
     echo [ERROR] Python Launcher "py" was not found.
@@ -56,7 +56,7 @@ rem ------------------------------------------------------------
 rem 2) Always use a clean isolated virtual environment. This avoids
 rem    mixing globally installed packages or another Python version.
 echo.
-echo [2/9] Preparing isolated build environment ...
+echo [2/10] Preparing isolated build environment ...
 if exist "%VENV%" rmdir /s /q "%VENV%"
 if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
 py -3.12 -m venv "%VENV%"
@@ -72,7 +72,7 @@ rem ------------------------------------------------------------
 rem 3) Pin the build stack to the versions used by the successful
 rem    Windows/Python 3.12 build. This prevents surprise major upgrades.
 echo.
-echo [3/9] Installing pinned application/build dependencies ...
+echo [3/10] Installing pinned application/build dependencies ...
 (
  echo PySide6==6.12.1
  echo cryptography==50.0.2
@@ -103,7 +103,7 @@ rem 4) Install the separate AI runtime into a target folder.
 rem    It is NOT embedded in the main EXE. Exact direct versions and
 rem    Python 3.12 wheels keep the runtime ABI aligned with the EXE.
 echo.
-echo [4/9] Building the separate Python 3.12 AI runtime ...
+echo [4/10] Building the separate Python 3.12 AI runtime ...
 if exist "%AI_DIR%" rmdir /s /q "%AI_DIR%"
 mkdir "%AI_DIR%"
 (
@@ -129,7 +129,7 @@ rem ------------------------------------------------------------
 rem 5) Resolve compiler. Prefer MSVC; otherwise use Nuitka's MinGW64
 rem    on Python 3.12. No GitHub Actions dependency.
 echo.
-echo [5/9] Checking C compiler ...
+echo [5/10] Checking C compiler ...
 set "CC_ARG="
 set "VS_PATH="
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -147,7 +147,7 @@ if defined VS_PATH (
 rem ------------------------------------------------------------
 rem 6) Version/configuration.
 echo.
-echo [6/9] Preparing version and application configuration ...
+echo [6/10] Preparing version and application configuration ...
 for /f "delims=" %%v in ('"%PY%" tools\print_version.py') do set "APP_VER=%%v"
 for /f "delims=" %%v in ('"%PY%" tools\print_version.py --four') do set "FILE_VER=%%v"
 if not defined APP_VER (
@@ -169,7 +169,7 @@ rem 7) Unit tests before compilation.
 rem    Use a clean temporary APPDATA so a previously installed AI runtime
 rem    on this PC cannot leak into tests that verify the missing-runtime case.
 echo.
-echo [7/9] Running unit tests in an isolated user-data folder ...
+echo [7/10] Running unit tests in an isolated user-data folder ...
 if exist "%UNIT_TEST_APPDATA%" rmdir /s /q "%UNIT_TEST_APPDATA%"
 mkdir "%UNIT_TEST_APPDATA%"
 if errorlevel 1 goto :failed
@@ -189,7 +189,7 @@ rem ------------------------------------------------------------
 rem 8) Compile the lean EXE. asyncio and ctypes.wintypes are explicit
 rem    because external AI wheels import these stdlib modules lazily.
 echo.
-echo [8/9] Compiling with Nuitka (%BUILD_KIND%) ...
+echo [8/10] Compiling with Nuitka (%BUILD_KIND%) ...
 if exist "%BUILD_DIR%" rmdir /s /q "%BUILD_DIR%"
 if exist "%DIST_DIR%" rmdir /s /q "%DIST_DIR%"
 mkdir "%BUILD_DIR%"
@@ -219,6 +219,7 @@ if /i "%BUILD_KIND%"=="onefile" (
   %PACK_FLAGS% ^
   --enable-plugin=pyside6 ^
   --include-qt-plugins=sensible,multimedia ^
+  --include-module=PySide6.QtMultimedia ^
   --windows-console-mode=disable ^
   --output-dir=build ^
   --output-filename=%APP_NAME%.exe ^
@@ -268,9 +269,19 @@ if /i "%BUILD_KIND%"=="onefile" (
     if exist "%DIST_DIR%\%APP_NAME%" rmdir /s /q "%DIST_DIR%\%APP_NAME%"
     xcopy /e /i /y /q "%BUILD_DIR%\%APP_NAME%.dist" "%DIST_DIR%\%APP_NAME%" >nul
     if errorlevel 1 goto :failed
-    rem The licence material ships inside the folder, beside the DLLs it refers to.
+    rem The licence material ships inside the folder, beside the DLLs it refers to. It is required,
+    rem not optional: a build that quietly skipped it produced an artefact with no notices at all.
+    if not exist "LICENSES\GPL-3.0.txt" (
+        echo [ERROR] LICENSES\GPL-3.0.txt is missing. The licence texts must ship with the binaries.
+        goto :failed
+    )
+    if not exist "EULA.md" (
+        echo [ERROR] EULA.md is missing. The terms of sale must ship with the binaries.
+        goto :failed
+    )
     copy /y "THIRD_PARTY_NOTICES.md" "%DIST_DIR%\%APP_NAME%\THIRD_PARTY_NOTICES.md" >nul
-    if exist "LICENSES" xcopy /e /i /y /q "LICENSES" "%DIST_DIR%\%APP_NAME%\LICENSES" >nul
+    xcopy /e /i /y /q "LICENSES" "%DIST_DIR%\%APP_NAME%\LICENSES" >nul
+    copy /y "EULA.md" "%DIST_DIR%\%APP_NAME%\EULA.md" >nul
     rem FFmpeg ships as separate files in its own subfolder: an LGPL shared build, so the
     rem libraries stay replaceable. tools\fetch_ffmpeg.py pins the exact archive by SHA-256 and
     rem refuses anything else, including any GPL-configured build.
@@ -285,7 +296,7 @@ if /i "%BUILD_KIND%"=="onefile" (
 rem ------------------------------------------------------------
 rem 9) Package runtime and test the actual compiled EXE against it.
 echo.
-echo [9/9] Packaging AI runtime and testing the compiled EXE ...
+echo [9/10] Packaging AI runtime and testing the compiled EXE ...
 "%PY%" -c "import os,zipfile; root=r'%AI_DIR%'; out=r'%DIST_DIR%\HMZ_AI_Runtime_Windows_Py312.zip'; z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,compresslevel=6); [(z.write(os.path.join(dp,f),os.path.relpath(os.path.join(dp,f),root))) for dp,ds,fs in os.walk(root) for f in fs]; z.close()"
 if errorlevel 1 goto :failed
 
@@ -313,8 +324,27 @@ if errorlevel 1 (
 
 certutil -hashfile "%APP_EXE%" SHA256 > "%DIST_DIR%\SHA256.txt"
 if errorlevel 1 goto :failed
+if /i not "%BUILD_KIND%"=="onefile" (
+    rem The hash has to travel with the file it describes. A SHA256.txt in dist\ that names an EXE
+    rem inside a ZIP nobody can match it against is not a check anyone can perform.
+    "%PY%" -c "import hashlib,pathlib; p=pathlib.Path(r'%APP_EXE%'); h=hashlib.sha256(p.read_bytes()).hexdigest(); pathlib.Path(r'%DIST_DIR%\%APP_NAME%\SHA256.txt').write_text(h+'  '+p.name+'\n',encoding='ascii')"
+    if errorlevel 1 goto :failed
+)
 "%PY%" -c "import hashlib,pathlib; p=pathlib.Path(r'%DIST_DIR%\HMZ_AI_Runtime_Windows_Py312.zip'); h=hashlib.sha256(p.read_bytes()).hexdigest(); pathlib.Path(r'%DIST_DIR%\HMZ_AI_Runtime_Windows_Py312.sha256').write_text(h+'  '+p.name+'\n',encoding='ascii')"
 if errorlevel 1 goto :failed
+
+rem ------------------------------------------------------------
+rem 10) Package the artefact. The folder is the product; the ZIP is how it travels, and its root
+rem     is the folder itself so extracting it cannot scatter 160 MB of DLLs into Downloads.
+echo.
+echo [10/10] Packaging the folder artefact ...
+if /i not "%BUILD_KIND%"=="onefile" (
+    if exist "%DIST_DIR%\%APP_NAME%_Windows_x64.zip" del /q "%DIST_DIR%\%APP_NAME%_Windows_x64.zip"
+    "%PY%" -c "import pathlib,zipfile; root=pathlib.Path(r'%DIST_DIR%'); folder=root/'%APP_NAME%'; out=root/'%APP_NAME%_Windows_x64.zip'; z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,compresslevel=6); [z.write(f, str(f.relative_to(root))) for f in sorted(folder.rglob('*')) if f.is_file()]; z.close(); print('ZIP:', out)"
+    if errorlevel 1 goto :failed
+    "%PY%" -c "import hashlib,pathlib; p=pathlib.Path(r'%DIST_DIR%\%APP_NAME%_Windows_x64.zip'); h=hashlib.sha256(p.read_bytes()).hexdigest(); pathlib.Path(r'%DIST_DIR%\%APP_NAME%_Windows_x64.sha256').write_text(h+'  '+p.name+'\n',encoding='ascii')"
+    if errorlevel 1 goto :failed
+)
 
 echo.
 echo ============================================================
@@ -324,6 +354,7 @@ if /i "%BUILD_KIND%"=="onefile" (
     echo [SUCCESS] Local build completed. Folder build + AI runtime self-test passed.
 )
 echo EXE: %APP_EXE%
+echo ZIP: %DIST_DIR%\%APP_NAME%_Windows_x64.zip
 echo AI : %DIST_DIR%\HMZ_AI_Runtime_Windows_Py312.zip
 echo Python used: 3.12 x64 in .hmz_build_venv
 echo ============================================================

@@ -84,22 +84,23 @@ if ((Get-ChildItem $exeDir -Filter "qwindows.dll" -Recurse -ErrorAction Silently
   throw ("qwindows.dll (the Qt platform plugin) is missing from $exeDir. The application cannot open " +
          "a window without it, so this package would install and then fail to start.")
 }
-# The bundled FFmpeg is part of the product now: a package without it cannot export audio.
-if (-not (Test-Path (Join-Path $exeDir "ffmpeg/ffmpeg.exe"))) {
-  throw ("ffmpeg/ffmpeg.exe is missing beside $Exe. Run tools/fetch_ffmpeg.py before packaging: " +
-         "the shipped build carries its own FFmpeg and must not fall back to a download.")
-}
-if ((Get-ChildItem (Join-Path $exeDir "ffmpeg") -Filter "avcodec-*.dll" -ErrorAction SilentlyContinue).Count -eq 0) {
-  throw ("The FFmpeg libraries are missing beside ffmpeg.exe. A shared LGPL build keeps its code in " +
-         "DLLs; without them the executable cannot run.")
-}
 Copy-Item (Join-Path $exeDir "*") $layout -Recurse -Force
+# The Store edition deliberately carries no FFmpeg. It is the edition where the LGPL's relinking
+# requirement is hardest to satisfy - the payload is signed and Windows protects WindowsApps - so
+# rather than argue the point, this package contains no LGPL binary at all: the application fetches a
+# runtime into the user's own profile on first use, exactly as it does on a machine with none. The
+# portable ZIP and the installer keep the bundled runtime, where the DLLs are ordinary files.
+$ffmpegInLayout = Join-Path $layout "ffmpeg"
+if (Test-Path $ffmpegInLayout) { Remove-Item $ffmpegInLayout -Recurse -Force }
+if (Test-Path $ffmpegInLayout) {
+  throw "The Store package must not contain FFmpeg, but ffmpeg/ is still in the layout."
+}
 Copy-Item $assets (Join-Path $layout "Assets") -Recurse
 # Licence material has to be inside the shipped artefact, not only in the repository: the LGPL
 # requires the licence text to travel with the binary, and the same package is what a reviewer sees.
 # It comes from the folder artefact and nowhere else, so the copy in the package is by construction
 # the copy that was built beside these binaries.
-foreach ($required in @("THIRD_PARTY_NOTICES.md", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt")) {
+foreach ($required in @("THIRD_PARTY_NOTICES.md", "EULA.md", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt")) {
   if (-not (Test-Path (Join-Path $exeDir $required))) {
     throw ("$required is missing from the folder artefact. build.bat stages the notices and licence " +
            "texts into that folder; packaging must not take them from anywhere else.")

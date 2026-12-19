@@ -17,6 +17,7 @@ here instead of in a release.
 import os
 import sys
 import tempfile
+import re
 import unittest
 from pathlib import Path
 
@@ -322,7 +323,6 @@ class PackagingSingleSourceTests(unittest.TestCase):
     def test_the_msix_requires_the_libraries_the_app_cannot_start_without(self):
         for dll in ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Multimedia.dll", "qwindows.dll"):
             self.assertIn(dll, self.msix)
-        self.assertIn("ffmpeg/ffmpeg.exe", self.msix)
 
     def test_both_build_paths_demand_a_working_bundled_runtime(self):
         self.assertIn("--require-ffmpeg", self.bat)
@@ -332,6 +332,87 @@ class PackagingSingleSourceTests(unittest.TestCase):
         """It ships no FFmpeg on purpose, so demanding one there would fail every local build."""
         onefile_block = self.bat.split('if /i "%BUILD_KIND%"=="onefile" (', 1)[1].split(") else (", 1)[0]
         self.assertNotIn("--require-ffmpeg", onefile_block)
+
+
+class RoundTwoPackagingTests(unittest.TestCase):
+    def setUp(self):
+        self.bat = (ROOT / "build.bat").read_text(encoding="utf-8")
+        self.workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+        self.msix = (ROOT / "msix" / "build_msix.ps1").read_text(encoding="utf-8")
+        self.installer = (ROOT / "installer.iss").read_text(encoding="utf-8")
+        self.readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+    # B7 ------------------------------------------------------------------------------
+    def test_all_three_build_paths_agree_on_the_folder_name(self):
+        for name, text in (("build.bat", self.bat), ("workflow", self.workflow), ("msix", self.msix)):
+            self.assertIn("HMZVideoStudioPro", text, f"{name} must name the same artefact folder")
+        self.assertIn('set "APP_NAME=HMZVideoStudioPro"', self.bat)
+        self.assertIn("dist/HMZVideoStudioPro", self.workflow)
+        self.assertIn("dist/HMZVideoStudioPro", self.msix)
+        self.assertIn('dist\\HMZVideoStudioPro\\*', self.installer)
+
+    # B2 ------------------------------------------------------------------------------
+    def test_the_build_refuses_to_skip_the_licence_texts(self):
+        self.assertNotIn('if exist "LICENSES" xcopy', self.bat)
+        self.assertIn('if not exist "LICENSES\\GPL-3.0.txt"', self.bat)
+        self.assertIn('if not exist "EULA.md"', self.bat)
+
+    # B5 ------------------------------------------------------------------------------
+    def test_the_step_counters_match_the_number_of_steps(self):
+        counters = re.findall(r"echo \[(\d+)/(\d+)\]", self.bat)
+        self.assertTrue(counters)
+        totals = {total for _, total in counters}
+        self.assertEqual(totals, {str(len(counters))}, "every step must be numbered out of the real total")
+        self.assertEqual([int(step) for step, _ in counters], list(range(1, len(counters) + 1)))
+
+    # B6 + W4 + W5 --------------------------------------------------------------------
+    def test_the_build_makes_the_zip_and_the_hashes_travel_with_the_files(self):
+        self.assertIn("_Windows_x64.zip", self.bat)
+        self.assertIn("%APP_NAME%\\SHA256.txt", self.bat)
+        self.assertIn("Compress-Archive -Path dist/HMZVideoStudioPro -DestinationPath", self.workflow)
+        self.assertIn("dist/HMZVideoStudioPro/SHA256.txt", self.workflow)
+
+    # B8 ------------------------------------------------------------------------------
+    def test_the_readme_describes_what_the_build_now_produces(self):
+        self.assertIn("dist\\HMZVideoStudioPro\\", self.readme)
+        self.assertIn("_Windows_x64.zip", self.readme)
+        self.assertNotIn("الناتج المحلي: `dist\\HMZVideoStudioPro.exe`", self.readme)
+
+    # N1 ------------------------------------------------------------------------------
+    def test_both_build_paths_force_the_multimedia_module_in(self):
+        self.assertIn("--include-module=PySide6.QtMultimedia", self.bat)
+        self.assertIn("--include-module=PySide6.QtMultimedia", self.workflow)
+
+    # L5 ------------------------------------------------------------------------------
+    def test_the_eula_ships_in_both_packages(self):
+        self.assertTrue((ROOT / "EULA.md").is_file())
+        self.assertIn('copy /y "EULA.md"', self.bat)
+        self.assertIn("Copy-Item EULA.md", self.workflow)
+        self.assertIn('"EULA.md"', self.msix)
+
+    # The Store edition carries no FFmpeg
+    def test_the_msix_strips_the_bundled_ffmpeg(self):
+        self.assertIn('Remove-Item $ffmpegInLayout', self.msix)
+        self.assertIn("must not contain FFmpeg", self.msix)
+
+    # L10 -----------------------------------------------------------------------------
+    def test_no_gpl_only_qt_module_is_imported(self):
+        """Qt's GPL-only modules cannot go into a closed-source product, so nothing may import one."""
+        gpl_only = ("QtCharts", "QtDataVisualization", "QtGraphs", "QtVirtualKeyboard", "Qt3DCore",
+                    "QtQuick3D", "QtMultimediaWidgets", "QtPdf", "QtWebEngineWidgets")
+        offenders = []
+        for path in ROOT.glob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            for module in gpl_only:
+                if f"PySide6.{module}" in text:
+                    offenders.append(f"{path.name}: {module}")
+        self.assertEqual(offenders, [])
+
+    # C1 ------------------------------------------------------------------------------
+    def test_the_curve_classes_are_reachable_from_the_module(self):
+        import video_studio as vs
+        self.assertTrue(callable(vs.AudioCurveWidget))
+        self.assertTrue(callable(vs.AudioCurveDialog))
 
 
 if __name__ == "__main__":

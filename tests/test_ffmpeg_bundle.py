@@ -60,8 +60,11 @@ class InstallTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_installing_flattens_the_runtime_into_the_target(self):
-        archive = make_archive(self.root / "a.zip",
-                               ["ff-x/bin/ffmpeg.exe", "ff-x/bin/avcodec-63.dll", "ff-x/LICENSE.txt"])
+        archive = self.root / "a.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for name in ("ff-x/bin/ffmpeg.exe", "ff-x/bin/avcodec-63.dll"):
+                bundle.writestr(name, b"x" * 16)
+            bundle.writestr("ff-x/LICENSE.txt", "GNU LESSER GENERAL PUBLIC LICENSE Version 3")
         written = fetch_ffmpeg.install(archive, self.root / "stage")
         names = sorted(p.name for p in written)
         self.assertEqual(names, ["LICENSE.txt", "avcodec-63.dll", "ffmpeg.exe"])
@@ -292,7 +295,7 @@ class SourceRouteTests(unittest.TestCase):
     def test_the_source_route_is_concrete(self):
         self.assertIn("https://github.com/FFmpeg/FFmpeg", self.section)
         self.assertIn("https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-12-18-12-47", self.section)
-        self.assertIn("relinking", self.section)
+        self.assertIn("HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip", self.section)
 
     def test_the_embedded_copy_carries_the_same_route(self):
         import video_studio_notices as embedded
@@ -306,6 +309,100 @@ class ReplaceabilityClaimTests(unittest.TestCase):
         notice = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
         self.assertNotIn("WindowsApps`, which an administrator can modify", notice)
         self.assertIn("In the signed MSIX package they are not replaceable", notice)
+
+
+class LicenceGateTests(unittest.TestCase):
+    """The build refuses an archive it cannot vouch for, and refuses to trample a folder."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _archive(self, licence_text, name="a.zip"):
+        path = self.root / name
+        with zipfile.ZipFile(path, "w") as bundle:
+            bundle.writestr("ff/bin/ffmpeg.exe", b"x")
+            bundle.writestr("ff/bin/avcodec-63.dll", b"x")
+            bundle.writestr("ff/LICENSE.txt", licence_text)
+        return path
+
+    def test_a_gpl_archive_is_refused(self):
+        archive = self._archive("GNU GENERAL PUBLIC LICENSE Version 3")
+        with self.assertRaises(SystemExit):
+            fetch_ffmpeg.install(archive, self.root / "stage")
+
+    def test_an_archive_with_no_licence_text_is_refused(self):
+        archive = self.root / "nolic.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("ff/bin/ffmpeg.exe", b"x")
+            bundle.writestr("ff/bin/avcodec-63.dll", b"x")
+        with self.assertRaises(SystemExit):
+            fetch_ffmpeg.install(archive, self.root / "stage")
+
+    def test_a_folder_holding_something_else_is_not_overwritten(self):
+        target = self.root / "stage"
+        target.mkdir()
+        (target / "someone-elses.dll").write_bytes(b"keep me")
+        archive = self._archive("GNU LESSER GENERAL PUBLIC LICENSE Version 3")
+        with self.assertRaises(SystemExit):
+            fetch_ffmpeg.install(archive, target)
+        self.assertTrue((target / "someone-elses.dll").is_file(), "the stranger must survive")
+
+    def test_an_lgpl_archive_installs(self):
+        archive = self._archive("GNU LESSER GENERAL PUBLIC LICENSE Version 3, 29 June 2007")
+        written = fetch_ffmpeg.install(archive, self.root / "stage")
+        self.assertEqual(sorted(p.name for p in written), ["LICENSE.txt", "avcodec-63.dll", "ffmpeg.exe"])
+
+    def test_the_download_has_a_timeout_and_retries(self):
+        source = (ROOT / "tools" / "fetch_ffmpeg.py").read_text(encoding="utf-8")
+        self.assertIn("timeout=timeout", source)
+        self.assertIn("attempts: int = 3", source)
+
+
+class LicenceWordingTests(unittest.TestCase):
+    """The notice has to state FFmpeg's licence correctly, and name the LGPL clause it relies on."""
+
+    def setUp(self):
+        self.notice = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        self.qt = self.notice[:self.notice.index("## FFmpeg")]
+        start = self.notice.index("## FFmpeg")
+        self.ffmpeg = self.notice[start:self.notice.index("## AI runtime", start)]
+
+    def test_ffmpeg_is_described_as_lgpl_2_1_or_later(self):
+        self.assertIn("version 2.1 or later", self.ffmpeg)
+        self.assertNotIn("which makes it **LGPL v3**", self.ffmpeg)
+
+    def test_the_qt_route_names_the_clause_and_the_alternative(self):
+        self.assertIn("§4(d)(1)", self.qt)
+        self.assertIn("§4(d)(0)", self.qt)
+
+    def test_ffmpeg_is_not_described_as_linked_in_process(self):
+        self.assertIn("does not link the FFmpeg libraries", self.ffmpeg)
+
+    def test_the_editions_are_explained(self):
+        self.assertIn("no FFmpeg at all", self.ffmpeg)
+
+    def test_the_source_archive_is_named(self):
+        self.assertIn("HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip", self.ffmpeg)
+
+    def test_the_eula_is_named(self):
+        self.assertIn("EULA.md", self.notice)
+
+
+class ApplicationDirTests(unittest.TestCase):
+    def test_the_launcher_path_is_resolved_in_one_place(self):
+        source = (ROOT / "video_studio_ffmpeg.py").read_text(encoding="utf-8")
+        uses = [line for line in source.splitlines()
+                if "os.path.abspath(sys.argv[0])" in line and line.strip().startswith("return")]
+        self.assertEqual(len(uses), 1,
+                         "two copies of the launcher lookup is how the orders drift apart")
+        self.assertIn("def application_dir(", source)
+
+    def test_buildconf_reads_the_configure_line(self):
+        self.assertEqual(ffmpeg_mod.ffmpeg_buildconf("/nonexistent/ffmpeg"), "")
 
 
 if __name__ == "__main__":

@@ -1522,9 +1522,12 @@ class InspectorPanel(QTabWidget):
         f.addRow(self._button("btn_detach_audio", self._detach))
 
     def _edit_audio_curve(self) -> None:
-        clip_id = getattr(self.c, "selected_clip_id", "") or ""
-        if clip_id:
-            self.host.open_audio_curve(clip_id)
+        # Ask for the clip the panel is actually showing. The old version read `selected_clip_id`
+        # while the panel worked from `get_selected_clip()`, so the button could do nothing at all
+        # with a clip plainly selected.
+        clip = self.c.get_selected_clip()
+        if clip is not None:
+            self.host.open_audio_curve(clip.id)
 
     def _set_auto_ducking(self, enabled: bool) -> None:
         if self._loading:

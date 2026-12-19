@@ -29,6 +29,7 @@ import hashlib
 import sys
 import zipfile
 from pathlib import Path
+from typing import Optional
 
 # An immutable dated release, not the rolling "latest" tag. n9.1-55-g7b14643730 is the FFmpeg
 # release/9.1 branch 55 commits after the n9.1 tag, at commit 7b14643730.
@@ -44,6 +45,38 @@ SHA256 = "df8dc661e5fcfe83ded255c2bd48114db3491e12c10553f54761ea18eebcbc6f"
 KEEP_BINARIES = ("ffmpeg.exe", "ffprobe.exe")
 KEEP_DLL_PREFIXES = ("avcodec-", "avdevice-", "avfilter-", "avformat-", "avutil-",
                      "swresample-", "swscale-")
+
+
+def download(url: str, target: Path, attempts: int = 3, timeout: int = 60) -> Path:
+    """Fetch `url` to `target`, with a timeout per attempt and a few retries.
+
+    A build step that hangs on a stalled connection is worse than one that fails: it holds a CI job
+    for an hour and says nothing. Each attempt writes to a temporary file, so a half-finished
+    download can never be mistaken for the archive.
+    """
+    import urllib.request
+
+    last: Optional[Exception] = None
+    for attempt in range(1, attempts + 1):
+        partial = target.with_suffix(target.suffix + ".part")
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response, open(partial, "wb") as handle:
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+            partial.replace(target)
+            return target
+        except Exception as exc:      # network, timeout, disk
+            last = exc
+            try:
+                partial.unlink()
+            except OSError:
+                pass
+            if attempt < attempts:
+                print(f"attempt {attempt} failed ({exc}); retrying")
+    raise SystemExit(f"could not download {url}: {last}")
 
 
 def sha256_of(path: Path) -> str:
@@ -70,11 +103,31 @@ def select_members(names) -> list:
 
 
 def install(archive: Path, target: Path) -> list:
-    """Extract the runtime into `target`, flat, and return what was written."""
+    """Extract the runtime into `target`, flat, and return what was written.
+
+    Two refusals that matter more than they look:
+
+    * the archive's own `LICENSE.txt` must be the LGPL. The licence claim in the notice rests on the
+      bytes we ship, so the build checks them rather than trusting the file name: a future re-pin to
+      a GPL build now fails here instead of shipping quietly.
+    * the target is emptied only of files this tool owns. Flattening into a folder that already holds
+      something else used to overwrite whatever shared a name with an archive member.
+    """
     target.mkdir(parents=True, exist_ok=True)
-    written = []
     with zipfile.ZipFile(archive) as bundle:
-        for member in select_members(bundle.namelist()):
+        members = select_members(bundle.namelist())
+        licence_member = next((m for m in members if Path(m).name.lower() == "license.txt"), None)
+        if licence_member is None:
+            raise SystemExit("refusing: the archive carries no LICENSE.txt, so its licence is unknown")
+        licence_text = bundle.read(licence_member).decode("utf-8", errors="replace")
+        if "GNU LESSER GENERAL PUBLIC LICENSE" not in licence_text:
+            raise SystemExit("refusing: the archive's LICENSE.txt is not the GNU LGPL")
+        allowed = {Path(m).name for m in members}
+        strangers = [p.name for p in target.iterdir() if p.name not in allowed]
+        if strangers:
+            raise SystemExit(f"refusing to write into {target}: it already holds {sorted(strangers)[:5]}")
+        written = []
+        for member in members:
             data = bundle.read(member)
             destination = target / Path(member).name
             destination.write_bytes(data)
@@ -98,11 +151,9 @@ def main(argv=None) -> int:
 
     archive = Path(args.archive) if args.archive else Path("build/ffmpeg-runtime.zip")
     if not args.archive:
-        import urllib.request
-
         archive.parent.mkdir(parents=True, exist_ok=True)
         print(f"downloading {DOWNLOAD_URL}")
-        urllib.request.urlretrieve(DOWNLOAD_URL, archive)
+        download(DOWNLOAD_URL, archive)
 
     digest = sha256_of(archive)
     if not args.allow_any_hash and digest != SHA256:

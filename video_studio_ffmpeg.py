@@ -77,14 +77,70 @@ def _record_resolution(data_dir: Path, path: Optional[str], source: str) -> None
         pass
 
 
+AUDIO_ONLY_SUFFIXES = (".wav", ".mp3")
+SILENT_FREE_SUFFIXES = (".gif",)      # these carry no audio track, so FFmpeg is not needed for sound
+
+
+def export_audio_plan(ffmpeg: Optional[str], suffix: str, has_audio: bool) -> str:
+    """What an export must do about audio, decided without a dialog so it can be tested.
+
+    "ok"          - nothing to ask: either FFmpeg is there, or this export has no sound to lose.
+    "need_ffmpeg" - the project has sound and there is no runtime: ask, and let the user choose to
+                    export silently (they must be told before the file is written, not after).
+    "refuse"      - an audio-only export with no runtime cannot produce a file at all.
+
+    The case that matters is "no runtime anywhere": before this, a project with sound and no FFmpeg
+    fell through to a silent export, and the first the user heard of it was a video with no sound.
+    """
+    suffix = (suffix or "").lower()
+    if ffmpeg:
+        return "ok"
+    if suffix in AUDIO_ONLY_SUFFIXES:
+        return "refuse"
+    if suffix in SILENT_FREE_SUFFIXES or not has_audio:
+        return "ok"
+    return "need_ffmpeg"
+
+
+def application_dir() -> Optional[Path]:
+    """The folder the application was started from, or None.
+
+    One function, because two copies of `Path(os.path.abspath(sys.argv[0])).parent` is how the
+    bundled-runtime lookup and the resolution order drift apart. `argv[0]` is the launcher path for
+    the single-file build too, which is what makes "no ffmpeg folder" mean "this build ships none".
+    """
+    try:
+        return Path(os.path.abspath(sys.argv[0])).parent
+    except Exception:
+        return None
+
+
 def bundled_ffmpeg_dir(exe_dir: Optional[Path] = None) -> Optional[Path]:
     """The `ffmpeg` folder that ships beside the EXE, or None when this build has none."""
+    base = Path(exe_dir) if exe_dir is not None else application_dir()
+    if base is None:
+        return None
+    candidate = base / "ffmpeg"
     try:
-        base = Path(exe_dir) if exe_dir is not None else Path(os.path.abspath(sys.argv[0])).parent
-        candidate = base / "ffmpeg"
         return candidate if candidate.is_dir() else None
     except OSError:
         return None
+
+
+def ffmpeg_buildconf(path: str) -> str:
+    """The configure line the binary reports, one line, or "" if it will not answer.
+
+    This is the direct evidence for "which build is this": the version string says n9.1, but the
+    configuration says whether GPL parts were compiled in. The build log keeps it next to the notice.
+    """
+    code, text = _run([path, "-hide_banner", "-buildconf"], timeout=20)
+    if code != 0:
+        return ""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("configuration:"):
+            return line
+    return ""
 
 
 def selftest_bundled_ffmpeg(exe_dir: Optional[Path] = None) -> Tuple[str, str]:
@@ -129,10 +185,7 @@ def find_ffmpeg(data_dir: Path, configured: str = "") -> Optional[str]:
     an upgrade kept running last year's FFmpeg and every bug report stopped matching the product.
     """
     exe = "ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg"
-    try:
-        here: Optional[Path] = Path(os.path.abspath(sys.argv[0])).parent
-    except Exception:
-        here = None
+    here: Optional[Path] = application_dir()
     candidates: List[Tuple[str, Path]] = []
     if configured:
         candidates.append(("chosen in settings", Path(configured)))

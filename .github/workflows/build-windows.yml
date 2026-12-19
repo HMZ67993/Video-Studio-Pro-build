@@ -83,6 +83,7 @@ jobs:
             --standalone `
             --enable-plugin=pyside6 `
             --include-qt-plugins=sensible,multimedia `
+            --include-module=PySide6.QtMultimedia `
             --windows-console-mode=disable `
             --output-dir=build `
             --output-filename=HMZVideoStudioPro.exe `
@@ -127,6 +128,7 @@ jobs:
           Copy-Item build/HMZVideoStudioPro.dist dist/HMZVideoStudioPro -Recurse
           Copy-Item THIRD_PARTY_NOTICES.md dist/HMZVideoStudioPro/THIRD_PARTY_NOTICES.md
           Copy-Item LICENSES dist/HMZVideoStudioPro/LICENSES -Recurse
+          Copy-Item EULA.md dist/HMZVideoStudioPro/EULA.md
           # FFmpeg ships as separate files in its own subfolder (LGPL shared build, libraries
           # replaceable). fetch_ffmpeg.py pins the archive by SHA-256 and refuses any other build.
           python tools/fetch_ffmpeg.py --target dist/HMZVideoStudioPro/ffmpeg
@@ -137,8 +139,15 @@ jobs:
           if (-not (Get-ChildItem "dist/HMZVideoStudioPro/ffmpeg" -Filter "avcodec-*.dll")) {
             throw "No FFmpeg DLLs beside ffmpeg.exe: a shared LGPL build must keep them separate"
           }
-          Compress-Archive -Path dist/HMZVideoStudioPro/* -DestinationPath dist/HMZVideoStudioPro_Windows_x64.zip -CompressionLevel Optimal
+          # The folder itself is the ZIP root: extracting it must produce one folder, not 200 loose files.
+          Compress-Archive -Path dist/HMZVideoStudioPro -DestinationPath dist/HMZVideoStudioPro_Windows_x64.zip -CompressionLevel Optimal
           if (-not (Test-Path dist/HMZVideoStudioPro_Windows_x64.zip)) { throw "Folder ZIP was not created" }
+          # The LGPL asks for the source that corresponds to the binary, not for a link to it, so the
+          # release carries an archive of that source built from the same pinned commit.
+          python tools/build_ffmpeg_source.py
+          if (-not (Test-Path dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip)) {
+            throw "The FFmpeg corresponding-source archive was not produced"
+          }
 
       - name: Build optional AI runtime bundle
         shell: pwsh
@@ -186,13 +195,28 @@ jobs:
           pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version $v -AllowPlaceholder
           if (-not (Test-Path dist/HMZVideoStudioPro_*_x64.msix)) { throw "MSIX was not produced" }
 
+      - name: Record the shipped FFmpeg build configuration
+        shell: pwsh
+        run: |
+          # The direct evidence for "which build is this": the binary's own configure line, kept in
+          # the build log and uploaded next to the notice.
+          & dist/HMZVideoStudioPro/ffmpeg/ffmpeg.exe -hide_banner -version | Tee-Object -FilePath dist/FFMPEG_VERSION.txt
+          & dist/HMZVideoStudioPro/ffmpeg/ffmpeg.exe -hide_banner -buildconf | Tee-Object -FilePath dist/FFMPEG_BUILDCONF.txt -Append
+          if (-not (Select-String -Path dist/FFMPEG_BUILDCONF.txt -Pattern "configuration:" -Quiet)) {
+            throw "The shipped ffmpeg did not report its configuration"
+          }
+
       - name: SHA-256
         shell: pwsh
         run: |
           $h = (Get-FileHash dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Algorithm SHA256).Hash.ToLower()
           "$h  HMZVideoStudioPro.exe" | Out-File -Encoding ascii dist/SHA256.txt
+          # Inside the artefact as well: a hash that does not travel with its file cannot be checked.
+          "$h  HMZVideoStudioPro.exe" | Out-File -Encoding ascii dist/HMZVideoStudioPro/SHA256.txt
           $z = (Get-FileHash dist/HMZVideoStudioPro_Windows_x64.zip -Algorithm SHA256).Hash.ToLower()
           "$z  HMZVideoStudioPro_Windows_x64.zip" | Out-File -Encoding ascii dist/HMZVideoStudioPro_Windows_x64.sha256
+          $src = (Get-FileHash dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip -Algorithm SHA256).Hash.ToLower()
+          "$src  HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip" | Out-File -Encoding ascii dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
           Get-Content dist/SHA256.txt
 
       - uses: actions/upload-artifact@v4
@@ -201,12 +225,17 @@ jobs:
           path: |
             dist/HMZVideoStudioPro_Windows_x64.zip
             dist/HMZVideoStudioPro_Windows_x64.sha256
+            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip
+            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
             dist/HMZVideoStudioPro_*_x64.msix
             dist/HMZVideoStudioPro_MSIX.sha256
             dist/HMZ_AI_Runtime_Windows_Py312.zip
             dist/HMZ_AI_Runtime_Windows_Py312.sha256
             dist/SHA256.txt
+            dist/FFMPEG_VERSION.txt
+            dist/FFMPEG_BUILDCONF.txt
             THIRD_PARTY_NOTICES.md
+            EULA.md
             LICENSES/*
           if-no-files-found: error
 
@@ -214,13 +243,27 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          body: |
+            HMZ Video Studio Pro — Windows build.
+
+            This release contains FFmpeg, licensed under the GNU Lesser General Public License
+            version 2.1 or later and conveyed here under version 3. The corresponding source for the
+            exact build shipped is attached below as
+            `HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip`, and the same source is available at
+            https://github.com/FFmpeg/FFmpeg (commit 7b146437302f8fa39c94e26a088cc1b9ca0483fc) and
+            https://github.com/FFmpeg-Builds/FFmpeg-Builds (tag autobuild-2026-12-18-12-47).
+            Qt and PySide6 are licensed under the GNU Lesser General Public License version 3; the
+            licence texts ship inside the download.
           files: |
             dist/HMZVideoStudioPro_Windows_x64.zip
             dist/HMZVideoStudioPro_Windows_x64.sha256
+            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip
+            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
             dist/HMZ_AI_Runtime_Windows_Py312.zip
             dist/HMZ_AI_Runtime_Windows_Py312.sha256
             dist/SHA256.txt
             THIRD_PARTY_NOTICES.md
+            EULA.md
             LICENSES/LGPL-3.0.txt
             LICENSES/GPL-3.0.txt
 
