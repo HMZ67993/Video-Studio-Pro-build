@@ -18,13 +18,22 @@ import hashlib
 import os
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-# The two modules worth reporting: the one that carries Qt's core, and the one that proves the
-# widgets stack is the build the buyer installed.
-WATCHED = ("Qt6Core", "Qt6Widgets")
+# What this report covers, and nothing more: the library that carries Qt's core, the one that proves
+# the widgets stack, and the multimedia library the export path uses. Other Qt libraries ship and are
+# not measured here, so no claim is made about them.
+WATCHED = ("Qt6Core", "Qt6Widgets", "Qt6Multimedia")
+# The ones a verification must confirm. The third is measured evidence, not a pass condition.
+REQUIRED = ("Qt6Core", "Qt6Widgets")
 LOG_NAME = "qt-provenance.log"
+
+# One identity per run. The log is cumulative across launches, so a line without this could belong to
+# any process; with it, the startup line, the About line and the export line can be shown to come
+# from the same run, and a run that did not exist before the test started is a run the test caused.
+_RUN_ID = f"run-{os.getpid()}-{int(time.time() * 1000):x}-{uuid.uuid4().hex[:8]}"
 
 
 def _sha256(path: Path) -> str:
@@ -117,27 +126,54 @@ def module_report(name: str) -> Dict[str, str]:
     return entry
 
 
+def run_id() -> str:
+    """This process's run identity: process id, the time it started, and a random suffix."""
+    return _RUN_ID
+
+
 def provenance() -> List[Dict[str, str]]:
     return [module_report(name) for name in WATCHED]
 
 
 def lines() -> List[str]:
-    """One line per watched module, ready to show or log. Never empty, never raises."""
+    """One line per watched module, stamped with this run's id. Never empty, never raises."""
     out = []
     for entry in provenance():
         if entry["path"] and entry["sha256"]:
             if entry["origin"] == "loaded":
-                out.append(f"{entry['module']}: {entry['path']} sha256={entry['sha256']} (loaded module, named by Windows)")
+                body = (f"{entry['module']}: {entry['path']} sha256={entry['sha256']} "
+                        f"(loaded module, named by Windows)")
             else:
-                out.append(f"{entry['module']}: {entry['path']} sha256={entry['sha256']} "
-                           f"(package on disk, not a loaded module: not evidence of what the process loaded)")
+                body = (f"{entry['module']}: {entry['path']} sha256={entry['sha256']} "
+                        f"(package on disk, not a loaded module: not evidence of what the process loaded)")
         elif entry["path"]:
-            out.append(f"{entry['module']}: {entry['path']} (hash unavailable: {entry['note']})")
+            body = f"{entry['module']}: {entry['path']} (hash unavailable: {entry['note']})"
         elif entry["origin"] == "unverified":
-            out.append(f"{entry['module']}: loaded library unverified ({entry['note']})")
+            body = f"{entry['module']}: loaded library unverified ({entry['note']})"
         else:
-            out.append(f"{entry['module']}: not determinable ({entry['note']})")
+            body = f"{entry['module']}: not determinable ({entry['note']})"
+        out.append(f"[{_RUN_ID}] {body}")
     return out
+
+
+def verified(entries: Optional[List[Dict[str, str]]] = None) -> Tuple[bool, List[str]]:
+    """Mechanical verdict: every REQUIRED module must have an OS-confirmed path and a hash.
+
+    No judgement, no partial pass: a required library with no OS-confirmed path, or with no hash, is
+    a failed verification, and the reasons are returned with it.
+    """
+    entries = entries if entries is not None else provenance()
+    by_name = {entry["module"]: entry for entry in entries}
+    reasons = []
+    for name in REQUIRED:
+        entry = by_name.get(name)
+        if entry is None:
+            reasons.append(f"{name} was not measured")
+        elif entry.get("origin") != "loaded":
+            reasons.append(f"{name} has no OS-confirmed path ({entry.get('note') or entry.get('origin')})")
+        elif not entry.get("sha256"):
+            reasons.append(f"{name} has no hash")
+    return (not reasons), reasons
 
 
 def write_log(data_dir: Path, context: str) -> Optional[Path]:
@@ -148,7 +184,7 @@ def write_log(data_dir: Path, context: str) -> Optional[Path]:
         log = directory / LOG_NAME
         stamp = time.strftime("%Y-%m-%d %H:%M:%S")
         with open(log, "a", encoding="utf-8") as handle:
-            handle.write(f"{stamp} [{context}]\n")
+            handle.write(f"{stamp} [{context}] {_RUN_ID}\n")
             for line in lines():
                 handle.write("  " + line + "\n")
         if log.stat().st_size > 64 * 1024:

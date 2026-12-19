@@ -60,7 +60,12 @@ success, so a build that cannot start fails there rather than on your machine.
 ## The acceptance test
 
 "It starts" is not the test. A swapped build that starts could still be the old one. The test is that
-the application reports the file it loaded, that the file is yours, and that it then does real work.
+the application reports the file it loaded, that the file is yours, that the report comes from the
+run you just started, and that it then does real work.
+
+**What is covered.** The report measures `Qt6Core`, `Qt6Widgets` and `Qt6Multimedia`. The first two
+are the ones that must be confirmed; the third is recorded as evidence because the export path uses
+it. No other Qt library is measured, and no claim is made about any other.
 
 **Before you begin.** Close every running instance of the application. A second copy still running
 holds the old libraries, and its output would be about the old build.
@@ -72,36 +77,43 @@ holds the old libraries, and its output would be about the old build.
 
    Do not change, move or re-sign that file during the test. If you rebuild it halfway through, the
    hash you wrote down is no longer the hash of what is on disk and the comparison proves nothing.
-3. Start `HMZVideoStudioPro.exe`, and keep that one instance running for the whole test. The three
-   blocks below must come from the same process.
-4. Open About. Under the version line the window prints two lines:
+3. Start `HMZVideoStudioPro.exe` and note the **run id** it prints, both in About and in the log. It
+   looks like `run-12345-1a2b3c4d5e6-9f8a7b6c`: the process id, when that process started, and a
+   random suffix. The id must be one that did not exist before you started this test - the log is
+   cumulative, so an old id in it proves nothing.
+4. Keep that one instance running for the whole test. Every line below must carry that same run id.
+5. Open About. Under the version line the window prints three lines, each beginning with the run id:
 
-       Qt6Core: C:\path\to\Qt6Core.dll sha256=<64 hex characters> (loaded module, named by Windows)
-       Qt6Widgets: C:\path\to\Qt6Widgets.dll sha256=<64 hex characters> (loaded module, named by Windows)
+       [run-...] Qt6Core: C:\path\to\Qt6Core.dll sha256=<64 hex characters> (loaded module, named by Windows)
+       [run-...] Qt6Widgets: C:\path\to\Qt6Widgets.dll sha256=<64 hex characters> (loaded module, named by Windows)
+       [run-...] Qt6Multimedia: ...
 
-   The path must be the file you installed and the hash must equal the one from step 2. If the line
-   reads `loaded library unverified (...)`, Windows would not name the module that is in the process:
-   that is a failed check, not a pass, and the reason is in the brackets.
-5. Play a few seconds of the preview, then export a short clip that has audio. The export must finish
+   The path must be the file you installed, and the hash must equal the one from step 2.
+6. Play a few seconds of the preview, then export a short clip that has audio. The export must finish
    and the file must play with sound.
-6. Read `%APPDATA%\HMZVideoStudioPro\qt-provenance.log`. It holds three blocks from that one
-   process: `[startup]` from when it started, `[about]` from when you opened About, and `[export]`
-   from the moment the export began. All three must name the same path and the same hash, and they
-   must be your file.
+7. Read `%APPDATA%\HMZVideoStudioPro\qt-provenance.log`. It holds three blocks from that one run:
+   `[startup]`, `[about]` and `[export]`, each headed with the run id. All three must carry the same
+   id, and that id must be the one you noted in step 3.
 
-**The line that proves it** is this one, with your path and your hash in it:
+**The rule, stated so it does not depend on judgement.** The verification passes only if, in one run:
 
-    Qt6Core: <the file you installed> sha256=<the hash you measured> (loaded module, named by Windows)
+- `Qt6Core` and `Qt6Widgets` each have a path named by Windows, not a file found on disk;
+- each of those paths is the file you installed, and its hash equals the hash you measured in step 2;
+- the `[startup]`, `[about]` and `[export]` blocks carry the same run id, and that id did not exist
+  before the test began;
+- the preview played and the export completed with sound.
 
-If that line names your file with your hash, and the preview played and the export completed with
-sound, the replacement worked. If it names the shipped file instead, the application is still running
-the old Qt and the replacement did not take.
+If any of those is missing, the verification has **failed**. A required library with no OS-confirmed
+path is a failure, not a partial pass. `loaded library unverified` in the output is a failure, with
+the reason in brackets. A hash with no OS-confirmed path beside it - `package on disk` - is a
+statement about a file, not about the process, and does not count.
 
-**A note on what the hash means.** A hash of a file on disk is a statement about that file. It is not
-a statement about what the process has loaded. The two are only the same when the operating system
-names the loaded module, which is why the path in brackets matters: `loaded module, named by Windows`
-is evidence, and `package on disk` is not. On Windows the report never substitutes a file found on
-disk for the loaded module; if it cannot ask the OS, it says the loaded library is unverified.
+**The line that proves it** is this one, with your run id, your path and your hash in it:
+
+    [run-...] Qt6Core: <the file you installed> sha256=<the hash you measured> (loaded module, named by Windows)
+
+If it names the shipped file instead, the application is still running the old Qt and the replacement
+did not take.
 
 If you rebuilt the application rather than only swapping files, its own self-test is the second half
 of the proof: run `HMZVideoStudioPro.exe --selftest --selftest-out selftest.txt`, and the last line of

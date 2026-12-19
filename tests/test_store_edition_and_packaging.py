@@ -647,9 +647,9 @@ class QtProvenanceTests(unittest.TestCase):
     def test_it_reports_a_path_and_a_hash_for_the_loaded_qt(self):
         import video_studio_qtinfo as qtinfo
         lines = qtinfo.lines()
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), len(qtinfo.WATCHED))
         for line in lines:
-            self.assertTrue(line.startswith("Qt6Core:") or line.startswith("Qt6Widgets:"), line)
+            self.assertIn(line.split("] ", 1)[1].split(":", 1)[0], ("Qt6Core", "Qt6Widgets", "Qt6Multimedia"))
             self.assertTrue("sha256=" in line or "unverified" in line or "not determinable" in line, line)
         joined = " ".join(lines)
         self.assertIn("sha256=", joined, "on this machine the libraries are findable; the report must show them")
@@ -693,6 +693,60 @@ class QtProvenanceTests(unittest.TestCase):
         self.assertEqual(entry["path"], "")
         self.assertTrue(entry["note"])
 
+    def test_every_line_carries_the_run_id_and_the_log_heads_each_block_with_it(self):
+        import video_studio_qtinfo as qtinfo
+        run = qtinfo.run_id()
+        self.assertTrue(run.startswith("run-"))
+        self.assertIn(str(os.getpid()), run, "the run id names the process")
+        for line in qtinfo.lines():
+            self.assertTrue(line.startswith(f"[{run}] "), line)
+        with tempfile.TemporaryDirectory() as tmp:
+            log = qtinfo.write_log(Path(tmp), "startup")
+            header = log.read_text(encoding="utf-8").splitlines()[0]
+            self.assertIn(run, header)
+            self.assertIn("[startup]", header)
+
+    def test_two_runs_cannot_share_an_identity(self):
+        import importlib
+        import video_studio_qtinfo as qtinfo
+        first = qtinfo.run_id()
+        reloaded = importlib.reload(qtinfo)
+        self.assertNotEqual(first, reloaded.run_id(), "a new process must not reuse the old run id")
+
+    def test_the_verdict_is_mechanical_and_fails_closed(self):
+        import video_studio_qtinfo as qtinfo
+        ok, reasons = qtinfo.verified([
+            {"module": "Qt6Core", "origin": "loaded", "path": "C:/x/Qt6Core.dll", "sha256": "a" * 64, "note": ""},
+            {"module": "Qt6Widgets", "origin": "loaded", "path": "C:/x/Qt6Widgets.dll", "sha256": "b" * 64, "note": ""},
+        ])
+        self.assertTrue(ok, reasons)
+        for broken in (
+            [{"module": "Qt6Core", "origin": "unverified", "path": "", "sha256": "", "note": "no"},
+             {"module": "Qt6Widgets", "origin": "loaded", "path": "C:/x/Qt6Widgets.dll", "sha256": "b" * 64, "note": ""}],
+            [{"module": "Qt6Core", "origin": "disk", "path": "C:/x/Qt6Core.dll", "sha256": "a" * 64, "note": ""},
+             {"module": "Qt6Widgets", "origin": "loaded", "path": "C:/x/Qt6Widgets.dll", "sha256": "b" * 64, "note": ""}],
+            [{"module": "Qt6Core", "origin": "loaded", "path": "C:/x/Qt6Core.dll", "sha256": "", "note": ""},
+             {"module": "Qt6Widgets", "origin": "loaded", "path": "C:/x/Qt6Widgets.dll", "sha256": "b" * 64, "note": ""}],
+        ):
+            ok, reasons = qtinfo.verified(broken)
+            self.assertFalse(ok, "a required library without an OS-confirmed path and hash is a failure")
+            self.assertTrue(reasons)
+
+    def test_the_claim_is_scoped_to_the_modules_that_are_measured(self):
+        import video_studio_qtinfo as qtinfo
+        self.assertEqual(tuple(qtinfo.WATCHED), ("Qt6Core", "Qt6Widgets", "Qt6Multimedia"))
+        self.assertEqual(tuple(qtinfo.REQUIRED), ("Qt6Core", "Qt6Widgets"))
+        relink = (ROOT / "RELINK.md").read_text(encoding="utf-8")
+        self.assertIn("No other Qt library is measured", relink)
+
+    def test_relink_md_makes_the_run_id_rule_mechanical(self):
+        import re as _re
+        relink = _re.sub(r"\s+", " ", (ROOT / "RELINK.md").read_text(encoding="utf-8"))
+        self.assertIn("note the **run id**", relink)
+        self.assertIn("did not exist before you started this test", relink)
+        self.assertIn("carry the same run id", relink)
+        self.assertIn("A required library with no OS-confirmed path is a failure, not a partial pass", relink)
+
     def test_the_log_records_the_context_and_the_lines(self):
         import video_studio_qtinfo as qtinfo
         with tempfile.TemporaryDirectory() as tmp:
@@ -714,8 +768,8 @@ class QtProvenanceTests(unittest.TestCase):
         self.assertIn("Close every running instance", relink)
         self.assertIn("before you launch anything", relink)
         self.assertIn("Do not change, move or re-sign that file during the test", relink)
-        self.assertIn("must come from the same process", relink)
-        self.assertIn("A hash of a file on disk is a statement about that file", relink)
+        self.assertIn("Keep that one instance running for the whole test", relink)
+        self.assertIn("A hash with no OS-confirmed path beside it", relink)
 
     def test_relink_md_states_the_acceptance_test_and_the_proving_line(self):
         import re as _re
