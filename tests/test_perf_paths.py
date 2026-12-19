@@ -10,12 +10,14 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import video_studio_core as core_module  # noqa: E402
 from video_studio_core import (  # noqa: E402
     Keyframe, TimelineClip, VideoStudioProject, process_frame_effects, _VideoReaderPool, close_reader_pool,
     parse_cube_lut,
@@ -168,14 +170,29 @@ class ExportTimingTests(unittest.TestCase):
     """Composition time and encoding time are now recorded separately, so they can be improved."""
 
     def test_composition_time_is_accumulated_per_frame(self):
+        """Driven by a fake clock, not by wall time.
+
+        A stubbed render returns in microseconds, and Windows' timer can report a 0.0 delta for all
+        three frames, so `> 0.0` failed there while saying nothing about accumulation. A clock that
+        advances a fixed step per reading makes the arithmetic the assertion: three frames of 0.125
+        must add up to 0.375, which is only true if every frame is counted separately.
+        """
         project = VideoStudioProject()
         project.render_composite_frame = lambda *a, **k: np.zeros((48, 64, 3), dtype=np.uint8)
         project.last_export_info = {"frames": 0}
         project._compose_seconds = 0.0
-        for idx in range(3):
-            project._frame_for_export(idx, 30, 1.0, 64, 48)
+        readings = iter(index * 0.125 for index in range(32))
+
+        class FixedStepClock:
+            @staticmethod
+            def monotonic():
+                return next(readings)
+
+        with mock.patch.object(core_module, "time", FixedStepClock):
+            for idx in range(3):
+                project._frame_for_export(idx, 30, 1.0, 64, 48)
         self.assertEqual(project.last_export_info["frames"], 3)
-        self.assertGreater(project._compose_seconds, 0.0)
+        self.assertAlmostEqual(project._compose_seconds, 0.375, places=9)
 
     def test_export_project_records_both_timings_even_when_it_fails(self):
         project = VideoStudioProject()          # empty timeline: refuses, and must still report timings

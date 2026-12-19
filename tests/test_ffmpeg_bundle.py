@@ -5,6 +5,7 @@ The licence question is the point of this file. An FFmpeg built with --enable-gp
 closed-source paid product, so the staging script takes a shared LGPL build and refuses anything it
 cannot verify. These tests pin the selection rules and the refusal, not the download.
 """
+import shutil
 import sys
 import tempfile
 import unittest
@@ -191,14 +192,18 @@ class ResolutionOrderTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.app_dir = self.root / "app"
         (self.app_dir / "ffmpeg").mkdir(parents=True)
-        self.bundled = self.app_dir / "ffmpeg" / "ffmpeg"
+        # find_ffmpeg picks the filename by platform: a fixture called "ffmpeg" is invisible on
+        # Windows, the lookup fell through to PATH, and the test measured the ffmpeg installed on
+        # the runner instead of the one it had just written.
+        self.exe_name = "ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg"
+        self.bundled = self.app_dir / "ffmpeg" / self.exe_name
         self.bundled.write_bytes(b"")
         self.data_dir = self.root / "data"
         (self.data_dir / "ffmpeg").mkdir(parents=True)
-        self.downloaded = self.data_dir / "ffmpeg" / "ffmpeg"
+        self.downloaded = self.data_dir / "ffmpeg" / self.exe_name
         self.downloaded.write_bytes(b"")
         self.original_argv = sys.argv[0]
-        sys.argv[0] = str(self.app_dir / "HMZVideoStudioPro")
+        sys.argv[0] = str(self.app_dir / ("HMZVideoStudioPro.exe" if sys.platform.startswith("win") else "HMZVideoStudioPro"))
 
     def tearDown(self):
         sys.argv[0] = self.original_argv
@@ -208,6 +213,10 @@ class ResolutionOrderTests(unittest.TestCase):
         found = ffmpeg_mod.find_ffmpeg(self.data_dir)
         self.assertEqual(found, str(self.bundled))
         self.assertEqual(ffmpeg_mod.LAST_RESOLUTION["source"], "bundled beside the EXE")
+        # PATH is where a lookup that found neither copy would land, so it must not be the answer.
+        on_path = shutil.which("ffmpeg")
+        if on_path:
+            self.assertNotEqual(found, on_path, "the answer came from PATH, not from the bundle")
 
     def test_an_explicit_settings_choice_still_wins(self):
         chosen = self.root / "chosen-ffmpeg"
@@ -216,11 +225,13 @@ class ResolutionOrderTests(unittest.TestCase):
         self.assertEqual(ffmpeg_mod.LAST_RESOLUTION["source"], "chosen in settings")
 
     def test_a_downloaded_copy_is_still_used_when_nothing_is_bundled(self):
-        import shutil as _shutil
-        _shutil.rmtree(self.app_dir / "ffmpeg")
+        shutil.rmtree(self.app_dir / "ffmpeg")
         found = ffmpeg_mod.find_ffmpeg(self.data_dir)
         self.assertEqual(found, str(self.downloaded))
         self.assertEqual(ffmpeg_mod.LAST_RESOLUTION["source"], "downloaded earlier into app data")
+        on_path = shutil.which("ffmpeg")
+        if on_path:
+            self.assertNotEqual(found, on_path, "the answer came from PATH, not from app data")
 
     def test_the_resolution_is_written_to_a_log_a_support_case_can_read(self):
         ffmpeg_mod._logged_resolution = None      # the log records changes; start clean for the test

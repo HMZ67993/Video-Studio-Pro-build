@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """Per-glyph font fallback: no tofu, and nothing changes for text the font already covers.
 
-The failing case this box provides is real: it has NotoSansArabic and no Segoe UI, so a Latin word
-inside an Arabic line used to draw as .notdef boxes. Windows hides the bug because Segoe UI covers
-both scripts, which is why it was worth fixing where it can actually be seen.
+The failing case is real: a Latin word inside an Arabic line used to draw as .notdef boxes when the
+primary font had no Latin glyphs. Windows hides the bug because Segoe UI covers both scripts, which
+is why the fixture font below exists: it has Arabic and no Latin on every machine, so the fallback
+path is exercised wherever the tests run instead of only on the box they were written on.
 """
 import sys
 import unittest
@@ -18,6 +19,23 @@ import video_studio_text as text  # noqa: E402
 from video_studio_core import TextStyleSettings  # noqa: E402
 
 
+FIXTURE_FONT = ROOT / "tests" / "fixtures" / "fonts" / "TestArabicOnly-Regular.ttf"
+
+
+def _arabic_only_font(size: int = 48):
+    """The shipped fixture: Arabic letters and no Latin, the same on every platform."""
+    return text._load(str(FIXTURE_FONT), size)
+
+
+def _a_font_covering(character: str, size: int = 48):
+    """An installed font that really has a glyph for `character`, chosen by coverage, not by name."""
+    for family in text._FALLBACK_FAMILIES:
+        candidate = text.resolve_font(family, True, False, size)
+        if text.font_coverage(candidate).covers(character):
+            return candidate
+    return None
+
+
 def _render(value: str, size: int = 48, family: str = "Segoe UI") -> np.ndarray:
     style = TextStyleSettings(text=value, font_family=family, font_size=size, bold=True, stroke_width=3)
     bgr, _alpha = text.render_text_layer(style, 960, 540)
@@ -26,13 +44,15 @@ def _render(value: str, size: int = 48, family: str = "Segoe UI") -> np.ndarray:
 
 class CoverageTests(unittest.TestCase):
     def test_the_cmap_reader_agrees_with_the_font_it_read(self):
-        arabic = text.resolve_font("Noto Sans Arabic", True, False, 48)
+        arabic = _arabic_only_font()
         coverage = text.font_coverage(arabic)
         self.assertTrue(coverage.covers("م"))
-        self.assertFalse(coverage.covers("W"), "NotoSansArabic has no Latin glyphs; that is the whole bug")
+        self.assertFalse(coverage.covers("W"), "the fixture has no Latin glyphs; that is the whole bug")
 
-        latin = text.resolve_font("DejaVu Sans", True, False, 48)
+        latin = _a_font_covering("W")
+        self.assertIsNotNone(latin, "no installed font covers W: there is nothing to fall back to")
         self.assertTrue(text.font_coverage(latin).covers("W"))
+        self.assertNotEqual(latin.path, arabic.path)
 
     def test_coverage_is_cached_per_font_file(self):
         text._COVERAGE_CACHE.clear()
@@ -58,22 +78,27 @@ class CoverageTests(unittest.TestCase):
 
 class RunTests(unittest.TestCase):
     def test_a_covered_line_is_one_run_on_the_primary_font(self):
-        font = text.resolve_font("DejaVu Sans", True, False, 48)
-        for value in ("Hello World", "1234", "مرحبا بالعالم"):
-            runs = text._text_runs(value, font, 48, True, False) if value.isascii() or "DejaVu" else []
-            if value == "مرحبا بالعالم":
-                arabic_font = text.resolve_font("Noto Sans Arabic", True, False, 48)
-                runs = text._text_runs(value, arabic_font, 48, True, False)
+        latin = _a_font_covering("W")
+        self.assertIsNotNone(latin)
+        for value in ("Hello World", "1234"):
+            runs = text._text_runs(value, latin, 48, True, False)
             self.assertEqual(len(runs), 1, (value, runs))
-            self.assertIs(runs[0][1], font if value != "مرحبا بالعالم" else runs[0][1])
+            self.assertIs(runs[0][1], latin, f"{value!r} must stay on the primary font")
+
+        arabic = _arabic_only_font()
+        runs = text._text_runs("مرحبا بالعالم", arabic, 48, True, False)
+        self.assertEqual(len(runs), 1, runs)
+        self.assertIs(runs[0][1], arabic)
 
     def test_a_mixed_line_splits_and_every_run_is_drawable(self):
-        primary = text.resolve_font("Noto Sans Arabic", True, False, 48)
+        primary = _arabic_only_font()
         runs = text._text_runs("مرحبا Welcome", primary, 48, True, False)
         self.assertGreater(len(runs), 1, runs)
         for run_text, run_font in runs:
             coverage = text.font_coverage(run_font)
             for ch in run_text:
+                if ch == " ":
+                    continue          # a space draws no glyph, so it proves nothing either way
                 self.assertTrue(coverage.covers(ch), f"{ch!r} would draw as a box in {run_font.path}")
         joined = "".join(run_text for run_text, _f in runs)
         import unicodedata
