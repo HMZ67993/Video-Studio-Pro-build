@@ -72,7 +72,8 @@ def test_a_corrupt_state_file_does_not_stop_the_app(manager, tmp_path):
     state_file.write_bytes(b"HMZAESGCM1" + b"\x00" * 40)
 
     assert mgr.is_activated() is False
-    assert mgr.remaining_free_operations() == 5
+    # Export is unlimited in the free edition now, so a scrambled state file cannot cost a use.
+    assert mgr.is_activated() is False
     assert mgr.license_summary()["state"] in ("unlicensed", "invalid", "server_error")
     assert mgr.state.get("activated") is False
 
@@ -103,19 +104,17 @@ def test_a_store_build_never_contacts_the_licence_server(manager, monkeypatch):
     assert check.state.value == "store_managed"
     assert len(transport.calls) == before, "a packaged copy must not reach the licence server"
     assert lic.pro_entitlement(distribution=Distribution.STORE) is False
-    # A Store copy still gets the free allowance, and only that.
-    assert mgr.remaining_free_operations() > 0
+    # A Store copy is the free edition, and only that: no key, no Pro.
     assert mgr.is_activated() is False
 
 
-def test_the_free_allowance_runs_out_and_stays_out(manager):
+def test_export_is_never_counted_and_never_runs_out(manager):
+    """The five-export trial is gone: nothing about an export is counted in the licence state."""
     mgr, _ = manager
-    for _ in range(5):
-        assert mgr.can_perform_paid_operation() is True
-        assert mgr.consume_operation() is True
-    assert mgr.can_perform_paid_operation() is False
-    assert mgr.remaining_free_operations() == 0
-    assert mgr.consume_operation() is False, "a sixth export must not be counted as allowed"
+    for _ in range(50):
+        assert lic.feature_access("export").allowed
+    assert lic.feature_access("export").remaining is None
+    assert (lic.license._read_state().get("counters") or {}) == {}
 
 
 def test_activation_junk_is_one_request_and_a_plain_answer(manager):

@@ -28,6 +28,8 @@ from PySide6.QtWidgets import (
 
 from video_studio_core import TextStyleSettings, TimelineClip
 from video_studio_i18n import tr
+import video_studio_entitlements as entitlements
+import video_studio_locks as locks
 from video_studio_text import ALIGNMENTS, ANIMATIONS_IN, ANIMATIONS_OUT
 
 PRESETS: Dict[str, Dict[str, Any]] = {
@@ -143,7 +145,7 @@ class TextEditorPanel(QScrollArea):
         self.cmb_font.setMinimumHeight(22)
         self.cmb_font.setMaximumHeight(26)
         self.cmb_font.setMinimumContentsLength(7)
-        self.cmb_font.currentFontChanged.connect(lambda f: self._edit(lambda ts: setattr(ts, "font_family", f.family())))
+        self.cmb_font.currentFontChanged.connect(self._on_font_changed)
         self.sp_size = self._spin(6, 500, 1, "font_size", 0)
         self.btn_b = self._toggle("B", "txt_bold", "bold", QFont.Weight.Bold)
         self.btn_i = self._toggle("I", "txt_italic", "italic")
@@ -160,6 +162,11 @@ class TextEditorPanel(QScrollArea):
         self._row(gl, 3, "txt_letter_spacing", self.sp_ls)
         self._row(gl, 4, "txt_line_spacing", self.sp_line)
 
+        # Three fonts are free. The rest of the list stays visible and says what unlocks it: a free
+        # copy keeps working with the font it already has rather than being reset behind its back.
+        if not entitlements.is_pro():
+            locks.apply_lock(self.cmb_font, "custom_fonts", self.c.lang)
+
         # ---- fill ----
         g, gl = self._group("txt_grp_fill", body)
         self.cb_fill = self._color("text_color_hex")
@@ -173,6 +180,8 @@ class TextEditorPanel(QScrollArea):
         self.sp_stroke = self._spin(0, 40, 1, "stroke_width", 0)
         self._row(gl, 0, "txt_color", self.cb_stroke)
         self._row(gl, 1, "txt_outline_width", self.sp_stroke)
+        locks.apply_lock(self.sp_stroke, "text_outline", self.c.lang)
+        locks.apply_lock(self.cb_stroke, "text_outline", self.c.lang)
 
         # ---- shadow ----
         g, gl = self._group("txt_grp_shadow", body)
@@ -183,6 +192,9 @@ class TextEditorPanel(QScrollArea):
         self.sp_sblur = self._spin(0, 60, 1, "shadow_blur", 0)
         self.sp_sop = self._spin(0, 100, 1, "shadow_opacity", 0)
         gl.addWidget(self.ck_shadow, 0, 0, 1, 4)
+        for shadow_widget in (self.ck_shadow, self.cb_shadow, self.sp_sdx, self.sp_sdy,
+                              self.sp_sblur, self.sp_sop):
+            locks.apply_lock(shadow_widget, "text_shadow", self.c.lang)
         self._row(gl, 1, "txt_color", self.cb_shadow)
         self._row(gl, 1, "txt_shadow_blur", self.sp_sblur, col=2)
         self._row(gl, 2, "txt_shadow_x", self.sp_sdx)
@@ -331,6 +343,25 @@ class TextEditorPanel(QScrollArea):
         if now - self._last_snapshot > 1.0:
             self.c.project.push_undo_snapshot()
             self._last_snapshot = now
+
+    def _on_font_changed(self, font) -> None:
+        """Three fonts are free; picking another explains instead of silently changing the style."""
+        family = font.family()
+        if not entitlements.font_allowed(family):
+            locks.explain(self, "custom_fonts", self.c.lang)
+            self._restore_current_font()
+            return
+        self._edit(lambda ts: setattr(ts, "font_family", family))
+
+    def _restore_current_font(self) -> None:
+        """Put the font box back on the family the selected clip actually uses."""
+        clip = self.c.get_selected_clip()
+        family = getattr(getattr(clip, "text_style", None), "font_family", "") if clip is not None else ""
+        if not family:
+            return
+        self.cmb_font.blockSignals(True)
+        self.cmb_font.setCurrentFont(QFont(family))
+        self.cmb_font.blockSignals(False)
 
     def _edit(self, mutate: Callable[[TextStyleSettings], None]) -> None:
         if self._loading:

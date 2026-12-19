@@ -3,7 +3,7 @@
 
 The licence logic itself lives in the shared package and is covered by
 tests/test_hmz_licensing.py and tests/test_hmz_licensing_adversarial.py. This file checks the
-contract the UI depends on: the status strings it already speaks, the export cap, and the fact
+contract the UI depends on: the status strings it already speaks, that export is not counted, and
 that nothing in the app re-implements a licence decision.
 """
 import base64
@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 import hmz_licensing as lic  # noqa: E402
 import video_studio_license as adapter  # noqa: E402
 import video_studio_licensing as app  # noqa: E402
-from hmz_licensing import Response, Transport, TransportError  # noqa: E402
+from hmz_licensing import Response, Transport, TransportError, UNLIMITED  # noqa: E402
 from hmz_licensing.license import canonical_json, device_fingerprint, license_fingerprint  # noqa: E402
 
 PRIVATE = Ed25519PrivateKey.generate()
@@ -86,11 +86,13 @@ def mgr(tmp_path, monkeypatch):
     return manager, transport
 
 
-def test_unlicensed_state_and_cap(mgr):
+def test_unlicensed_state_and_unlimited_export(mgr):
+    """There is no export counter any more: a free copy exports as much as it likes at 1080p."""
     manager, _ = mgr
     assert not manager.is_activated()
-    assert manager.remaining_free_operations() == 5
-    assert manager.can_perform_paid_operation()
+    assert app.FEATURES["export"].kind == UNLIMITED
+    assert lic.feature_access("export").allowed
+    assert lic.feature_access("export").remaining is None
 
 
 def test_activation_returns_the_ui_status_string(mgr):
@@ -120,22 +122,19 @@ def test_network_failure_is_reported_without_clearing_a_licence(mgr):
     assert manager.is_activated()
 
 
-def test_the_export_cap_is_the_policy_number(mgr):
+def test_a_hundred_exports_do_not_lock_anything(mgr):
+    """The old rule was five exports then Pro. Nothing counts any more, so nothing can run out."""
     manager, _ = mgr
-    assert adapter.FREE_OPERATIONS == app.FEATURES["export"].cap == 5
-    for _ in range(5):
-        assert manager.consume_operation()
-    assert not manager.can_perform_paid_operation()
-    assert manager.remaining_free_operations() == 0
+    for _ in range(100):
+        assert lic.feature_access("export").allowed
+    assert lic.feature_access("export").used == 0
+    assert not any(name.startswith("export") for name in _counter_keys())
 
 
-def test_pro_does_not_consume_the_free_allowance(mgr):
-    manager, transport = mgr
-    transport.responses = [Response(200, {"ok": True, "signature_algorithm": "Ed25519",
-                                          "grant": grant(), "signature": sign(grant())})]
-    manager.activate_key(SERIAL)
-    assert manager.consume_operation()
-    assert manager.remaining_free_operations() > 4
+def _counter_keys():
+    """Whatever the licence state has counted, so a stray counter shows up as a failure."""
+    state = lic.license._read_state()
+    return list((state.get("counters") or {}).keys())
 
 
 def test_payment_and_support_come_from_the_server_without_blocking_the_ui(mgr):

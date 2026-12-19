@@ -9,7 +9,7 @@ from typing import Dict, Tuple
 
 APP_NAME_AR = "إتش إم زد فيديو ستوديو برو"
 APP_NAME_EN = "HMZ Video Studio Pro"
-APP_VERSION = "1.1.1"   # THE single source of the application version; everything else reads it
+APP_VERSION = "1.2.0"   # THE single source of the application version; everything else reads it
 
 TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "app_title": ("HMZ Video Studio Pro — استوديو المونتاج الاحترافي", "HMZ Video Studio Pro — Professional Video Editor"),
@@ -221,8 +221,13 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "export_progress_detail": ("{fps} إطار/ثانية — باقي حوالي {eta}", "{fps} fps — about {eta} left"),
     "btn_cancel_task": ("إلغاء العملية", "Cancel Task"),
     "lic_checking": ("جارٍ التحقق مع خادم التراخيص…", "Checking with the licence server…"),
-    "trial_status_badge": ("التجربة المجانية: متبقي {n} عمليات تصدير", "Free Trial: {n} Exports Remaining"),
+    "free_plan_badge": ("النسخة المجانية — التصدير 1080p بلا حدود", "Free edition — 1080p export, unlimited"),
     "pro_status_badge": ("نسخة مفعّلة بالكامل (PRO)", "Activated Full Version (PRO)"),
+    "locked_suffix": (" (Pro)", " (Pro)"),
+    "locked_title": ("ميزة في نسخة Pro", "A Pro feature"),
+    "locked_body": ("{reason}\n\nالتحرير والتصدير بدقة 1080p يبقيان مجانيين وبلا حدود.", "{reason}\n\nEditing and 1080p export stay free and unlimited."),
+    "locked_tooltip": ("مقفلة في النسخة المجانية: {reason}", "Locked in the free edition: {reason}"),
+    "free_export_downscaled": ("هذا المشروع بدقة 4K. التصدير بدقة 1080p متاح في النسخة المجانية، وسيتم التصدير بدقة 1080p.\n\n4K export is part of Pro; this export will be made at 1080p.", "This project is 4K. 1080p export is free, so this export will be made at 1080p."),
     "export_dialog_title": ("إعدادات تصدير الفيديو النهائي", "Final Video Export Settings"),
     "export_output_path": ("مسار حفظ الملف:", "Output File Path:"),
     "btn_browse": ("استعراض...", "Browse..."),
@@ -297,11 +302,6 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "lic_msg_rate_limited": ("الخادم يطلب الانتظار قليلاً قبل محاولة أخرى. لم يتغيّر أي شيء في ترخيصك، حاول بعد دقائق.", "The server asked us to wait before trying again. Nothing about your licence changed; try again in a few minutes."),
     "lic_msg_removed": ("تمت إزالة الترخيص من هذا الجهاز. يمكنك تفعيله مرة أخرى في أي وقت بنفس السيريال.", "The licence was removed from this device. You can activate it again at any time with the same serial."),
     "lic_msg_maintenance": ("خادم التراخيص قيد الصيانة مؤقتاً. لم يحدث أي تغيير في ترخيصك، حاول بعد قليل.", "The licence server is briefly under maintenance. Your licence is unchanged; try again shortly."),
-    "lic_exhausted_title": ("انتهت عمليات التصدير المجانية", "Free Trial Exports Exhausted"),
-    "lic_exhausted_body": (
-        "لقد استهلكت جميع عمليات التصدير المجانية ({max}).\nالمعاينة والتحرير وحفظ المشاريع تبقى مجانية دائماً!\nلتصدير فيديوهات غير محدودة، يرجى تفعيل النسخة الكاملة.",
-        "You have used all {max} free exports.\nPreviewing, editing, and saving projects remain free forever!\nPlease activate the full version for unlimited video exports.",
-    ),
     "pay_dialog_title": ("الدفع المحلي وطلب سيريال التفعيل", "Local Payment & Manual Serial Request"),
     "pay_unverified_warning": (
         "بيانات الدفع اليدوي غير متوفرة حالياً أو لم يتم التحقق من توقيعها الرقمي بعد.\nتأكد من اتصالك بالإنترنت لتحديث بيانات الدفع الموثقة.",

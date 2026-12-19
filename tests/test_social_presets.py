@@ -15,7 +15,9 @@ from PySide6.QtWidgets import QApplication, QComboBox  # noqa: E402
 
 import video_studio as vs  # noqa: E402
 import video_studio_core as core  # noqa: E402
+import video_studio_entitlements as entitlements  # noqa: E402
 import video_studio_social as social  # noqa: E402
+from unittest import mock  # noqa: E402
 
 
 class PresetTableTests(unittest.TestCase):
@@ -70,6 +72,11 @@ class ExportDialogPresetTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.controller = vs.StudioAppController(custom_data_dir=Path(self.tmp.name))
+        # The presets are a Pro feature; these tests are about the arithmetic and the dialog, so
+        # they run as a Pro copy. The free copy's refusal has its own test below.
+        patcher = mock.patch.object(entitlements, "plan", lambda: entitlements.PRO)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -86,6 +93,20 @@ class ExportDialogPresetTests(unittest.TestCase):
         self.assertEqual(dialog.cmb_fps.currentText(), "30")
         self.assertEqual(dialog.cmb_quality.currentData(), "high")
         dialog.close()
+
+    def test_a_free_copy_is_offered_the_presets_and_refused_with_the_reason(self):
+        """Shown but locked: choosing one explains, and the dialog stays on Custom."""
+        with mock.patch.object(entitlements, "plan", lambda: entitlements.FREE):
+            dialog = vs.ExportDialog(self.controller)
+            combo = dialog.findChild(QComboBox, "ExportPresetCombo")
+            self.assertGreater(combo.count(), 1, "a free copy must still see the presets")
+            with mock.patch.object(vs.locks.QMessageBox, "information") as told:
+                combo.setCurrentIndex(combo.findData("youtube_4k"))
+                self.app.processEvents()
+            self.assertTrue(told.called, "choosing a locked preset must explain, not do nothing")
+            self.assertEqual(combo.currentIndex(), 0, "the dialog must fall back to Custom")
+            self.assertEqual(dialog.cmb_res.currentText(), "1080p (Full HD)")
+            dialog.close()
 
     def test_the_hint_warns_about_a_vertical_platform_on_a_wide_project(self):
         self.controller.settings.data["lang"] = "en"

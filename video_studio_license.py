@@ -23,7 +23,6 @@ from hmz_licensing import LicenseSnapshot, LicenseState
 import video_studio_licensing as app
 
 # Displayed numbers, taken from the policy rather than repeated: the cap is the entitlement's cap.
-FREE_OPERATIONS = app.FEATURES["export"].cap
 # Kept for the About text only. The reverify schedule itself is the grant's `reverify_after`, which
 # the server owns; a local constant must never decide when to call the server.
 REVERIFY_DAYS = 7
@@ -82,16 +81,6 @@ class LicenseManager:
 
     def license_summary(self) -> Dict[str, Any]:
         return app.summary()
-
-    def remaining_free_operations(self) -> int:
-        remaining = app.remaining_exports()
-        return 999999 if remaining is None else int(remaining)
-
-    def can_perform_paid_operation(self) -> bool:
-        return app.can_export()
-
-    def consume_operation(self) -> bool:
-        return app.consume_export()
 
     # ---- network ----------------------------------------------------------
     def activate_key(self, raw_key: str) -> str:

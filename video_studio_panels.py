@@ -67,6 +67,8 @@ from video_studio_core import (
     parse_srt_content,
 )
 from video_studio_i18n import tr
+import video_studio_entitlements as entitlements
+import video_studio_locks as locks
 from video_studio_stickers import COLORS as STICKER_COLORS, STICKERS, render_frame, sticker_display_name, sticker_file
 from video_studio_timeline import STICKER_MIME
 from video_studio_textpanel import TextEditorPanel
@@ -904,7 +906,11 @@ class BrowserPanel(SideTabs):
                 if q and q not in ar.lower() and q not in en.lower():
                     continue
                 it = QListWidgetItem(self._builtin_icon(sid, color), "")
-                it.setToolTip(sticker_display_name(sid, lang))
+                tip = sticker_display_name(sid, lang)
+                if not entitlements.sticker_allowed(sid):
+                    # Shown, not hidden: the basic set is free and the rest says what unlocks it.
+                    tip += "  " + locks.LOCK_MARK + " " + tr("locked_suffix", lang)
+                it.setToolTip(tip)
                 it.setData(Qt.ItemDataRole.UserRole, ("builtin", sid))
                 self.stk_list.addItem(it)
         if mode in ("all", "mine"):
@@ -1028,6 +1034,13 @@ class BrowserPanel(SideTabs):
         if it is None:
             QMessageBox.information(self, "HMZ", tr("stk_pick_first", self.c.lang))
             return
+        data = it.data(Qt.ItemDataRole.UserRole) or ("", "")
+        if data[0] == "builtin" and not entitlements.sticker_allowed(str(data[1])):
+            locks.explain(self, "sticker_library", self.c.lang)
+            return
+        if data[0] != "builtin" and not entitlements.own_sticker_allowed():
+            locks.explain(self, "sticker_own_image", self.c.lang)
+            return
         resolved = self.resolve_item(it)
         if resolved is None or not self.c.add_sticker_to_timeline(str(resolved[0]), self.c.project.playhead_sec, meta=resolved[1] or None):
             QMessageBox.warning(self, "HMZ", tr("stk_add_failed", self.c.lang))
@@ -1054,6 +1067,9 @@ class BrowserPanel(SideTabs):
             self.import_paths(paths)
 
     def _open_my_stickers(self) -> None:
+        if not entitlements.own_sticker_allowed():
+            locks.explain(self, "sticker_own_image", self.c.lang)
+            return
         folder = str(self.c.my_stickers_dir())
         try:
             if sys.platform.startswith("win"):
@@ -1080,7 +1096,10 @@ class BrowserPanel(SideTabs):
             else:
                 state = tr("ai_status_installed" if p.is_installed() else "ai_status_not_installed", lang)
             size = f"  (~{d.approx_size_mb} MB)" if d.model_filename and not p.is_installed() else ""
-            self.ai_list.addItem(f"{d.name_ar if lang == 'ar' else d.name_en}\n{state}{size}")
+            name = d.name_ar if lang == "ar" else d.name_en
+            if not entitlements.allowed("ai_tools"):
+                name += locks.LOCK_MARK
+            self.ai_list.addItem(f"{name}\n{state}{size}")
         self.ai_list.blockSignals(False)
         self.ai_list.setCurrentRow(row if row >= 0 else 0)
         self._refresh_ai_detail()
@@ -1121,6 +1140,9 @@ class BrowserPanel(SideTabs):
         if p is None or self._ai_job is not None:
             return
         lang = self.c.lang
+        if not entitlements.allowed("ai_tools"):
+            locks.explain(self, "ai_tools", lang)
+            return
         if p.descriptor.plugin_id == "ai_whisper_captions":
             options = ["tiny (~75 MB)", "base (~145 MB)", "small (~490 MB)", "medium (~1.5 GB)", "large-v3 (~3 GB)"]
             current_size = getattr(p, "model_size", "base")
@@ -1487,12 +1509,30 @@ class InspectorPanel(QTabWidget):
         self.sp_speed = self._spin(0.1, 100, 0.1, lambda c, v: setattr(c, "speed", v), 2)
         self.cb_pitch = self._check("lbl_keep_pitch", lambda c, v: setattr(c, "keep_pitch", v))
         self.cb_reverse = self._check("lbl_reverse_clip", lambda c, v: setattr(c, "reverse", v))
-        self.cmb_curve = self._combo(CURVES, lambda c, v: setattr(c, "speed_curve", v))
+        self.cmb_curve = self._combo(CURVES, lambda c, v: self._set_speed_curve(c, v))
         f.addRow(self._label("lbl_speed_mult"), self.sp_speed)
         f.addRow(self.cb_pitch)
         f.addRow(self.cb_reverse)
         f.addRow(self._label("lbl_speed_curve"), self.cmb_curve)
         f.addRow(self._button("btn_freeze_frame", self._freeze))
+
+    def _set_speed_curve(self, clip: TimelineClip, curve: str) -> None:
+        """A constant speed change is free; a speed ramp is Pro."""
+        if str(curve) != "constant" and not entitlements.allowed("speed_curve"):
+            self._reload_curve_combo(clip)
+            locks.explain(self, "speed_curve", self.c.lang)
+            return
+        clip.speed_curve = curve
+        self.host.refresh_all()
+
+    def _reload_curve_combo(self, clip: Optional[TimelineClip]) -> None:
+        """Put the combo back on the clip's real curve after a refused change."""
+        if clip is None:
+            return
+        self.cmb_curve.blockSignals(True)
+        index = self.cmb_curve.findData(str(getattr(clip, "speed_curve", "constant") or "constant"))
+        self.cmb_curve.setCurrentIndex(max(0, index))
+        self.cmb_curve.blockSignals(False)
 
     def _freeze(self) -> None:
         clip = self.c.get_selected_clip()
@@ -1510,14 +1550,17 @@ class InspectorPanel(QTabWidget):
         self.cb_ducking = QCheckBox(tr("auto_ducking", self.c.lang))
         self.cb_ducking.toggled.connect(self._set_auto_ducking)
         self._i18n.append((self.cb_ducking, "auto_ducking", "setText"))
+        locks.apply_lock(self.cb_ducking, "ducking", self.c.lang)
         f.addRow(self.cb_ducking)
         self._pair(f, "sh_vol", self.sp_vol, "sh_pitch", self.sp_pitch)
         self._pair(f, "sh_fin", self.sp_fin, "sh_fout", self.sp_fout)
         f.addRow(self._label("lbl_eq_preset"), self.cmb_eq)
+        locks.apply_lock(self.cmb_eq, "eq", self.c.lang)
         btn_curve = QPushButton(tr("btn_audio_curve", self.c.lang))
         btn_curve.setObjectName("AudioCurveButton")
         btn_curve.clicked.connect(self._edit_audio_curve)
         self._i18n.append((btn_curve, "btn_audio_curve", "setText"))
+        locks.apply_lock(btn_curve, "audio_curve", self.c.lang)
         f.addRow(btn_curve)
         f.addRow(self._button("btn_detach_audio", self._detach))
 

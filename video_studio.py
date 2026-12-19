@@ -47,10 +47,11 @@ from video_studio_core import (
     export_clips_to_srt,
     parse_srt_content,
 )
+import video_studio_entitlements as entitlements
+import video_studio_locks as locks
 from video_studio_guide import get_guide_sections
 from video_studio_i18n import APP_VERSION, tr
 from video_studio_license import (
-    FREE_OPERATIONS,
     LicenseManager,
 )
 from video_studio_ffmpeg import FFMPEG_DOWNLOAD_PAGE, bundled_ffmpeg_dir, detect_nvenc, download_ffmpeg, export_audio_plan, ffmpeg_buildconf, find_ffmpeg, project_has_audio, selftest_bundled_ffmpeg, validate_ffmpeg
@@ -1152,8 +1153,7 @@ if HAS_QT:
             if self.controller.license_mgr.is_activated():
                 self.lbl_status.setText(f"✅ {tr('pro_status_badge', lang)}")
             else:
-                rem = self.controller.license_mgr.remaining_free_operations()
-                self.lbl_status.setText(f"⏳ {tr('trial_status_badge', lang, n=rem)}")
+                self.lbl_status.setText(f"⏳ {tr('free_plan_badge', lang)}")
 
         def _copy_machine_id(self) -> None:
             cb = QApplication.clipboard()
@@ -2026,6 +2026,9 @@ if HAS_QT:
         def _insert(self) -> None:
             if self._current is None:
                 return
+            if not entitlements.allowed("templates"):
+                locks.explain(self, "templates", self.controller.lang)
+                return
             values = {key: edit.text() for key, edit in self._fields.items() if edit.text().strip()}
             application = apply_template(
                 self._current.id, self.controller.project, values=values,
@@ -2050,7 +2053,7 @@ if HAS_QT:
             status_txt = (
                 tr("pro_status_badge", lang)
                 if controller.license_mgr.is_activated()
-                else tr("trial_status_badge", lang, n=controller.license_mgr.remaining_free_operations())
+                else tr("free_plan_badge", lang)
             )
             layout.addWidget(QLabel(f"{tr('lic_status_label', lang)} {status_txt}"))
 
@@ -2288,12 +2291,17 @@ if HAS_QT:
             self.cmb_preset.addItem(tr("export_preset_custom", lang), "")
             for item in social_presets():
                 self.cmb_preset.addItem(item.label_ar if lang == "ar" else item.label_en, item.key)
+            for index in range(1, self.cmb_preset.count()):
+                locks.lock_combo_item(self.cmb_preset, index, "social_presets", lang)
             self.cmb_preset.currentIndexChanged.connect(self._on_preset_changed)
             form.addRow(tr("export_preset", lang), self.cmb_preset)
 
             self.cmb_res = QComboBox()
             for r_label in RESOLUTION_PRESETS:
                 self.cmb_res.addItem(r_label)
+            for index, r_label in enumerate(RESOLUTION_PRESETS):
+                if not entitlements.export_height_allowed(round(1080 * RESOLUTION_PRESETS[r_label])):
+                    locks.lock_combo_item(self.cmb_res, index, "export_4k", lang)
             self.cmb_res.setCurrentIndex(1)
             form.addRow(tr("export_resolution", lang), self.cmb_res)
 
@@ -2313,7 +2321,9 @@ if HAS_QT:
             self.chk_gpu = QCheckBox(tr("export_use_gpu", lang))
             ff = controller.ffmpeg_path()
             self.chk_gpu.setVisible(bool(ff) and detect_nvenc(ff))  # shown only if an NVIDIA encoder really works
-            self.chk_gpu.setChecked(bool(controller.settings.data.get("export_use_gpu", False)))
+            self.chk_gpu.setChecked(bool(controller.settings.data.get("export_use_gpu", False))
+                                    and entitlements.nvenc_allowed())
+            locks.apply_lock(self.chk_gpu, "export_nvenc", lang)
             form.addRow("", self.chk_gpu)
             layout.addLayout(form)
 
@@ -2332,6 +2342,13 @@ if HAS_QT:
             """Apply the chosen platform's shape, and say what it will and will not do."""
             lang = self.controller.lang
             key = str(self.cmb_preset.currentData() or "")
+            if key and not entitlements.allowed("social_presets"):
+                self.cmb_preset.blockSignals(True)
+                self.cmb_preset.setCurrentIndex(0)
+                self.cmb_preset.blockSignals(False)
+                locks.explain(self, "social_presets", lang)
+                self.lbl_preset_hint.setText("")
+                return
             target = social_preset(key) if key else None
             if target is None:
                 self.lbl_preset_hint.setText("")
@@ -3020,6 +3037,9 @@ if HAS_QT:
             self.refresh_all()
 
         def _open_subtitles(self) -> None:
+            if not entitlements.allowed("subtitles"):
+                locks.explain(self, "subtitles", self.controller.lang)
+                return
             dialog = SubtitlesDialog(self.controller, self)
             dialog.exec()
             self.refresh_all()
@@ -3128,8 +3148,7 @@ if HAS_QT:
             if self.controller.license_mgr.is_activated():
                 self.lbl_lic_badge.setText(f"★ {tr('pro_status_badge', lang)}")
             else:
-                rem = self.controller.license_mgr.remaining_free_operations()
-                self.lbl_lic_badge.setText(tr("trial_status_badge", lang, n=rem))
+                self.lbl_lic_badge.setText(tr("free_plan_badge", lang))
 
         def _on_toggle_language(self) -> None:
             self.controller.toggle_language()
@@ -3581,15 +3600,6 @@ if HAS_QT:
             if self.controller.integrity_status in ("mismatch", "bad_signature"):
                 QMessageBox.warning(self, "HMZ", tr("lic_msg_integrity", lang))
                 return
-            if not self.controller.license_mgr.can_perform_paid_operation():
-                QMessageBox.warning(
-                    self,
-                    tr("lic_exhausted_title", lang),
-                    tr("lic_exhausted_body", lang, max=FREE_OPERATIONS),
-                )
-                self._open_license_dialog()
-                return
-
             # Do not silently export an unstabilized result while a selected clip
             # still has pending analysis. Kick off missing analyses and ask for retry.
             try:
@@ -3623,6 +3633,10 @@ if HAS_QT:
                 return
             ext = Path(out_path).suffix.lower()
             res_label = dlg.cmb_res.currentText()
+            if not entitlements.export_height_allowed(round(1080 * RESOLUTION_PRESETS.get(res_label, 1.0))):
+                # Not a refusal: the work is not lost and the export still happens, at 1080p.
+                QMessageBox.information(self, "HMZ", tr("free_export_downscaled", lang))
+                res_label = "1080p (Full HD)"
             fps_val = int(dlg.cmb_fps.currentText())
             quality = str(dlg.cmb_quality.currentData() or "balanced")
             use_gpu = dlg.chk_gpu.isChecked()
@@ -3683,7 +3697,6 @@ if HAS_QT:
             info = dict(getattr(worker, "info", {}) or {})
             cancelled = bool(worker is not None and worker._cancelled)
             if ok:
-                self.controller.license_mgr.consume_operation()
                 self._refresh_license_badge()
                 msg = tr("export_success_msg", lang, path=path)
                 audio_state = info.get("audio", "none")
@@ -4050,7 +4063,7 @@ def run_selftest(out_path: Optional[str]) -> int:
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             mgr = LicenseManager(custom_storage_dir=Path(d))
-            assert mgr.remaining_free_operations() >= 0
+            assert isinstance(mgr.is_activated(), bool)
 
     def t_data_dir() -> None:
         d = get_app_data_dir()

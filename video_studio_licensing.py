@@ -6,10 +6,10 @@ This module is the only place in the app that knows the licence server exists. I
 here re-implements licence logic: every decision comes from `hmz_licensing`.
 
 Policy declared for this app (data, not code - change it here and nowhere else):
-  * export            free up to 5 uses, then Pro. The shipped 1.0 build already caps at five.
-  * everything else   free and unlimited; editing must never depend on a licence.
-The Microsoft Store edition is the free edition: a packaged copy has the same free allowance
-as a portable one, and Pro unlocks with a key bought outside the Store.
+  * everything        free and unlimited. There is no export counter any more: 1080p export is
+                      free and unlimited, and what Pro adds is decided by video_studio_entitlements.
+The Microsoft Store edition is the free edition: a packaged copy is the same free edition as a
+portable one, and Pro unlocks with a key bought outside the Store.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import hmz_licensing as lic
-from hmz_licensing import CAPPED, UNLIMITED, AppProfile, Entitlement
+from hmz_licensing import UNLIMITED, AppProfile, Entitlement
 
 from video_studio_i18n import APP_VERSION
 
@@ -33,7 +33,10 @@ UPDATE_PUBLIC_KEY_B64 = "JUd8DgJ3XYMIaOn+cZbGv8RbP7l6uff2v8guyrjEJ48="
 BUY_URL_FALLBACK = "https://hmzbytes.gumroad.com"
 
 FEATURES = {
-    "export": Entitlement(CAPPED, 5),
+    # Export is not capped any more. The five-export trial was replaced on 19 December 2026 by a
+    # real free/Pro split: export at 1080p is free and unlimited, and 4K, NVENC and the rest are
+    # Pro gates that live in video_studio_entitlements, not counters in the licence state.
+    "export": Entitlement(UNLIMITED),
     "edit": Entitlement(UNLIMITED),
     "preview": Entitlement(UNLIMITED),
 }
@@ -130,24 +133,6 @@ def _iso(stamp: Optional[int]) -> str:
 def masked_stored_serial() -> str:
     """The stored serial, masked for display. The full serial is never returned to the UI."""
     return lic.stored_serial_masked()
-
-
-# ------------------------------------------------------------------ entitlements
-def export_access():
-    return lic.feature_access("export")
-
-
-def can_export() -> bool:
-    return lic.feature_access("export").allowed
-
-
-def remaining_exports() -> Optional[int]:
-    return lic.feature_access("export").remaining
-
-
-def consume_export() -> bool:
-    """Call after a successful export only."""
-    return lic.consume_feature("export").allowed
 
 
 # ------------------------------------------------------------------ payments, catalog, updates

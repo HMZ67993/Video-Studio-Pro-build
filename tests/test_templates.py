@@ -211,9 +211,17 @@ class TemplatesDialogTests(unittest.TestCase):
 
     def setUp(self):
         import video_studio as vs
+        import video_studio_entitlements as entitlements
+        from unittest import mock
         self.vs = vs
+        self.entitlements = entitlements
         self.tmp = tempfile.TemporaryDirectory()
         self.controller = vs.StudioAppController(custom_data_dir=Path(self.tmp.name))
+        # The library is a Pro feature; these tests are about the dialog and the undo behaviour, so
+        # they run as a Pro copy. The free copy's refusal has its own test below.
+        patcher = mock.patch.object(entitlements, "plan", lambda: entitlements.PRO)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.tmp.cleanup()

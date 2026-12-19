@@ -106,13 +106,17 @@ SECTIONS_PART2: List[Dict[str, str]] = [
         "<li><b>الدقة:</b> 4K / 1080p / 720p / 540p. اختر حسب منصة النشر (1080p مناسبة لمعظمها).</li>"
         "<li><b>معدل الإطارات:</b> 24 (سينمائي)، 30 (قياسي)، 60 (انسيابي).</li><li>«بدء التصدير» — يظهر شريط تقدم، ويمكنك «إلغاء المهمة» في أي وقت.</li></ol>"
         "<h2>الصيغ</h2><ul><li><b>MP4 / MOV:</b> فيديو H.264 مع صوت AAC (يتطلب FFmpeg للصوت).</li><li><b>GIF:</b> صورة متحركة.</li><li><b>WAV:</b> صوت فقط (يتطلب FFmpeg).</li></ul><h2>الجودة والتسريع</h2><p>«الجودة»: عالية (ملف أكبر وأنقى)، متوازنة (الافتراضي)، مضغوطة (أصغر). خيار «تسريع بكرت NVIDIA» يظهر فقط إن نجحت تجربة ترميز فعلية على جهازك، وإلا يُستخدم المعالج.</p>"
-        "<h2>النسخة المجانية</h2><p>لديك عدد محدود من عمليات التصدير الناجحة المجانية (يظهر العدد المتبقي في الشريط العلوي). التصدير الملغى أو الفاشل <b>لا يُحتسب</b>. بعد انتهائها يلزم التفعيل.</p>"
+        "<h2>النسخة المجانية</h2><p>التصدير بدقة 1080p مجاني وبلا حدود ودون علامة مائية، و720p و540p كذلك. "
+        "4K وترميز NVENC من ميزات Pro، وتظهر مقفلة في نافذة التصدير مع سببها. إن كان مشروعك بدقة 4K فسيُصدَّر "
+        "بدقة 1080p مع تنبيه، ولا يُرفض التصدير.</p>"
         "<h2>نصائح</h2><ul><li>التصدير بدقة أعلى أو معدل إطارات أكبر يستغرق وقتاً أطول.</li><li>أغلق البرامج الثقيلة أثناء التصدير.</li><li>إن فشل التصدير تحقق من المساحة الحرة على القرص وأن المسار قابل للكتابة.</li></ul>",
         "<ol><li>Click 'Export' in the header.</li><li><b>File path:</b> 'Browse' to choose name and location.</li>"
         "<li><b>Resolution:</b> 4K / 1080p / 720p / 540p. Choose by target platform (1080p suits most).</li>"
         "<li><b>Frame rate:</b> 24 (cinematic), 30 (standard), 60 (smooth).</li><li>'Start Export Now' — a progress bar appears and you can 'Cancel Task' at any time.</li></ol>"
         "<h2>Formats</h2><ul><li><b>MP4 / MOV:</b> H.264 video with AAC audio (audio needs FFmpeg).</li><li><b>GIF:</b> animated image.</li><li><b>WAV:</b> audio only (needs FFmpeg).</li></ul><h2>Quality &amp; acceleration</h2><p>'Quality': High (bigger, cleaner), Balanced (default), Compact (smaller). The 'NVIDIA GPU acceleration' option appears only if a real test encode succeeds on your PC, otherwise the CPU is used.</p>"
-        "<h2>Free version</h2><p>You have a limited number of free successful exports (the remaining count shows in the header). A cancelled or failed export is <b>not counted</b>. After they run out, activation is required.</p>"
+        "<h2>Free edition</h2><p>Export at 1080p is free, unlimited and watermark-free, and so are 720p and 540p. "
+        "4K and NVENC are Pro features and appear locked in the export window with their reason. A 4K project is "
+        "exported at 1080p with a notice; the export is never refused.</p>"
         "<h2>Tips</h2><ul><li>Higher resolution or frame rate takes longer.</li><li>Close heavy programs while exporting.</li><li>If export fails, check free disk space and that the path is writable.</li></ul>",
     ),
     _s(
@@ -164,7 +168,14 @@ SECTIONS_PART2: List[Dict[str, str]] = [
     ),
     _s(
         "license", "23. الترخيص والتفعيل: مجاني مقابل كامل", "23. Licensing & Activation: Free vs. Full",
-        "<h2>المجاني</h2><p>كل المزايا متاحة للتجربة، مع عدد محدود من عمليات التصدير الناجحة. لا علامة مائية على الصورة في هذه النسخة.</p>"
+        "<h2>المجاني</h2><p>المحرر كامل بلا حدود: التايم لاين والمسارات والمقاطع والمشاريع والقص والترتيب والتحويل. "
+        "التصدير بدقة 1080p مجاني وبعدد غير محدود ودون علامة مائية. الصوت الأساسي (المستوى والتلاشي والسرعة) مجاني، "
+        "والنص العادي بثلاثة خطوط، ومجموعة أساسية من الملصقات.</p>"
+        "<h2>ما يفتحه Pro</h2><p>تصدير 4K وترميز NVENC، وأدوات الذكاء الاصطناعي الثمانية، ومنحنى الصوت ومنحنى السرعة "
+        "وخفض الموسيقى تلقائياً والمعادل، ومحرر الترجمة، والقوالب وإعدادات النشر الاجتماعي، والخطوط المخصصة مع الظل "
+        "والحدود، ومكتبة الملصقات الكاملة وإضافة صورك.</p>"
+        "<p>الميزة المقفلة تظهر في الواجهة ومعها سببها؛ لا تُخفى. وكل ما بنيته يبقى يعمل: التصدير بدقة 1080p "
+        "متاح دائماً حتى لمشروع 4K.</p>"
         "<h2>طرق التفعيل</h2><ol><li><b>مفتاح Gumroad:</b> اشترِ من الزر داخل البرنامج، ثم الصق مفتاح الترخيص الذي يصلك بالبريد في نافذة «الترخيص». يحتاج إنترنت وقت التفعيل فقط.</li>"
         "<li><b>سيريال يدوي (للدفع المحلي):</b> انسخ «رقم الجهاز (Machine ID)» وأرسله مع إيصال الدفع للمطوّر (زر واتساب جاهز في نافذة الدفع المحلي). سيصلك سيريال يبدأ بـ <code>VSP1-</code> يعمل على جهازك (وقد يكون له تاريخ انتهاء). الصقه واضغط «تفعيل».</li></ol>"
         "<h2>أسئلة شائعة</h2><ul><li><b>لماذا رُفض السيريال؟</b> الرسائل توضّح السبب: غير صالح (نسخ ناقص) / لتطبيق آخر / لجهاز آخر / منتهٍ / لم يبدأ سريانه بعد / ملغى.</li>"
@@ -172,7 +183,14 @@ SECTIONS_PART2: List[Dict[str, str]] = [
         "<li><b>بدون إنترنت؟</b> مفتاح Gumroad يعمل بدون إنترنت حتى مهلة سماح (14 يوماً) ثم يلزم اتصال للتحقق. السيريال اليدوي يعمل دون إنترنت دائماً.</li>"
         "<li><b>إلغاء الترخيص:</b> يستطيع المطوّر إلغاء ترخيص بقائمة إلغاء موقّعة رقمياً؛ يُطبَّق عند أول فحص للتحديثات.</li></ul>"
         "<p><i>ملاحظة صريحة:</i> أي نظام ترخيص لبرنامج بايثون يمكن لمهندس عكسي متمرّس تجاوزه؛ الهدف حماية الاستخدام التجاري الطبيعي.</p>",
-        "<h2>Free</h2><p>All features are available to try, with a limited number of successful exports. There is no watermark on the picture in this version.</p>"
+        "<h2>Free</h2><p>The whole editor with no limits: timeline, tracks, clips, projects, cutting, arranging and "
+        "transforming. Export at 1080p is free, unlimited and carries no watermark. The basic audio controls (level, "
+        "fades, speed) are free, plain text with three fonts, and a basic sticker set.</p>"
+        "<h2>What Pro adds</h2><p>4K export and NVENC, the eight AI tools, the audio curve, the speed curve, ducking "
+        "and the equaliser, the subtitle editor, templates and the social presets, custom fonts with shadow and "
+        "outline, the full sticker library and adding your own images.</p>"
+        "<p>A locked feature stays on screen with its reason; nothing is hidden. And nothing you have built stops "
+        "working: 1080p export stays available even for a 4K project.</p>"
         "<h2>Activation methods</h2><ol><li><b>Gumroad key:</b> buy from the in-app button, then paste the license key emailed to you into the 'License' window. Internet is needed only at activation.</li>"
         "<li><b>Manual serial (local payment):</b> copy your 'Machine ID' and send it with the payment receipt to the developer (a ready WhatsApp button is in the local payment window). You will get a serial starting with <code>VSP1-</code> that works on your machine (it may have an expiry date). Paste it and press 'Activate'.</li></ol>"
         "<h2>FAQ</h2><ul><li><b>Why was my serial rejected?</b> The message tells you: invalid (incomplete copy) / for another product / for another device / expired / not valid yet / revoked.</li>"
