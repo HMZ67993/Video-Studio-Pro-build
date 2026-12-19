@@ -1,6 +1,6 @@
 # Packs the built EXE into a Microsoft Store MSIX.
 #
-#   pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro.exe -Version 1.1.0.0
+#   pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro.exe   # version from APP_VERSION
 #
 # Identity comes from Partner Center and only he can supply it. A release build with a placeholder
 # identity FAILS: a package that cannot be submitted must not be producible by accident. CI, which
@@ -14,7 +14,7 @@
 #   -DisplayName
 param(
   [string]$Exe = "dist/HMZVideoStudioPro/HMZVideoStudioPro.exe",
-  [string]$Version = "",   # empty = take it from APP_VERSION in video_studio.py
+  [string]$Version = "",   # empty = take it from APP_VERSION in video_studio_i18n.py
   [string]$IdentityName = $env:MSIX_IDENTITY_NAME,
   [string]$Publisher = $env:MSIX_PUBLISHER,
   [string]$PublisherDisplayName = $env:MSIX_PUBLISHER_DISPLAY_NAME,
@@ -33,9 +33,11 @@ if (-not (Test-Path $Exe)) { throw "EXE not found at $Exe. Build it first (build
 # Defaulting to a literal "1.0.0.0" is how the README ended up documenting a build example that
 # disagreed with the application. Read the real version instead, and refuse anything MSIX rejects.
 if (-not $Version) {
-  $appVersion = (Select-String -Path (Join-Path $root "video_studio.py") -Pattern '^APP_VERSION\s*=\s*"([^"]+)"' |
+  # video_studio_i18n.py holds APP_VERSION; video_studio.py only imports it, so reading the entry
+  # point found nothing and this default path could never have worked.
+  $appVersion = (Select-String -Path (Join-Path $root "video_studio_i18n.py") -Pattern '^APP_VERSION\s*=\s*"([^"]+)"' |
                  Select-Object -First 1).Matches[0].Groups[1].Value
-  if (-not $appVersion) { throw "Could not read APP_VERSION from video_studio.py; pass -Version explicitly." }
+  if (-not $appVersion) { throw "Could not read APP_VERSION from video_studio_i18n.py; pass -Version explicitly." }
   $Version = if ($appVersion -match '^\d+\.\d+\.\d+\.\d+$') { $appVersion } else { "$appVersion.0" }
 }
 if ($Version -notmatch '^\d+\.\d+\.\d+\.\d+$') {

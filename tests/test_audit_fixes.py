@@ -6,6 +6,7 @@ that lost its place in the mix, a preview that kept stale sound, a runtime updat
 the only good copy, a version that disagreed with itself, a filter that broke on an apostrophe.
 """
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -180,6 +181,15 @@ class VersionTests(unittest.TestCase):
         text = (ROOT / "installer.iss").read_text(encoding="utf-8")
         self.assertIn("build\\version.iss", text)
         self.assertNotIn('#define MyAppVersion "1.1.0"', text)
+
+
+    def test_the_msix_default_reads_the_file_that_holds_the_version(self):
+        """video_studio.py imports APP_VERSION; only video_studio_i18n.py defines it."""
+        text = (ROOT / "msix" / "build_msix.ps1").read_text(encoding="utf-8")
+        self.assertIn('"video_studio_i18n.py"', text)
+        self.assertNotIn('"video_studio.py")', text)
+        source = (ROOT / "video_studio_i18n.py").read_text(encoding="utf-8")
+        self.assertIsNotNone(re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', source, re.MULTILINE))
 
 
 class DistributionDescriptionTests(unittest.TestCase):
