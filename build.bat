@@ -15,6 +15,11 @@ set "AI_DIR=%CD%\.hmz_ai_runtime_stage"
 set "TEST_APPDATA=%BUILD_DIR%\selftest-appdata"
 set "UNIT_TEST_APPDATA=%BUILD_DIR%\unit-test-appdata"
 set "SELFTEST_FILE=%BUILD_DIR%\selftest-ai.txt"
+rem Shipping artefact is a directory: the EXE with the Qt DLLs beside it, so the libraries stay
+rem replaceable, which is what the LGPL asks for and what a single self-extracting file cannot give.
+rem Pass "onefile" as the first argument to build the old single-file EXE for local testing.
+set "BUILD_KIND=%~1"
+if "%BUILD_KIND%"=="" set "BUILD_KIND=standalone"
 
 echo ============================================================
 echo  HMZ Video Studio Pro - LOCAL BUILD
@@ -184,7 +189,7 @@ rem ------------------------------------------------------------
 rem 8) Compile the lean EXE. asyncio and ctypes.wintypes are explicit
 rem    because external AI wheels import these stdlib modules lazily.
 echo.
-echo [8/9] Compiling the single-file EXE with Nuitka ...
+echo [8/9] Compiling with Nuitka (%BUILD_KIND%) ...
 if exist "%BUILD_DIR%" rmdir /s /q "%BUILD_DIR%"
 if exist "%DIST_DIR%" rmdir /s /q "%DIST_DIR%"
 mkdir "%BUILD_DIR%"
@@ -197,20 +202,27 @@ if errorlevel 1 (
     goto :failed
 )
 
+if /i "%BUILD_KIND%"=="onefile" (
+    set "PACK_FLAGS=--onefile --onefile-tempdir-spec={CACHE_DIR}/HMZ-Bytes/VideoStudioPro/{VERSION} --onefile-cache-mode=cached"
+    set "APP_EXE=%DIST_DIR%\%APP_NAME%.exe"
+) else (
+    set "PACK_FLAGS=--standalone"
+    set "APP_EXE=%DIST_DIR%\%APP_NAME%\%APP_NAME%.exe"
+)
+
 "%PY%" -m nuitka ^
-  --onefile ^
+  %PACK_FLAGS% ^
   --enable-plugin=pyside6 ^
   --include-qt-plugins=sensible,multimedia ^
   --windows-console-mode=disable ^
   --output-dir=build ^
   --output-filename=%APP_NAME%.exe ^
+  --report=build\nuitka-report.xml ^
   --company-name="HMZ-Bytes" ^
   --product-name="HMZ Video Studio Pro" ^
   --file-description="HMZ Video Studio Pro" ^
   --file-version=%FILE_VER% ^
   --product-version=%FILE_VER% ^
-  --onefile-tempdir-spec="{CACHE_DIR}/HMZ-Bytes/VideoStudioPro/{VERSION}" ^
-  --onefile-cache-mode=cached ^
   --include-module=video_studio_guide_more ^
   --include-module=video_studio_record ^
   --include-module=video_studio_home ^
@@ -236,12 +248,34 @@ if errorlevel 1 (
     echo [ERROR] Nuitka compilation failed.
     goto :failed
 )
-if not exist "%BUILD_DIR%\%APP_NAME%.exe" (
-    echo [ERROR] Nuitka did not produce the expected EXE.
-    goto :failed
+if /i "%BUILD_KIND%"=="onefile" (
+    if not exist "%BUILD_DIR%\%APP_NAME%.exe" (
+        echo [ERROR] Nuitka did not produce the expected EXE.
+        goto :failed
+    )
+    copy /y "%BUILD_DIR%\%APP_NAME%.exe" "%DIST_DIR%\%APP_NAME%.exe" >nul
+    if errorlevel 1 goto :failed
+) else (
+    if not exist "%BUILD_DIR%\%APP_NAME%.dist\%APP_NAME%.exe" (
+        echo [ERROR] Nuitka did not produce the expected standalone folder.
+        goto :failed
+    )
+    if exist "%DIST_DIR%\%APP_NAME%" rmdir /s /q "%DIST_DIR%\%APP_NAME%"
+    xcopy /e /i /y /q "%BUILD_DIR%\%APP_NAME%.dist" "%DIST_DIR%\%APP_NAME%" >nul
+    if errorlevel 1 goto :failed
+    rem The licence material ships inside the folder, beside the DLLs it refers to.
+    copy /y "THIRD_PARTY_NOTICES.md" "%DIST_DIR%\%APP_NAME%\THIRD_PARTY_NOTICES.md" >nul
+    if exist "LICENSES" xcopy /e /i /y /q "LICENSES" "%DIST_DIR%\%APP_NAME%\LICENSES" >nul
+    rem FFmpeg ships as separate files in its own subfolder: an LGPL shared build, so the
+    rem libraries stay replaceable. tools\fetch_ffmpeg.py pins the exact archive by SHA-256 and
+    rem refuses anything else, including any GPL-configured build.
+    echo Staging the bundled FFmpeg runtime ...
+    "%PY%" tools\fetch_ffmpeg.py --target "%DIST_DIR%\%APP_NAME%\ffmpeg"
+    if errorlevel 1 (
+        echo [ERROR] Could not stage the FFmpeg runtime.
+        goto :failed
+    )
 )
-copy /y "%BUILD_DIR%\%APP_NAME%.exe" "%DIST_DIR%\%APP_NAME%.exe" >nul
-if errorlevel 1 goto :failed
 
 rem ------------------------------------------------------------
 rem 9) Package runtime and test the actual compiled EXE against it.
@@ -258,7 +292,7 @@ if errorlevel 1 goto :failed
 if exist "%SELFTEST_FILE%" del /q "%SELFTEST_FILE%"
 set "OLD_APPDATA=%APPDATA%"
 set "APPDATA=%TEST_APPDATA%"
-"%DIST_DIR%\%APP_NAME%.exe" --selftest --require-ai --selftest-out "%SELFTEST_FILE%"
+"%APP_EXE%" --selftest --require-ai --selftest-out "%SELFTEST_FILE%"
 set "EXE_EXIT=%ERRORLEVEL%"
 set "APPDATA=%OLD_APPDATA%"
 if not exist "%SELFTEST_FILE%" (
@@ -272,15 +306,19 @@ if errorlevel 1 (
     goto :failed
 )
 
-certutil -hashfile "%DIST_DIR%\%APP_NAME%.exe" SHA256 > "%DIST_DIR%\SHA256.txt"
+certutil -hashfile "%APP_EXE%" SHA256 > "%DIST_DIR%\SHA256.txt"
 if errorlevel 1 goto :failed
 "%PY%" -c "import hashlib,pathlib; p=pathlib.Path(r'%DIST_DIR%\HMZ_AI_Runtime_Windows_Py312.zip'); h=hashlib.sha256(p.read_bytes()).hexdigest(); pathlib.Path(r'%DIST_DIR%\HMZ_AI_Runtime_Windows_Py312.sha256').write_text(h+'  '+p.name+'\n',encoding='ascii')"
 if errorlevel 1 goto :failed
 
 echo.
 echo ============================================================
-echo [SUCCESS] Local build completed. EXE + AI runtime self-test passed.
-echo EXE: %DIST_DIR%\%APP_NAME%.exe
+if /i "%BUILD_KIND%"=="onefile" (
+    echo [SUCCESS] Local build completed. Single-file EXE + AI runtime self-test passed.
+) else (
+    echo [SUCCESS] Local build completed. Folder build + AI runtime self-test passed.
+)
+echo EXE: %APP_EXE%
 echo AI : %DIST_DIR%\HMZ_AI_Runtime_Windows_Py312.zip
 echo Python used: 3.12 x64 in .hmz_build_venv
 echo ============================================================

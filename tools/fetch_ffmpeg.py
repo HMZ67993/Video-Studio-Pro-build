@@ -1,0 +1,119 @@
+# -*- coding: utf-8 -*-
+"""Fetch and stage the FFmpeg runtime that ships inside the folder artefact.
+
+Why this build: FFmpeg's own licence depends on how it was configured. A build with --enable-gpl
+(which includes x264, x265 and most of the "essentials" builds people link to) is GPL, and a GPL
+binary cannot be redistributed inside a closed-source paid product. This script fetches a build that
+was configured WITHOUT --enable-gpl and WITHOUT --enable-nonfree, which makes it LGPL v3, and it is a
+*shared* build, so the code lives in DLLs that sit beside the executables and stay replaceable - the
+same property the Qt libraries rely on.
+
+The licence files in the downloaded archive were read, not assumed:
+  * the archive carries LICENSE.txt, which is the GNU Lesser General Public License version 3;
+  * it does NOT carry the GNU GPL version 3 text that the LGPL incorporates, so this repository
+    ships its own copy at LICENSES/GPL-3.0.txt and the installer copies both;
+  * the archive also contains ffplay.exe, which this application never uses. It is not shipped: an
+    unused binary is an unnecessary licence surface and unnecessary download weight.
+
+The archive is pinned by SHA-256 rather than by URL, because the upstream release is a rolling
+"latest" tag: the hash is the only thing that actually pins the bytes. A different build is refused
+rather than silently shipped.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import sys
+import zipfile
+from pathlib import Path
+
+DOWNLOAD_URL = ("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/"
+                "ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip")
+
+# Measured on 2026-12-19 from the archive above (ffmpeg n9.1, win64, lgpl, shared).
+SHA256 = "0d055d5df29077451fd6b255104115f4c806e52fdc8a66d25ecaf13ba7a9e771"
+
+# Only what the application actually runs. ffplay is deliberately absent.
+KEEP_BINARIES = ("ffmpeg.exe", "ffprobe.exe")
+KEEP_DLL_PREFIXES = ("avcodec-", "avdevice-", "avfilter-", "avformat-", "avutil-",
+                     "swresample-", "swscale-")
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def select_members(names) -> list:
+    """The files worth shipping, from an archive's name list."""
+    chosen = []
+    for name in names:
+        base = Path(name).name
+        lowered = base.lower()
+        if lowered in KEEP_BINARIES:
+            chosen.append(name)
+        elif lowered.endswith(".dll") and lowered.startswith(KEEP_DLL_PREFIXES):
+            chosen.append(name)
+        elif lowered == "license.txt":
+            chosen.append(name)
+    return sorted(chosen)
+
+
+def install(archive: Path, target: Path) -> list:
+    """Extract the runtime into `target`, flat, and return what was written."""
+    target.mkdir(parents=True, exist_ok=True)
+    written = []
+    with zipfile.ZipFile(archive) as bundle:
+        for member in select_members(bundle.namelist()):
+            data = bundle.read(member)
+            destination = target / Path(member).name
+            destination.write_bytes(data)
+            written.append(destination)
+    if not any(p.name.lower() == "ffmpeg.exe" for p in written):
+        raise SystemExit("archive does not contain ffmpeg.exe")
+    if not any(p.suffix.lower() == ".dll" for p in written):
+        raise SystemExit("archive contains no shared libraries; a static build cannot be shipped")
+    return written
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", default="dist/HMZVideoStudioPro/ffmpeg",
+                        help="where the runtime goes inside the artefact")
+    parser.add_argument("--archive", default="", help="use a local archive instead of downloading")
+    parser.add_argument("--allow-any-hash", action="store_true",
+                        help="skip the hash check (for inspecting a candidate build only)")
+    parser.add_argument("--list", action="store_true", help="list what would be extracted")
+    args = parser.parse_args(argv)
+
+    archive = Path(args.archive) if args.archive else Path("build/ffmpeg-runtime.zip")
+    if not args.archive:
+        import urllib.request
+
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        print(f"downloading {DOWNLOAD_URL}")
+        urllib.request.urlretrieve(DOWNLOAD_URL, archive)
+
+    digest = sha256_of(archive)
+    if not args.allow_any_hash and digest != SHA256:
+        raise SystemExit(f"refusing this archive: sha256 {digest} does not match the pinned {SHA256}")
+
+    if args.list:
+        with zipfile.ZipFile(archive) as bundle:
+            for member in select_members(bundle.namelist()):
+                print(member)
+        return 0
+
+    written = install(archive, Path(args.target))
+    total = sum(p.stat().st_size for p in written)
+    print(f"{len(written)} files, {total / 1e6:.1f} MB into {args.target}")
+    for path in written:
+        print(f"  {path.name:24s} {path.stat().st_size / 1e6:6.1f} MB")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

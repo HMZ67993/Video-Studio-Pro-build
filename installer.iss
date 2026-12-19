@@ -40,7 +40,7 @@ Name: "arabic"; MessagesFile: "compiler:Languages\Unofficial\Arabic.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "dist\HMZVideoStudioPro.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\HMZVideoStudioPro\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Licence material must travel with the shipped binary, not stay in the repository.
 Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSES\*"; DestDir: "{app}\LICENSES"; Flags: ignoreversion

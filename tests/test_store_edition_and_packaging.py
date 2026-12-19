@@ -158,10 +158,12 @@ class NoticesTests(unittest.TestCase):
         self.assertIn("LICENSES/LGPL-3.0.txt", text)
         self.assertIn("inside every distribution", text)
         self.assertIn("not bundled", text.lower(), "FFmpeg and the AI runtime must be described as not bundled")
-        # The replaceability claim the build does not support. If a later edit puts it back, fail here.
-        self.assertIn("not replaceable in place", text)
-        self.assertIn("checkPayloadCache", text)
-        self.assertNotIn("can replace the Qt DLLs", text)
+        # The claim has to match the artefact that ships. The release build is a folder, so the Qt
+        # libraries sit beside the EXE and are replaceable; the single-file build is not shipped and
+        # the notice says so.
+        self.assertIn("replaceable", text)
+        self.assertIn("--standalone", text)
+        self.assertIn("onefile", text)
 
     def test_the_about_dialog_opens_the_notices(self):
         tmp = tempfile.TemporaryDirectory()
@@ -184,6 +186,7 @@ class PackagingTests(unittest.TestCase):
     def test_the_msix_script_ships_the_notices(self):
         script = self._read("msix/build_msix.ps1")
         self.assertIn('"THIRD_PARTY_NOTICES.md"', script)
+        self.assertIn("Qt6*.dll", script, "the package must refuse a single-file build")
         self.assertIn('"LICENSES"', script)
         self.assertIn("Copy-Item $notices", script)
         self.assertIn("Copy-Item $licenceDir", script)
@@ -214,9 +217,20 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('Source: "THIRD_PARTY_NOTICES.md"', iss)
         self.assertIn('Source: "LICENSES\\*"', iss)
 
-    def test_the_build_keeps_the_unpacked_directory(self):
-        for rel in ("build.bat", ".github/workflows/build-windows.yml"):
-            self.assertIn("--onefile-cache-mode=cached", self._read(rel), rel)
+    def test_the_shipping_build_is_a_folder(self):
+        """The release artefact is a folder so the Qt DLLs stay replaceable beside the EXE."""
+        workflow = self._read(".github/workflows/build-windows.yml")
+        self.assertIn("--standalone", workflow)
+        self.assertNotIn("--onefile ", workflow, "the shipped build must not be the single-file one")
+        self.assertIn("HMZVideoStudioPro.dist", workflow)
+        self.assertIn("HMZVideoStudioPro_Windows_x64.zip", workflow)
+
+    def test_the_single_file_build_is_still_available_for_local_testing(self):
+        batch = self._read("build.bat")
+        self.assertIn("BUILD_KIND", batch)
+        self.assertIn("--standalone", batch)
+        self.assertIn("--onefile", batch)
+        self.assertIn("--onefile-cache-mode=cached", batch, "the onefile option keeps its cache flag")
 
     def test_ci_builds_on_every_push_to_main(self):
         workflow = self._read(".github/workflows/build-windows.yml")

@@ -1,0 +1,138 @@
+# -*- coding: utf-8 -*-
+"""The maths behind drawing a volume curve, kept out of the widget so it can be tested.
+
+A clip's volume automation is a list of Keyframe(time_offset, value) where the value is dB. The
+editor lets a person draw that list with a mouse, which means three operations that have to behave:
+add a point where the curve was clicked, move a point without letting it pass its neighbours, and
+delete a point. All three live here, so the widget only has to draw and to translate mouse positions.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import List, Optional, Sequence, Tuple
+
+# The range the editor draws in. The mix accepts anything, but a curve drawn outside this is not
+# something anyone means: below -60 dB is silence, above +12 dB clips the mix.
+MIN_DB = -60.0
+MAX_DB = 12.0
+MIN_GAP = 0.02          # seconds: two points closer than this cannot be told apart by a mouse
+
+
+@dataclass(frozen=True)
+class CurvePoint:
+    time: float
+    db: float
+
+
+def to_points(keyframes: Sequence[object]) -> List[CurvePoint]:
+    """Keyframes to drawable points, sorted, with duplicates in time collapsed."""
+    points: List[CurvePoint] = []
+    for kf in sorted(keyframes, key=lambda k: float(getattr(k, "time_offset", 0.0))):
+        points.append(CurvePoint(float(kf.time_offset), float(kf.value)))
+    out: List[CurvePoint] = []
+    for point in points:
+        if out and abs(point.time - out[-1].time) < 1e-6:
+            out[-1] = point
+        else:
+            out.append(point)
+    return out
+
+
+def clamp_db(value: float) -> float:
+    return max(MIN_DB, min(MAX_DB, float(value)))
+
+
+def sample(points: Sequence[CurvePoint], time: float, duration: float, base_db: float = 0.0) -> float:
+    """The curve's value at a time, using the same linear rule the mixer applies.
+
+    Before the first point and after the last, the nearest point's value holds - matching what the
+    mixer does, so the line drawn and the sound heard agree.
+    """
+    if not points:
+        return base_db
+    t = max(0.0, min(max(duration, 0.0), float(time)))
+    ordered = list(points)
+    if t <= ordered[0].time:
+        return ordered[0].db
+    if t >= ordered[-1].time:
+        return ordered[-1].db
+    for left, right in zip(ordered, ordered[1:]):
+        if left.time <= t <= right.time:
+            span = max(1e-6, right.time - left.time)
+            ratio = (t - left.time) / span
+            return left.db + (right.db - left.db) * ratio
+    return ordered[-1].db
+
+
+def add_point(points: Sequence[CurvePoint], time: float, db: float,
+              duration: float) -> List[CurvePoint]:
+    """Insert a point, refusing to place it on top of another one."""
+    t = max(0.0, min(max(duration, 0.0), float(time)))
+    value = clamp_db(db)
+    existing = to_points([_kf(p) for p in points])
+    if any(abs(p.time - t) < MIN_GAP for p in existing):
+        return existing
+    merged = sorted(list(existing) + [CurvePoint(t, value)], key=lambda p: p.time)
+    return merged
+
+
+def move_point(points: Sequence[CurvePoint], index: int, time: float, db: float,
+               duration: float) -> List[CurvePoint]:
+    """Move one point, kept between its neighbours so the curve cannot fold back on itself."""
+    existing = list(points)
+    if not (0 <= index < len(existing)):
+        return existing
+    lower = existing[index - 1].time + MIN_GAP if index > 0 else 0.0
+    upper = existing[index + 1].time - MIN_GAP if index < len(existing) - 1 else max(duration, 0.0)
+    if upper < lower:                     # neighbours closer than the minimum gap: keep the time
+        new_time = existing[index].time
+    else:
+        new_time = max(lower, min(upper, float(time)))
+    moved = CurvePoint(new_time, clamp_db(db))
+    return [moved if i == index else p for i, p in enumerate(existing)]
+
+
+def remove_point(points: Sequence[CurvePoint], index: int) -> List[CurvePoint]:
+    if 0 <= index < len(points):
+        return [p for i, p in enumerate(points) if i != index]
+    return list(points)
+
+
+def nearest_point(points: Sequence[CurvePoint], time: float, tolerance: float) -> Optional[int]:
+    """Index of the point within `tolerance` seconds of a time, or None."""
+    best: Optional[int] = None
+    best_gap = tolerance
+    for index, point in enumerate(points):
+        gap = abs(point.time - float(time))
+        if gap <= best_gap:
+            best = index
+            best_gap = gap
+    return best
+
+
+def db_to_fraction(db: float) -> float:
+    """Where a dB value sits between MIN_DB and MAX_DB, as 0..1 from the bottom."""
+    return max(0.0, min(1.0, (float(db) - MIN_DB) / (MAX_DB - MIN_DB)))
+
+
+def fraction_to_db(fraction: float) -> float:
+    return clamp_db(MIN_DB + max(0.0, min(1.0, float(fraction))) * (MAX_DB - MIN_DB))
+
+
+def _kf(point: CurvePoint):
+    from video_studio_core import Keyframe
+
+    return Keyframe(point.time, point.db)
+
+
+def to_keyframes(points: Sequence[CurvePoint]):
+    """Drawable points back to the Keyframe list the mixer reads."""
+    return [_kf(point) for point in sorted(points, key=lambda p: p.time)]
+
+
+def describe(points: Sequence[CurvePoint]) -> str:
+    """One short summary for the panel: how many points, and the range they cover."""
+    if not points:
+        return "no curve"
+    values = [p.db for p in points]
+    return f"{len(points)} points, {min(values):+.1f} to {max(values):+.1f} dB"

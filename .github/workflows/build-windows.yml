@@ -65,7 +65,7 @@ jobs:
           path: ~\AppData\Local\Nuitka
           key: nuitka-${{ runner.os }}-py312-${{ hashFiles('requirements.txt', 'requirements-ai.txt') }}
 
-      - name: Build single-file EXE (Nuitka)
+      - name: Build the folder artefact (Nuitka --standalone)
         shell: pwsh
         run: |
           # The EXE stays lean. Native AI wheels are shipped as a separate on-demand runtime ZIP.
@@ -76,8 +76,11 @@ jobs:
           # Embed the icon in the EXE (Explorer/taskbar) and ship it as an app resource
           # so the Qt window can load it at runtime via _resource_path("icon.ico").
           $icon = @("--windows-icon-from-ico=icon.ico", "--include-data-files=icon.ico=icon.ico")
+          # A folder, not a single file: the EXE with the Qt DLLs beside it, so the Qt libraries
+          # stay ordinary replaceable files. That is what the LGPL asks for and what the notice
+          # describes. The single-file build still exists (build.bat onefile) for local testing.
           python -m nuitka `
-            --onefile `
+            --standalone `
             --enable-plugin=pyside6 `
             --include-qt-plugins=sensible,multimedia `
             --windows-console-mode=disable `
@@ -88,8 +91,6 @@ jobs:
             --file-description="HMZ Video Studio Pro" `
             --file-version=${{ steps.ver.outputs.file_version }} `
             --product-version=${{ steps.ver.outputs.file_version }} `
-            --onefile-tempdir-spec="{CACHE_DIR}/HMZ-Bytes/VideoStudioPro/{VERSION}" `
-            --onefile-cache-mode=cached `
             --include-module=video_studio_guide_more `
             --include-module=video_studio_record `
             --include-module=video_studio_home `
@@ -111,7 +112,28 @@ jobs:
             video_studio.py
           if ($LASTEXITCODE -ne 0) { throw "Nuitka failed" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item build/HMZVideoStudioPro.exe dist/HMZVideoStudioPro.exe
+          if (-not (Test-Path "build/HMZVideoStudioPro.dist/HMZVideoStudioPro.exe")) {
+            throw "Nuitka produced no standalone folder"
+          }
+          if (-not (Get-ChildItem "build/HMZVideoStudioPro.dist" -Filter "Qt6*.dll")) {
+            throw "No Qt DLLs in the build output: the libraries must ship beside the EXE"
+          }
+          if (Test-Path dist/HMZVideoStudioPro) { Remove-Item dist/HMZVideoStudioPro -Recurse -Force }
+          Copy-Item build/HMZVideoStudioPro.dist dist/HMZVideoStudioPro -Recurse
+          Copy-Item THIRD_PARTY_NOTICES.md dist/HMZVideoStudioPro/THIRD_PARTY_NOTICES.md
+          Copy-Item LICENSES dist/HMZVideoStudioPro/LICENSES -Recurse
+          # FFmpeg ships as separate files in its own subfolder (LGPL shared build, libraries
+          # replaceable). fetch_ffmpeg.py pins the archive by SHA-256 and refuses any other build.
+          python tools/fetch_ffmpeg.py --target dist/HMZVideoStudioPro/ffmpeg
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg staging failed" }
+          if (-not (Test-Path "dist/HMZVideoStudioPro/ffmpeg/ffmpeg.exe")) {
+            throw "The folder artefact has no ffmpeg/ffmpeg.exe"
+          }
+          if (-not (Get-ChildItem "dist/HMZVideoStudioPro/ffmpeg" -Filter "avcodec-*.dll")) {
+            throw "No FFmpeg DLLs beside ffmpeg.exe: a shared LGPL build must keep them separate"
+          }
+          Compress-Archive -Path dist/HMZVideoStudioPro/* -DestinationPath dist/HMZVideoStudioPro_Windows_x64.zip -CompressionLevel Optimal
+          if (-not (Test-Path dist/HMZVideoStudioPro_Windows_x64.zip)) { throw "Folder ZIP was not created" }
 
       - name: Build optional AI runtime bundle
         shell: pwsh
@@ -141,7 +163,7 @@ jobs:
           New-Item -ItemType File -Force (Join-Path $aiTarget ".hmz_ai_runtime_ready") | Out-Null
           $out = Join-Path $PWD "build/selftest.txt"
           $selfTestArgs = @("--selftest", "--require-ai", "--selftest-out", $out)
-          $p = Start-Process -FilePath "dist/HMZVideoStudioPro.exe" -ArgumentList $selfTestArgs -Wait -PassThru
+          $p = Start-Process -FilePath "dist/HMZVideoStudioPro/HMZVideoStudioPro.exe" -ArgumentList $selfTestArgs -Wait -PassThru
           if (-not (Test-Path $out)) { throw "EXE produced no self-test result (failed to start?)" }
           Get-Content $out
           if (-not (Select-String -Path $out -Pattern "^RESULT PASS" -Quiet)) { throw "Self-test failed" }
@@ -156,21 +178,24 @@ jobs:
           # Structure-only package while the Store identity is unset; the script prints
           # "STORE-READY: NO" and still produces a valid MSIX so the pipeline is proven.
           $v = python tools/print_version.py --four
-          pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro.exe -Version $v -AllowPlaceholder
+          pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version $v -AllowPlaceholder
           if (-not (Test-Path dist/HMZVideoStudioPro_*_x64.msix)) { throw "MSIX was not produced" }
 
       - name: SHA-256
         shell: pwsh
         run: |
-          $h = (Get-FileHash dist/HMZVideoStudioPro.exe -Algorithm SHA256).Hash.ToLower()
+          $h = (Get-FileHash dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Algorithm SHA256).Hash.ToLower()
           "$h  HMZVideoStudioPro.exe" | Out-File -Encoding ascii dist/SHA256.txt
+          $z = (Get-FileHash dist/HMZVideoStudioPro_Windows_x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$z  HMZVideoStudioPro_Windows_x64.zip" | Out-File -Encoding ascii dist/HMZVideoStudioPro_Windows_x64.sha256
           Get-Content dist/SHA256.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: HMZVideoStudioPro-${{ steps.ver.outputs.version }}-windows
           path: |
-            dist/HMZVideoStudioPro.exe
+            dist/HMZVideoStudioPro_Windows_x64.zip
+            dist/HMZVideoStudioPro_Windows_x64.sha256
             dist/HMZVideoStudioPro_*_x64.msix
             dist/HMZVideoStudioPro_MSIX.sha256
             dist/HMZ_AI_Runtime_Windows_Py312.zip
@@ -185,7 +210,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/HMZVideoStudioPro.exe
+            dist/HMZVideoStudioPro_Windows_x64.zip
+            dist/HMZVideoStudioPro_Windows_x64.sha256
             dist/HMZ_AI_Runtime_Windows_Py312.zip
             dist/HMZ_AI_Runtime_Windows_Py312.sha256
             dist/SHA256.txt

@@ -22,29 +22,22 @@ payload, in the installer, and next to the portable build, as well as inside the
 - Component: PySide6 6.12.1 (Qt for Python) and the Qt 6 libraries it ships.
 - Licence: LGPL v3, with a GPL v3 option and a commercial option from The Qt Company.
 - How this application uses it: **LGPL v3, unmodified.** No Qt or PySide6 source is changed here.
-- Where the libraries are in the shipped artefact: the Windows build is a Nuitka one-file
-  executable, built with `--onefile-tempdir-spec="{CACHE_DIR}/HMZ-Bytes/VideoStudioPro/{VERSION}"`
-  and `--onefile-cache-mode=cached`. On first launch it unpacks its payload to
-  `%LOCALAPPDATA%\HMZ-Bytes\VideoStudioPro\<version>\` and **keeps it there**; later launches
-  reuse those files instead of unpacking again. The Qt and PySide6 DLLs are inside the executable
-  and appear as ordinary files in that folder after the first launch. In the MSIX the same
-  executable is installed under `WindowsApps`.
-- **They are not replaceable in place, and this notice does not claim they are.** Before reusing
-  the unpacked folder the Nuitka one-file launcher compares every file against the payload it
-  carries, by size and by timestamp, and unpacks the whole payload again if any of them differs
-  (Nuitka, `nuitka/build/static_src/OnefileBootstrap.c`, `checkPayloadCache`). A Qt DLL replaced in
-  that folder is therefore restored from the executable on the next launch. Inside the MSIX the
-  install folder is not writable by the user either.
-- So the bundled Qt libraries are not a "suitable shared library mechanism" in the LGPL's sense:
-  the program does not run against a modified copy of the library, because the launcher puts the
-  original back. HMZ-Bytes has not yet chosen the route it will take for this - either shipping a
-  directory build whose DLLs stay where the user can replace them, or the LGPL's relinking
-  alternative - and this paragraph will be replaced when it does. It is written out here rather
-  than left implied, because the earlier wording of this notice claimed replaceability the build
-  does not provide.
-- What does travel with every copy: the LGPL v3 text in `LICENSES/LGPL-3.0.txt` and the GPL v3 text
-  it incorporates in `LICENSES/GPL-3.0.txt`, both inside the MSIX package, inside the installer,
-  beside the portable build, and inside the application itself (About, "Third-party notices").
+- Where the libraries are in the shipped artefact: the release and Store artefact is a **folder**,
+  built with Nuitka `--standalone`. It contains `HMZVideoStudioPro.exe` with the Qt and PySide6
+  DLLs beside it in the same folder, together with this notice and the licence texts in
+  `LICENSES/`. Nothing is packed into the executable, and nothing is unpacked at launch.
+- **The libraries are replaceable.** A user who wants to run the application against a different
+  build of Qt can replace the `Qt6*.dll` files in that folder with their own build of the same major
+  version and start the application; the program loads the DLLs from its own folder and does not
+  restore or verify them. In the MSIX the same folder is installed under `WindowsApps`, which an
+  administrator can modify; in the installer and the portable ZIP it is an ordinary folder.
+- A single-file build still exists (`build.bat onefile`) for the author's own testing. It is not the
+  artefact that is sold or submitted to the Store, and this notice does not apply to it: inside a
+  Nuitka one-file executable the Qt libraries are sealed in the binary, and the launcher restores
+  them if they are changed.
+- What travels with every copy: the LGPL v3 text in `LICENSES/LGPL-3.0.txt` and the GPL v3 text it
+  incorporates in `LICENSES/GPL-3.0.txt`, both inside the folder, inside the MSIX package, inside
+  the installer, and inside the application itself (About, "Third-party notices").
 - Upstream: https://www.qt.io/qt-licensing and https://www.gnu.org/licenses/lgpl-3.0.html
 
 For the record: this project previously used PyQt6, which is GPL v3 or a paid commercial licence
@@ -53,11 +46,24 @@ branch, so the binding was moved to PySide6 and PyQt6 is no longer a dependency.
 
 ## FFmpeg
 
-Not bundled, and not installed by the application. FFmpeg is a separate program: the user either
-points the app at an `ffmpeg.exe` they already have or asks the app to download one, and the app
-then runs it as an external process. FFmpeg builds from gyan.dev are GPL, so keeping it outside the
-package is what keeps this product's own licence position clean. Without it the app still edits and
-exports video; audio mixing and audio preview are what need it.
+- Bundled: the folder artefact contains `ffmpeg/ffmpeg.exe`, `ffmpeg/ffprobe.exe` and the shared
+  libraries they load (`avcodec-63`, `avformat-63`, `avfilter-12`, `avutil-61`, `avdevice-63`,
+  `swresample-7`, `swscale-10`), plus the build's own `LICENSE.txt`.
+- Which build, and why it can be shipped: an FFmpeg configured with `--enable-gpl` (most "essentials"
+  builds) is GPL, and a GPL binary cannot go inside a closed-source paid product. The bundled build
+  was configured without `--enable-gpl` and without `--enable-nonfree`, which makes it **LGPL v3**,
+  and it is a *shared* build: the code lives in DLLs beside the executables, so the libraries stay
+  replaceable by the user in the same way the Qt DLLs do.
+- Licence texts: the archive's `LICENSE.txt` is the GNU Lesser General Public License version 3 and
+  ships at `ffmpeg/LICENSE.txt`. The archive does **not** contain the GNU GPL version 3 text that the
+  LGPL incorporates, so this product ships its own copy at `LICENSES/GPL-3.0.txt`, together with
+  `LICENSES/FFMPEG-LGPL-3.0.txt`.
+- What is not shipped: `ffplay.exe` is in the archive and is not used by this application, so it is
+  not included. An unused binary is an unnecessary licence surface.
+- The exact bytes are pinned by SHA-256 in `tools/fetch_ffmpeg.py`; a build whose hash differs is
+  refused rather than shipped.
+- The portable single-file build (`build.bat onefile`) does not bundle FFmpeg; it still offers to
+  download it, as before.
 
 ## AI runtime (optional)
 

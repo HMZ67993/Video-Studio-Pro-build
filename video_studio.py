@@ -75,7 +75,7 @@ except Exception:
 MAX_CRASH_LOG_BYTES = 200 * 1024  # ~200 KB
 
 try:
-    from PySide6.QtCore import QByteArray, QPointF, QRectF, Qt, QThread, QTimer, Signal
+    from PySide6.QtCore import QByteArray, QPoint, QPointF, QRectF, Qt, QThread, QTimer, Signal
     from PySide6.QtGui import (
         QColor,
         QGuiApplication,
@@ -139,6 +139,7 @@ STICKER_MIME = "application/x-hmz-sticker"
 
 
 from video_studio_channel import STORE, install_channel, updates_managed_externally
+import video_studio_audiocurve as audiocurve
 from video_studio_audio_templates import (
     TEMPLATES as audio_templates,
     apply_template as audio_template_apply,
@@ -1351,6 +1352,176 @@ if HAS_QT:
                 if index < len(self.checks) and self.checks[index].isChecked():
                     out.setdefault(field, []).append(suggestion)
             return out
+
+    class AudioCurveWidget(QWidget):
+        """Draw the volume curve over the clip's waveform.
+
+        A trackpad is the input, so the hit radius is generous, a drag never needs a second click,
+        and the curve is drawn thick enough to see against the waveform behind it.
+        """
+
+        changed = Signal()
+
+        def __init__(self, clip: Any, parent: Optional[QWidget] = None):
+            super().__init__(parent)
+            self.clip = clip
+            self.setObjectName("AudioCurveWidget")
+            self.setMinimumHeight(160)
+            self.setMouseTracking(True)
+            self.duration = max(0.1, float(getattr(clip, "duration", 1.0)))
+            self.points = audiocurve.to_points((getattr(clip, "keyframes", {}) or {}).get("volume_db", []))
+            self._drag = -1
+            self._hit_radius = 9
+
+        # ---- geometry ---------------------------------------------------------------
+        def _x_for(self, time: float) -> float:
+            return 6.0 + (self.width() - 12.0) * max(0.0, min(1.0, time / self.duration))
+
+        def _time_for(self, x: float) -> float:
+            span = max(1.0, self.width() - 12.0)
+            return max(0.0, min(self.duration, (x - 6.0) / span * self.duration))
+
+        def _y_for(self, db: float) -> float:
+            return self.height() - 8.0 - (self.height() - 16.0) * audiocurve.db_to_fraction(db)
+
+        def _db_for(self, y: float) -> float:
+            span = max(1.0, self.height() - 16.0)
+            return audiocurve.fraction_to_db((self.height() - 8.0 - y) / span)
+
+        # ---- painting ---------------------------------------------------------------
+        def paintEvent(self, _event) -> None:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            palette = self.palette()
+            painter.fillRect(self.rect(), palette.base())
+            for db, _label in ((0.0, "0"), (-6.0, "-6"), (-12.0, "-12"), (-24.0, "-24"), (-48.0, "-48")):
+                y = self._y_for(db)
+                painter.setPen(QPen(palette.mid().color(), 1, Qt.PenStyle.DotLine))
+                painter.drawLine(int(self._x_for(0.0)), int(y), int(self._x_for(self.duration)), int(y))
+                painter.setPen(palette.text().color())
+                painter.drawText(2, int(y) - 2, _label)
+
+            peaks = list(getattr(self.clip, "waveform_peaks", []) or [])
+            if peaks:
+                painter.setPen(QPen(palette.mid().color(), 1))
+                mid = self.height() / 2.0
+                step = max(1, len(peaks) // max(1, self.width()))
+                for index in range(0, len(peaks), step):
+                    x = self._x_for(self.duration * index / max(1, len(peaks)))
+                    amplitude = abs(float(peaks[index])) * (self.height() * 0.42)
+                    painter.drawLine(int(x), int(mid - amplitude), int(x), int(mid + amplitude))
+
+            painter.setPen(QPen(palette.highlight().color(), 3))
+            if not self.points:
+                painter.drawLine(int(self._x_for(0.0)), int(self._y_for(0.0)),
+                                 int(self._x_for(self.duration)), int(self._y_for(0.0)))
+            else:
+                path = QPainterPath()
+                path.moveTo(self._x_for(0.0), self._y_for(self.points[0].db))
+                path.lineTo(self._x_for(self.points[0].time), self._y_for(self.points[0].db))
+                for point in self.points[1:]:
+                    path.lineTo(self._x_for(point.time), self._y_for(point.db))
+                path.lineTo(self._x_for(self.duration), self._y_for(self.points[-1].db))
+                painter.drawPath(path)
+
+            painter.setBrush(palette.highlight())
+            for point in self.points:
+                painter.drawEllipse(QPoint(int(self._x_for(point.time)), int(self._y_for(point.db))),
+                                    self._hit_radius // 2, self._hit_radius // 2)
+
+        # ---- editing ----------------------------------------------------------------
+        def mousePressEvent(self, event) -> None:
+            if event.button() != Qt.MouseButton.LeftButton:
+                return
+            position = event.position()
+            index = audiocurve.nearest_point(self.points, self._time_for(position.x()),
+                                             self.duration * self._hit_radius / max(1.0, self.width() - 12.0))
+            if index is not None:
+                if event.type() == event.Type.MouseButtonDblClick:
+                    self.points = audiocurve.remove_point(self.points, index)
+                    self._commit()
+                    return
+                self._drag = index
+                return
+            self.points = audiocurve.add_point(self.points, self._time_for(position.x()),
+                                               self._db_for(position.y()), self.duration)
+            self._commit()
+            self._drag = audiocurve.nearest_point(self.points, self._time_for(position.x()),
+                                                  self.duration * 0.02)
+
+        def mouseMoveEvent(self, event) -> None:
+            if self._drag < 0:
+                return
+            position = event.position()
+            self.points = audiocurve.move_point(self.points, self._drag, self._time_for(position.x()),
+                                                self._db_for(position.y()), self.duration)
+            self._commit()
+
+        def mouseReleaseEvent(self, _event) -> None:
+            self._drag = -1
+
+        def mouseDoubleClickEvent(self, event) -> None:
+            self.mousePressEvent(event)
+
+        def _commit(self) -> None:
+            self.update()
+            self.changed.emit()
+
+        def apply_to_clip(self) -> None:
+            keyframes = getattr(self.clip, "keyframes", None)
+            if keyframes is None:
+                return
+            if self.points:
+                keyframes["volume_db"] = audiocurve.to_keyframes(self.points)
+            else:
+                keyframes.pop("volume_db", None)
+
+    class AudioCurveDialog(QDialog):
+        """The curve editor, applied to the selected clip as one undo step."""
+
+        def __init__(self, controller: StudioAppController, clip: Any, parent: Optional[QWidget] = None):
+            super().__init__(parent)
+            self.controller = controller
+            self.clip = clip
+            lang = controller.lang
+            self.setWindowTitle(tr("audio_curve_title", lang))
+            self.resize(720, 320)
+            layout = QVBoxLayout(self)
+            self.lbl = QLabel("")
+            layout.addWidget(self.lbl)
+            self.widget = AudioCurveWidget(clip, self)
+            self.widget.changed.connect(self._on_changed)
+            layout.addWidget(self.widget, 1)
+            hint = QLabel(tr("audio_curve_hint", lang))
+            hint.setWordWrap(True)
+            layout.addWidget(hint)
+            buttons = QHBoxLayout()
+            btn_clear = QPushButton(tr("audio_curve_clear", lang))
+            btn_clear.clicked.connect(self._clear)
+            buttons.addWidget(btn_clear)
+            buttons.addStretch(1)
+            btn_cancel = QPushButton(tr("btn_cancel", lang))
+            btn_cancel.clicked.connect(self.reject)
+            btn_ok = QPushButton(tr("audio_curve_apply", lang))
+            btn_ok.setObjectName("ApplyAudioCurve")
+            btn_ok.clicked.connect(self.accept)
+            buttons.addWidget(btn_cancel)
+            buttons.addWidget(btn_ok)
+            layout.addLayout(buttons)
+            self._on_changed()
+
+        def _on_changed(self) -> None:
+            self.lbl.setText(audiocurve.describe(self.widget.points))
+
+        def _clear(self) -> None:
+            self.widget.points = []
+            self.widget.update()
+            self._on_changed()
+
+        def accept(self) -> None:
+            self.controller.project.push_undo_snapshot()
+            self.widget.apply_to_clip()
+            super().accept()
 
     class AudioTemplatesDialog(QDialog):
         """Apply a mix recipe to the clips already on the timeline.
@@ -2696,6 +2867,19 @@ if HAS_QT:
         def _set_accent(self, key: str) -> None:
             self.controller.set_theme_and_accent(str(self.controller.settings.data.get("theme", "dark")), key)
             self.apply_language_and_theme()
+
+        def open_audio_curve(self, clip_id: str = "") -> None:
+            clip = None
+            target = clip_id or self.controller.selected_clip_id or ""
+            for track in self.controller.project.tracks:
+                for candidate in track.clips:
+                    if candidate.id == target:
+                        clip = candidate
+                        break
+            if clip is None:
+                return
+            if AudioCurveDialog(self.controller, clip, self).exec() == QDialog.DialogCode.Accepted:
+                self.refresh_all()
 
         def _open_audio_templates(self) -> None:
             AudioTemplatesDialog(self.controller, self).exec()

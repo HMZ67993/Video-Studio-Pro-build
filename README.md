@@ -20,7 +20,7 @@
 
 ## 2. متطلبات التشغيل
 
-Windows 10/11 (64-bit). للتطوير: Python 3.12 (3.10–3.12 موصى بها). **FFmpeg غير مضمَّن في البرنامج** (لا نوزّعه): يُنبَّه المستخدم عند أول تشغيل إن لم يوجد ويُعرض عليه «تثبيت الآن» (تنزيل من gyan.dev مع التحقق من SHA-256 إلى `%APPDATA%\HMZVideoStudioPro\ffmpeg`)، ويُسأل مجدداً عند تصدير ملف فيه صوت، وإلا يُصدَّر الفيديو بلا صوت مع إبلاغه. FFmpeg مطلوب لدمج الصوت ومعاينته وتصدير WAV وأدوات الإيقاع والضوضاء والترجمة وإنشاء Proxy.
+Windows 10/11 (64-bit). للتطوير: Python 3.12 (3.10–3.12 موصى بها). **FFmpeg مضمَّن في المجلد الذي يُوزَّع**: `ffmpeg\` بجانب EXE وفيه `ffmpeg.exe` و`ffprobe.exe` ومكتباته DLL من بناء **LGPL v3 مشترك** (بدون `--enable-gpl`، وإلا لما جاز توزيعه داخل منتج مغلق)، ومعه `LICENSE.txt` للبناء و`LICENSES\GPL-3.0.txt` و`LICENSES\FFMPEG-LGPL-3.0.txt`. البحث عن FFmpeg يبدأ بمسار المستخدم إن اختاره، ثم `%APPDATA%\HMZVideoStudioPro\ffmpeg`، ثم `ffmpeg\` بجانب EXE، ثم PATH. في بناء الملف الواحد (`build.bat onefile`) لا يُضمَّن FFmpeg، فيُنبَّه المستخدم عند أول تشغيل إن لم يوجد ويُعرض عليه «تثبيت الآن» (تنزيل من gyan.dev مع التحقق من SHA-256 إلى `%APPDATA%\HMZVideoStudioPro\ffmpeg`)، ويُسأل مجدداً عند تصدير ملف فيه صوت، وإلا يُصدَّر الفيديو بلا صوت مع إبلاغه. FFmpeg مطلوب لدمج الصوت ومعاينته وتصدير WAV وأدوات الإيقاع والضوضاء والترجمة وإنشاء Proxy.
 
 ## 3. تشغيل نسخة التطوير
 
@@ -121,7 +121,7 @@ build.bat
 
 **على GitHub (بدون جهاز Windows):** ارفع المشروع إلى مستودعك، ثم Actions ← **Build Windows EXE** ← Run workflow، أو ادفع إلى `main` (كل دفعة تُبنى)، أو ادفع وسماً `v1.1.0`. ينتج Artifact يحتوي EXE الخفيف وحزمة AI الاختيارية وملفات SHA-256. تُنشر حزمة AI أيضاً في Release ثابت `ai-runtime`. اجعل المستودع عاماً إذا أردت أن يتمكن التطبيق من تنزيل الحزمة تلقائياً دون تسجيل دخول. لا يحتاج البناء أسراراً.
 
-> ملاحظات: أول EXE يستخرج نفسه إلى `%LOCALAPPDATA%\HMZ-Bytes\VideoStudioPro\<الإصدار>` ويبقى هناك (`--onefile-cache-mode=cached`، أسرع في التشغيلات التالية، ومكتبات Qt تبقى ملفات عادية قابلة للاستبدال). قد ينبّه مضاد الفيروسات على ملفات onefile غير الموقّعة — وقّع الملف.
+> ملاحظات: **المنتج الذي يُوزَّع هو مجلد** (`--standalone`): `dist\HMZVideoStudioPro\` ويحتوي `HMZVideoStudioPro.exe` ومعه ملفات Qt وPySide6 بصيغة DLL في نفس المجلد، إضافة إلى `THIRD_PARTY_NOTICES.md` و`LICENSES\` و`ffmpeg\` (نحو 162 ميغابايت من بناء FFmpeg المشترك). هذا هو ما يبقيه متوافقًا مع LGPL: المكتبات، Qt وFFmpeg، ملفات عادية يمكن للمستخدم استبدالها. `tools\fetch_ffmpeg.py` هو ما يجلب هذا البناء ويثبّت SHA-256 الخاص به، ويرفض أي أرشيف آخر؛ و`build.bat` وGitHub Actions كلاهما يستدعيه. البناء بملف واحد ما زال متاحًا للتجربة المحلية فقط: `build.bat onefile`، وهو يُخرج EXE يستخرج نفسه إلى `%LOCALAPPDATA%\HMZ-Bytes\VideoStudioPro\<الإصدار>`، وفيه تُحزَم مكتبات Qt داخل الملف ولا تُستبدل. قد ينبّه مضاد الفيروسات على ملفات onefile غير الموقّعة — وقّع الملف.
 
 ## 12. التوقيع الرقمي وIntegrity Manifest
 
@@ -142,7 +142,7 @@ build.bat
 بناء الحزمة:
 
 ```powershell
-pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro.exe -Version 1.1.0.0
+pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version 1.1.0.0
 ```
 
 - الأصول تُولَّد بـ`python msix/make_assets.py` (من `icon.ico`) إن لم تكن موجودة.

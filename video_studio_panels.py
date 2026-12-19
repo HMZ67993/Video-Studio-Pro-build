@@ -1514,7 +1514,17 @@ class InspectorPanel(QTabWidget):
         self._pair(f, "sh_vol", self.sp_vol, "sh_pitch", self.sp_pitch)
         self._pair(f, "sh_fin", self.sp_fin, "sh_fout", self.sp_fout)
         f.addRow(self._label("lbl_eq_preset"), self.cmb_eq)
+        btn_curve = QPushButton(tr("btn_audio_curve", self.c.lang))
+        btn_curve.setObjectName("AudioCurveButton")
+        btn_curve.clicked.connect(self._edit_audio_curve)
+        self._i18n.append((btn_curve, "btn_audio_curve", "setText"))
+        f.addRow(btn_curve)
         f.addRow(self._button("btn_detach_audio", self._detach))
+
+    def _edit_audio_curve(self) -> None:
+        clip_id = getattr(self.c, "selected_clip_id", "") or ""
+        if clip_id:
+            self.host.open_audio_curve(clip_id)
 
     def _set_auto_ducking(self, enabled: bool) -> None:
         if self._loading:

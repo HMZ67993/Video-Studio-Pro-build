@@ -13,7 +13,7 @@
 #   -PublisherDisplayName
 #   -DisplayName
 param(
-  [string]$Exe = "dist/HMZVideoStudioPro.exe",
+  [string]$Exe = "dist/HMZVideoStudioPro/HMZVideoStudioPro.exe",
   [string]$Version = "",   # empty = take it from APP_VERSION in video_studio.py
   [string]$IdentityName = $env:MSIX_IDENTITY_NAME,
   [string]$Publisher = $env:MSIX_PUBLISHER,
@@ -65,7 +65,16 @@ if (-not $storeReady -and -not $AllowPlaceholder) {
 $layout = Join-Path $OutDir "msix_layout"
 if (Test-Path $layout) { Remove-Item $layout -Recurse -Force }
 New-Item -ItemType Directory -Force $layout | Out-Null
-Copy-Item $Exe (Join-Path $layout "HMZVideoStudioPro.exe")
+# The shipping artefact is a folder: the EXE with the Qt DLLs beside it. The whole folder goes into
+# the package, not just the executable, because those DLLs are what keeps the Qt libraries ordinary
+# replaceable files rather than something sealed inside one binary.
+$exeDir = Split-Path -Parent $Exe
+if (-not (Test-Path $Exe)) { throw "EXE not found at $Exe. Build the folder build first (build.bat)." }
+if ((Get-ChildItem $exeDir -Filter "Qt6*.dll" -ErrorAction SilentlyContinue).Count -eq 0) {
+  throw ("No Qt DLLs beside $Exe. This looks like a single-file build; the Store package must be the " +
+         "folder build so the Qt libraries stay replaceable. Run build.bat with no arguments.")
+}
+Copy-Item (Join-Path $exeDir "*") $layout -Recurse -Force
 Copy-Item $assets (Join-Path $layout "Assets") -Recurse
 # Licence material has to be inside the shipped artefact, not only in the repository: the LGPL
 # requires the licence text to travel with the binary, and the same package is what a reviewer sees.

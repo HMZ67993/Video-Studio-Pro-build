@@ -52,7 +52,12 @@ def find_ffmpeg(data_dir: Path, configured: str = "") -> Optional[str]:
     exe = "ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg"
     candidates.append(app_ffmpeg_dir(data_dir) / exe)
     try:
-        candidates.append(Path(os.path.abspath(sys.argv[0])).parent / exe)
+        here = Path(os.path.abspath(sys.argv[0])).parent
+        # The folder artefact ships FFmpeg beside the EXE, in its own subfolder, so a buyer never has
+        # to download anything to get audio. This is checked before the PATH fallback and after the
+        # user's own choice, so a deliberate setting still wins.
+        candidates.append(here / "ffmpeg" / exe)
+        candidates.append(here / exe)
     except Exception:
         pass
     for c in candidates:
