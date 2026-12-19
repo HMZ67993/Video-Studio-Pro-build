@@ -31,7 +31,7 @@ import weakref
 import urllib.parse
 import webbrowser
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from video_studio_core import (
     probe_media_duration,
@@ -3867,6 +3867,51 @@ if HAS_QT:
             super().closeEvent(event)
 
 
+def multimedia_plugin_candidates() -> List[Path]:
+    """Every place a Qt multimedia plugin can live in a deployed folder build.
+
+    QLibraryInfo answers with the path compiled into Qt. A Nuitka folder build deploys the plugins
+    beside the PySide6 package under a name of its own (PySide6/qt-plugins in the build that first
+    reached this check), so asking QLibraryInfo alone reported a healthy package as broken.
+    """
+    roots: List[Path] = []
+    try:
+        from PySide6.QtCore import QCoreApplication, QLibraryInfo
+
+        for entry in QCoreApplication.libraryPaths():
+            roots.append(Path(str(entry)))
+        roots.append(Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath)))
+    except Exception:
+        pass
+    here = Path(sys.executable).resolve().parent
+    for base in (here, here / "PySide6"):
+        # The shapes seen in the wild: PySide6/Qt/plugins in a wheel install, PySide6/qt-plugins in
+        # a Nuitka folder build, plugins/ beside the executable in some layouts.
+        roots.append(base / "Qt" / "plugins")
+        roots.append(base / "qt-plugins")
+        roots.append(base / "plugins")
+    return roots
+
+
+def find_multimedia_plugin_dir(roots: List[Path]) -> Tuple[Optional[Path], List[Path]]:
+    """The first root that actually holds multimedia plugin files, and those files."""
+    seen = set()
+    for root in roots:
+        try:
+            candidate = Path(root) / "multimedia"
+        except (TypeError, ValueError):
+            continue
+        key = str(candidate).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if candidate.is_dir():
+            files = sorted(p for p in candidate.iterdir() if p.is_file())
+            if files:
+                return candidate, files
+    return None, []
+
+
 def selftest_multimedia(lines: List[str], plugins_root: Optional[str] = None) -> None:
     """Prove the multimedia stack is really in the package.
 
@@ -3886,12 +3931,27 @@ def selftest_multimedia(lines: List[str], plugins_root: Optional[str] = None) ->
     # The import is only half the proof: QtMultimedia imports fine while the multimedia *plugin*
     # that actually decodes audio is missing, and then playback fails at the first Play click with
     # nothing in the build log. The plugin is a separate file in the package, so check for it.
-    root = plugins_root or QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath)
-    plugin_dir = Path(root) / "multimedia"
-    plugins = sorted(p.name for p in plugin_dir.glob("*") if p.is_file()) if plugin_dir.is_dir() else []
-    if not plugins:
-        raise RuntimeError(f"no multimedia plugin in the package ({plugin_dir} is missing or empty)")
-    lines.append("INFO multimedia: plugins " + ", ".join(plugins))
+    roots = [Path(plugins_root)] if plugins_root else multimedia_plugin_candidates()
+    plugin_dir, plugin_files = find_multimedia_plugin_dir(roots)
+    if plugin_dir is None:
+        looked = ", ".join(str(root) for root in roots)
+        raise RuntimeError(f"no multimedia plugin in the package (looked in: {looked})")
+    lines.append(f"INFO multimedia: plugins {len(plugin_files)} in {plugin_dir}")
+    # Present is not the same as loadable. A plugin whose dependencies were left behind sits in the
+    # folder and fails at the first Play click, so ask Qt to load one and record what it said.
+    from PySide6.QtCore import QPluginLoader
+
+    loaded: List[str] = []
+    failures: List[str] = []
+    for path in plugin_files:
+        loader = QPluginLoader(str(path))
+        if loader.load():
+            loaded.append(path.name)
+        else:
+            failures.append(f"{path.name}: {loader.errorString()}")
+    if not loaded:
+        raise RuntimeError("the multimedia plugin is in the package but Qt cannot load it: " + "; ".join(failures))
+    lines.append("INFO multimedia: loaded " + ", ".join(loaded))
 
     outs = QMediaDevices.audioOutputs()
     ins = QMediaDevices.audioInputs()

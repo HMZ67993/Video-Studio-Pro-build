@@ -288,6 +288,26 @@ class SelfTestMultimediaTests(unittest.TestCase):
         vs.selftest_multimedia(lines)
         self.assertTrue(any(ln.startswith("INFO multimedia: plugins ") for ln in lines), lines)
 
+    def test_the_plugin_is_found_wherever_the_build_put_it(self):
+        """A Nuitka folder build deploys it to PySide6/qt-plugins; QLibraryInfo points elsewhere."""
+        for layout in (("PySide6", "qt-plugins"), ("PySide6", "Qt", "plugins"), ("plugins",)):
+            with tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp).joinpath(*layout, "multimedia")
+                folder.mkdir(parents=True)
+                (folder / "ffmpegmediaplugin.dll").write_bytes(b"x")
+                # The candidate roots are the ones multimedia_plugin_candidates() produces for that
+                # shape: the folder itself is the plugin root, not the package root.
+                found, files = vs.find_multimedia_plugin_dir([Path(tmp).joinpath(*layout)])
+                self.assertEqual(found, folder, layout)
+                self.assertEqual([f.name for f in files], ["ffmpegmediaplugin.dll"], layout)
+
+    def test_a_layout_with_no_plugin_is_not_mistaken_for_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "PySide6" / "qt-plugins").mkdir(parents=True)
+            found, files = vs.find_multimedia_plugin_dir([Path(tmp)])
+            self.assertIsNone(found)
+            self.assertEqual(files, [])
+
     def test_a_machine_with_no_audio_device_is_only_a_warning(self):
         """The build runner has no sound card; that is not a fault in the package."""
         lines = []
