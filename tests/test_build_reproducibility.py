@@ -86,3 +86,18 @@ class VersionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StandaloneFolderTests(unittest.TestCase):
+    """Nuitka names its output folder after the script, not after --output-filename."""
+
+    def test_the_workflow_looks_for_the_folder_nuitka_actually_creates(self):
+        text = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+        self.assertNotIn("HMZVideoStudioPro.dist", text,
+                         "the folder is video_studio.dist; a hardcoded name made a finished build look failed")
+        self.assertIn("*.dist", text)
+
+    def test_build_bat_looks_for_the_folder_nuitka_actually_creates(self):
+        text = (ROOT / "build.bat").read_text(encoding="utf-8", errors="replace")
+        self.assertNotIn("%APP_NAME%.dist\\%APP_NAME%.exe", text)
+        self.assertIn("*.dist", text)

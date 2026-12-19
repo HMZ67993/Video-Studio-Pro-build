@@ -267,12 +267,21 @@ if /i "%BUILD_KIND%"=="onefile" (
     copy /y "%BUILD_DIR%\%APP_NAME%.exe" "%DIST_DIR%\%APP_NAME%.exe" >nul
     if errorlevel 1 goto :failed
 ) else (
-    if not exist "%BUILD_DIR%\%APP_NAME%.dist\%APP_NAME%.exe" (
-        echo [ERROR] Nuitka did not produce the expected standalone folder.
+    rem Nuitka names the folder after the script it compiled (video_studio.py -> video_studio.dist).
+    rem --output-filename only names the EXE inside it, so looking for the product name found nothing
+    rem on a build that had in fact succeeded. Take whatever .dist folder Nuitka produced.
+    set "STAGE_DIR="
+    for /d %%D in ("%BUILD_DIR%\*.dist") do set "STAGE_DIR=%%~fD"
+    if not defined STAGE_DIR (
+        echo [ERROR] Nuitka did not produce a standalone folder.
+        goto :failed
+    )
+    if not exist "%STAGE_DIR%\%APP_NAME%.exe" (
+        echo [ERROR] The standalone folder has no %APP_NAME%.exe.
         goto :failed
     )
     if exist "%DIST_DIR%\%APP_NAME%" rmdir /s /q "%DIST_DIR%\%APP_NAME%"
-    xcopy /e /i /y /q "%BUILD_DIR%\%APP_NAME%.dist" "%DIST_DIR%\%APP_NAME%" >nul
+    xcopy /e /i /y /q "%STAGE_DIR%" "%DIST_DIR%\%APP_NAME%" >nul
     if errorlevel 1 goto :failed
     rem The licence material ships inside the folder, beside the DLLs it refers to. It is required,
     rem not optional: a build that quietly skipped it produced an artefact with no notices at all.

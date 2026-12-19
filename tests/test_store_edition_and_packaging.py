@@ -227,7 +227,10 @@ class PackagingTests(unittest.TestCase):
         workflow = self._read(".github/workflows/build-windows.yml")
         self.assertIn("--standalone", workflow)
         self.assertNotIn("--onefile ", workflow, "the shipped build must not be the single-file one")
-        self.assertIn("HMZVideoStudioPro.dist", workflow)
+        # Nuitka names the folder after the script (video_studio.dist), so the build must find it by
+        # what it is, not by a name it does not have.
+        self.assertIn("*.dist", workflow)
+        self.assertNotIn("HMZVideoStudioPro.dist", workflow)
         self.assertIn("HMZVideoStudioPro_Windows_x64.zip", workflow)
 
     def test_the_single_file_build_is_still_available_for_local_testing(self):

@@ -137,19 +137,26 @@ jobs:
             video_studio.py
           if ($LASTEXITCODE -ne 0) { throw "Nuitka failed" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          if (-not (Test-Path "build/HMZVideoStudioPro.dist/HMZVideoStudioPro.exe")) {
-            throw "Nuitka produced no standalone folder"
+          # Nuitka names the folder after the script it compiled (video_studio.py -> video_studio.dist);
+          # --output-filename only names the EXE inside it. This used to be hardcoded to the product
+          # name, so a build that had succeeded looked failed: the folder existed under the script's
+          # name and the check looked for the product's.
+          $distDir = Get-ChildItem build -Filter "*.dist" -Directory | Select-Object -First 1
+          if (-not $distDir) { throw "Nuitka produced no standalone folder" }
+          Write-Host "standalone folder: $($distDir.FullName)"
+          if (-not (Test-Path (Join-Path $distDir.FullName "HMZVideoStudioPro.exe"))) {
+            throw "The standalone folder has no HMZVideoStudioPro.exe"
           }
           foreach ($dll in @("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Multimedia.dll")) {
-            if (-not (Test-Path "build/HMZVideoStudioPro.dist/$dll")) {
+            if (-not (Test-Path (Join-Path $distDir.FullName $dll))) {
               throw "$dll is missing: the Qt libraries must ship beside the EXE"
             }
           }
-          if (-not (Get-ChildItem "build/HMZVideoStudioPro.dist" -Filter "qwindows.dll" -Recurse)) {
+          if (-not (Get-ChildItem $distDir.FullName -Filter "qwindows.dll" -Recurse)) {
             throw "qwindows.dll (Qt platform plugin) is missing: the application could not open a window"
           }
           if (Test-Path dist/HMZVideoStudioPro) { Remove-Item dist/HMZVideoStudioPro -Recurse -Force }
-          Copy-Item build/HMZVideoStudioPro.dist dist/HMZVideoStudioPro -Recurse
+          Copy-Item $distDir.FullName dist/HMZVideoStudioPro -Recurse
           Copy-Item THIRD_PARTY_NOTICES.md dist/HMZVideoStudioPro/THIRD_PARTY_NOTICES.md
           Copy-Item LICENSES dist/HMZVideoStudioPro/LICENSES -Recurse
           Copy-Item EULA.md dist/HMZVideoStudioPro/EULA.md
