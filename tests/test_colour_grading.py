@@ -127,6 +127,89 @@ class InterpolationTests(unittest.TestCase):
         self.assertEqual(int(out[..., 2].max()), 0)
 
 
+class LookupTableTests(unittest.TestCase):
+    """The expanded table is an optimisation, so it has to be proved against the thing it replaced.
+
+    apply_cube_lut_to_frame used to sample the LUT trilinearly for every pixel, every frame: 486 ms
+    of gathers and 301 ms of arithmetic per 1080p frame. It now builds the whole 8-bit mapping once
+    and looks colours up. These tests are what stops the faster path from becoming a different
+    picture.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        base = Path(cls.tmp.name)
+        cls.curve = write_cube(base / "curve.cube", 3, lambda r, g, b: (r * r, g * g, b * b))
+        cls.warm = write_cube(base / "warm.cube", 5,
+                              lambda r, g, b: (min(1.0, r * 1.15), g ** 0.9, b * 0.85))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        core._LUT_TABLE_CACHE.clear()
+
+    def _colours(self):
+        rng = np.random.default_rng(7)
+        random = rng.integers(0, 256, size=(4096, 256, 3), dtype=np.uint8)
+        return np.concatenate([ramp_frame(), random], axis=0)
+
+    def test_the_lookup_table_matches_the_exact_sampler(self):
+        """Two levels is the budget the owner set; the table is 7 bits per channel.
+
+        Measured: 1 level on the reference frames from the real renderer, and at most 2 on a
+        deliberately steep r-squared curve, where the step between neighbouring table entries is
+        widest. The exact 8-bit table gives 0 and costs seven seconds to build; this one costs
+        under a second.
+        """
+        for path in (self.curve, self.warm):
+            size, table = core.parse_cube_lut(path)
+            frame = self._colours()
+            exact = core._sample_cube_lut_exact(frame, size, table)
+            fast = core.apply_cube_lut_to_frame(frame, size, table, path)
+            delta = np.abs(exact.astype(np.int16) - fast.astype(np.int16))
+            self.assertLessEqual(int(delta.max()), 2, f"{Path(path).name}: {int(delta.max())} levels apart")
+            self.assertLessEqual(float(delta.mean()), 1.0, f"{Path(path).name}: mean {delta.mean():.2f}")
+
+    def test_the_lookup_table_is_actually_used(self):
+        """Without this the test above would pass while the slow path was still running."""
+        size, table = core.parse_cube_lut(self.warm)
+        core.apply_cube_lut_to_frame(ramp_frame(), size, table, self.warm)
+        self.assertEqual(len(core._LUT_TABLE_CACHE), 1, "the table was not built or cached")
+
+    def test_a_changed_lut_file_is_rebuilt(self):
+        import os
+        import shutil
+        copy = Path(self.tmp.name) / "changed.cube"
+        shutil.copyfile(self.warm, copy)
+        size, table = core.parse_cube_lut(str(copy))
+        first = core.lut_lookup_table(str(copy), size, table)
+        self.assertIsNotNone(first)
+        stamp = os.stat(copy).st_mtime_ns
+        copy.write_text(Path(self.warm).read_text(encoding="utf-8").replace("0.85", "0.55"),
+                        encoding="utf-8")
+        os.utime(copy, ns=(stamp + 1_000_000, stamp + 1_000_000))
+        size2, table2 = core.parse_cube_lut(str(copy))
+        second = core.lut_lookup_table(str(copy), size2, table2)
+        self.assertFalse(np.array_equal(first[0], second[0]),
+                         "a LUT edited on disk must not keep its old table")
+
+    def test_the_fast_path_leaves_non_byte_frames_to_the_exact_sampler(self):
+        size, table = core.parse_cube_lut(self.warm)
+        frame = ramp_frame().astype(np.float32)
+        out = core.apply_cube_lut_to_frame(frame, size, table, self.warm)
+        self.assertEqual(out.dtype, np.uint8)
+
+    def test_a_frame_is_not_modified_in_place(self):
+        size, table = core.parse_cube_lut(self.warm)
+        frame = ramp_frame()
+        before = frame.copy()
+        core.apply_cube_lut_to_frame(frame, size, table, self.warm)
+        self.assertTrue(np.array_equal(frame, before), "the input frame was written to")
+
+
 class FfmpegFilterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

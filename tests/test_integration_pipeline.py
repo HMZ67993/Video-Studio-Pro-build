@@ -599,9 +599,9 @@ class AiRuntimeGroupTests(unittest.TestCase):
         import video_studio_ai_runtime as runtime
         if runtime._repository():
             self.skipTest("this build is configured with an AI repository; see the download test")
-        with self.assertRaises(RuntimeError) as caught:
+        with self.assertRaises(runtime.AIRuntimeUnavailable) as caught:
             runtime.install_runtime()
-        self.assertIn("not configured", str(caught.exception))
+        self.assertEqual(caught.exception.reason, "runtime_not_configured")
 
     @needs_ai
     def test_the_runtime_downloads_verifies_and_installs(self):

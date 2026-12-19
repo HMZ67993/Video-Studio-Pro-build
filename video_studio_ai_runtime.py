@@ -13,12 +13,39 @@ import os
 import shutil
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
 APP_NAME = "HMZVideoStudioPro"
+
+
+class AIRuntimeUnavailable(RuntimeError):
+    """A download failure with a reason the UI can translate, and the technical detail kept apart.
+
+    The panel shows `reason` through its i18n table and never shows `detail`; `detail` goes to
+    ai_runtime.log next to the runtime, where a support case can read it.
+    """
+
+    def __init__(self, reason: str, detail: str = ""):
+        super().__init__(detail or reason)
+        self.reason = reason
+        self.detail = detail
+
+
+def _log_failure(reason: str, detail: str) -> None:
+    """Append one line to the AI runtime log. Never raises: a log must not break an install."""
+    try:
+        root = runtime_dir().parent
+        root.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with (root / "ai_runtime.log").open("a", encoding="utf-8") as handle:
+            handle.write(f"{stamp}\t{reason}\t{detail}\n")
+    except Exception:
+        pass
 ASSET_NAME = "HMZ_AI_Runtime_Windows_Py312.zip"
 USER_AGENT = "HMZ-VideoStudio-Pro-AI-Runtime"
 _DLL_HANDLES = []
@@ -98,7 +125,7 @@ def extract_runtime_archive(archive: Path, staging: Path) -> Path:
             name = info.filename.replace("\\", "/")
             member = PurePosixPath(name)
             if member.is_absolute() or ".." in member.parts:
-                raise RuntimeError("Unsafe path in AI runtime package")
+                raise AIRuntimeUnavailable("runtime_package_unsafe", f"unsafe entry in package: {name}")
         zf.extractall(staging)
     entries = [entry for entry in staging.iterdir()]
     return entries[0] if len(entries) == 1 and entries[0].is_dir() else staging
@@ -135,14 +162,32 @@ def install_runtime(progress: Optional[Callable[[int], None]] = None,
         return runtime_dir()
     repo = _repository()
     if not repo or "/" not in repo or repo.startswith("http"):
-        raise RuntimeError("AI runtime release is not configured for this build")
+        _log_failure("runtime_not_configured", f"repository={repo!r}")
+        raise AIRuntimeUnavailable("runtime_not_configured", "no AI repository is configured for this build")
     api = f"https://api.github.com/repos/{repo}/releases/tags/ai-runtime"
     req = urllib.request.Request(api, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=30) as response:
-        release = json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            release = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            _log_failure("runtime_not_found", f"{api} -> HTTP 404 (no {ASSET_NAME} release at this tag)")
+            raise AIRuntimeUnavailable(
+                "runtime_not_found",
+                f"{api} returned 404: no release tagged ai-runtime in {repo}") from None
+        _log_failure("runtime_unreachable", f"{api} -> HTTP {exc.code}")
+        raise AIRuntimeUnavailable("runtime_unreachable", f"{api} returned HTTP {exc.code}") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        _log_failure("runtime_unreachable", f"{api} -> {type(exc).__name__}: {exc}")
+        raise AIRuntimeUnavailable("runtime_unreachable", f"{api}: {type(exc).__name__}: {exc}") from None
+    except ValueError as exc:            # a body that is not JSON: a captive portal, a proxy page
+        _log_failure("runtime_unreachable", f"{api} -> invalid JSON: {exc}")
+        raise AIRuntimeUnavailable("runtime_unreachable", f"{api}: invalid JSON") from None
     asset = next((a for a in release.get("assets", []) if a.get("name") == ASSET_NAME), None)
     if not asset:
-        raise RuntimeError("AI runtime package was not found in the latest release")
+        _log_failure("runtime_not_found", f"{api}: release exists but has no {ASSET_NAME}")
+        raise AIRuntimeUnavailable(
+            "runtime_not_found", f"release ai-runtime in {repo} has no asset named {ASSET_NAME}")
     url = str(asset.get("browser_download_url") or "")
     if not url.startswith("https://"):
         raise RuntimeError("Invalid AI runtime download URL")
@@ -159,7 +204,7 @@ def install_runtime(progress: Optional[Callable[[int], None]] = None,
         with urllib.request.urlopen(request, timeout=60) as response, archive.open("wb") as out:
             while True:
                 if cancel and cancel():
-                    raise RuntimeError("cancelled")
+                    raise AIRuntimeUnavailable("runtime_cancelled", "the download was cancelled")
                 chunk = response.read(1024 * 1024)
                 if not chunk:
                     break
@@ -180,13 +225,16 @@ def install_runtime(progress: Optional[Callable[[int], None]] = None,
         if digest.startswith("sha256:"):
             expected_hash = digest.split(":", 1)[1].lower()
         if not expected_hash:
-            raise RuntimeError("AI runtime checksum is missing; refusing an unverified package")
+            _log_failure("runtime_checksum_missing", f"{url} has no sha256 sidecar or digest")
+            raise AIRuntimeUnavailable("runtime_checksum_missing", f"no checksum published for {ASSET_NAME}")
         hasher = hashlib.sha256()
         with archive.open("rb") as downloaded:
             for block in iter(lambda: downloaded.read(1024 * 1024), b""):
                 hasher.update(block)
         if hasher.hexdigest().lower() != expected_hash:
-            raise RuntimeError("AI runtime package checksum mismatch")
+            _log_failure("runtime_checksum_mismatch", f"expected {expected_hash}, got {hasher.hexdigest()}")
+            raise AIRuntimeUnavailable("runtime_checksum_mismatch",
+                                       f"sha256 mismatch: expected {expected_hash}, got {hasher.hexdigest()}")
         staging.mkdir()
         source = extract_runtime_archive(archive, staging)
         marker = source / ".hmz_ai_runtime_ready"

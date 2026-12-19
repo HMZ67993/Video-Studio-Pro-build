@@ -35,6 +35,20 @@ Progress = Optional[Callable[[int], None]]
 Cancel = Optional[Callable[[], bool]]
 
 
+def _ensure_ai_runtime(progress=None, cancel=None) -> None:
+    """Install the optional AI runtime, turning its failure into the panel's reason codes.
+
+    The downloader knows why it failed (no package published, no connection, a checksum that does
+    not match) and keeps the technical detail for its log; the panel only shows the translated
+    reason, so the user never sees a raw HTTP error.
+    """
+    from video_studio_ai_runtime import AIRuntimeUnavailable, install_runtime
+    try:
+        install_runtime(progress, cancel)
+    except AIRuntimeUnavailable as exc:
+        raise AIError(exc.reason, exc.detail) from None
+
+
 class AIError(Exception):
     """Raised with a short machine-readable reason (``args[0]``) and an optional detail."""
 
@@ -751,8 +765,7 @@ class WhisperAutoCaptionsPlugin(BaseAIPlugin):
         return self.models_dir / f"whisper_{self.model_size}"
 
     def ensure_runtime(self, progress=None, cancel=None) -> None:
-        from video_studio_ai_runtime import install_runtime
-        install_runtime(progress, cancel)
+        _ensure_ai_runtime(progress, cancel)
 
     def dependency_error(self) -> str:
         try:
@@ -1017,8 +1030,7 @@ class AutoCutoutPlugin(BaseAIPlugin):
     )
 
     def ensure_runtime(self, progress=None, cancel=None) -> None:
-        from video_studio_ai_runtime import install_runtime
-        install_runtime(progress, cancel)
+        _ensure_ai_runtime(progress, cancel)
 
     def dependency_error(self) -> str:
         try:
