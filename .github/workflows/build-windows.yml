@@ -1,5 +1,6 @@
-# Builds the single-file Windows EXE with Nuitka on GitHub's Windows runner.
-# Trigger: every push to main, a tag like v1.1.0, or run manually from the Actions tab.
+# Builds the folder artefact with Nuitka on GitHub's Windows runner.
+# Trigger: every push to main, to the release branches, a tag like v1.1.0, or run manually from the
+# Actions tab.
 # Every push builds, because a commit that nobody built is a commit nobody can ship: one went out
 # that way and was only discovered when he asked for a build.
 # No secrets are needed. Code signing and the license keys are NOT part of CI (do those locally).
@@ -10,6 +11,7 @@ on:
   push:
     branches:
       - main
+      - "release/**"      # the branch we actually ship from: it was never built before this line
     tags:
       - "v*"
 

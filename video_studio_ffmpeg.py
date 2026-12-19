@@ -337,38 +337,66 @@ SPEED_CURVE_SEGMENTS = 16
 def _speed_curve_audio_graph(clip: Any, input_index: int, label: str, seeked: bool) -> str:
     """Audio that follows the picture's speed curve, as a labelled subgraph.
 
-    The picture reads each frame from `source_in + t * speed(t)`, so the audio has to be warped the
-    same way. FFmpeg's atempo is constant per instance, so the clip is cut into slices whose tempo
-    matches the curve over that slice and the slices are concatenated back together. With a constant
-    speed the caller never reaches this function, so an ordinary clip's chain is unchanged.
+    The picture reads each frame from `source_in + offset(t)`, where `offset` is the *integral* of the
+    speed curve, so the audio has to be warped the same way. FFmpeg's atempo is constant per instance,
+    so the clip is cut into slices whose tempo matches the curve over that slice and the slices are
+    concatenated back together.
+
+    Everything the constant-speed path does to a clip also happens here, in the same order: reverse
+    before the warp, then pitch, volume automation, fades, the equaliser preset and finally the delay
+    that places the clip in the mix. Leaving any of those out is how a curve clip used to start at
+    zero of the mix, lose its EQ and play a reversed clip forwards.
     """
-    from video_studio_core import evaluate_speed_curve
+    from video_studio_core import evaluate_speed_curve, speed_source_offset
 
     src_in = max(0.0, float(clip.source_in))
     dur = max(0.05, float(clip.duration))
     base = float(getattr(clip, "speed", 1.0) or 1.0)
     curve = str(getattr(clip, "speed_curve", "constant") or "constant")
     n = max(2, int(SPEED_CURVE_SEGMENTS))
-    pieces: List[str] = []
+    head: List[str] = []
     labels: List[str] = []
+    reverse = bool(getattr(clip, "reverse", False))
+
+    if reverse:
+        # The whole clip is reversed once, then sliced. Reversing each slice separately would
+        # reverse the slices' order as well as their content, which is not what a reversed clip is.
+        trim = (f"atrim=end={max(0.05, float(clip.source_out) - src_in):.4f}" if seeked
+                else f"atrim=start={src_in:.4f}:end={max(src_in + 0.05, float(clip.source_out)):.4f}")
+        head.append(f"[{input_index}:a]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
+                    f"{trim},asetpts=PTS-STARTPTS,areverse,asplit={n}" + "".join(f"[r{i}]" for i in range(n)))
+        source_prefix = lambda i: f"[r{i}]"      # noqa: E731 - the reversed stream is already trimmed
+    else:
+        source_prefix = lambda i: f"[{input_index}:a]"   # noqa: E731
+
+    pieces: List[str] = []
     for i in range(n):
         t0 = dur * i / n
         t1 = dur * (i + 1) / n
-        s0 = src_in + t0 * evaluate_speed_curve(curve, i / n, base)
-        s1 = src_in + t1 * evaluate_speed_curve(curve, (i + 1) / n, base)
+        s0 = speed_source_offset(clip, t0)
+        s1 = speed_source_offset(clip, t1)
         span = max(1e-3, s1 - s0)
         out_len = max(1e-3, t1 - t0)
-        start = s0 - src_in if seeked else s0
-        end = s1 - src_in if seeked else s1
-        seg = f"[{input_index}:a]aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
-        seg += f"atrim=start={start:.4f}:end={end:.4f},asetpts=PTS-STARTPTS,"
+        if reverse:
+            # In the reversed stream, a window [s0, s1] of the original sits at
+            # [total - s1, total - s0].
+            total = max(0.05, float(clip.source_out) - src_in)
+            start = max(0.0, total - s1)
+            end = max(start + 1e-3, total - s0)
+            seg = f"{source_prefix(i)}atrim=start={start:.4f}:end={end:.4f},asetpts=PTS-STARTPTS,"
+        else:
+            start = s0 if seeked else src_in + s0
+            end = s1 if seeked else src_in + s1
+            seg = (f"{source_prefix(i)}aformat=sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
+                   f"atrim=start={start:.4f}:end={end:.4f},asetpts=PTS-STARTPTS,")
         seg += ",".join(_atempo_chain(span / out_len))
         seg += f",atrim=end={out_len:.4f},asetpts=PTS-STARTPTS[s{i}]"
         pieces.append(seg)
         labels.append(f"[s{i}]")
+
     tail = _post_speed_chain(clip, dur)
     pieces.append("".join(labels) + f"concat=n={n}:v=0:a=1" + tail + f"[{label}]")
-    return ";".join(pieces)
+    return ";".join(head + pieces)
 
 
 def _post_speed_chain(clip: Any, dur: float) -> str:
@@ -397,6 +425,16 @@ def _post_speed_chain(clip: Any, dur: float) -> str:
     if float(getattr(clip, "fade_out", 0.0)) > 0.02:
         d = min(float(clip.fade_out), dur)
         f.append(f"afade=t=out:st={max(0.0, dur - d):.3f}:d={d:.3f}")
+    eq = getattr(clip, "eq_preset", "flat")
+    from video_studio_core import EQUALIZER_PRESETS  # local import: avoids a cycle at module import time
+
+    if eq in EQUALIZER_PRESETS and eq != "flat":
+        for freq, gain in EQUALIZER_PRESETS[eq]:
+            if gain:
+                f.append(f"equalizer=f={freq}:width_type=o:width=2:g={gain}")
+    # Where this clip sits in the mix. Without it a curve clip's audio started at zero.
+    delay_ms = int(round(max(0.0, float(getattr(clip, "timeline_start", 0.0) or 0.0)) * 1000))
+    f.append(f"adelay={delay_ms}|{delay_ms}")
     return ("," + ",".join(f)) if f else ""
 
 

@@ -162,6 +162,11 @@ rem Keep the repository configurable for the app's online AI-runtime installer.
 rem Leave HMZ_AI_REPOSITORY empty for a local/offline build.
 "%PY%" -c "import json,os; json.dump({'repository':os.environ.get('HMZ_AI_REPOSITORY','').strip()},open('hmz_ai_config.json','w',encoding='utf-8'))"
 if errorlevel 1 goto :failed
+"%PY%" tools\write_version_iss.py
+if errorlevel 1 (
+    echo [ERROR] Could not write build\version.iss from APP_VERSION.
+    goto :failed
+)
 echo Version: %APP_VER%  File version: %FILE_VER%
 
 rem ------------------------------------------------------------

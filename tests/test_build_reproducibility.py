@@ -65,12 +65,16 @@ class VersionTests(unittest.TestCase):
     def test_the_version_is_a_three_part_number(self):
         self.assertRegex(APP_VERSION, r"^\d+\.\d+\.\d+$")
 
-    def test_the_installer_default_matches_the_application(self):
+    def test_the_installer_takes_the_version_from_the_application(self):
+        """One source: APP_VERSION. The installer includes build\version.iss, generated from it."""
         text = (ROOT / "installer.iss").read_text(encoding="utf-8", errors="replace")
-        found = re.search(r'#define MyAppVersion "([^"]+)"', text)
-        self.assertIsNotNone(found, "installer.iss must define MyAppVersion")
-        self.assertEqual(found.group(1), APP_VERSION,
-                         "the installer default and APP_VERSION must not drift apart")
+        self.assertIn("build\\version.iss", text, "installer.iss must include the generated version")
+        self.assertIsNone(re.search(r'#define MyAppVersion "\d', text),
+                          "a second hardcoded version is how the two drifted apart before")
+        import importlib
+        sys.path.insert(0, str(ROOT / "tools"))
+        writer = importlib.import_module("write_version_iss")
+        self.assertEqual(writer.app_version(), APP_VERSION)
 
     def test_the_msix_manifest_placeholder_is_replaced_by_the_build(self):
         """The manifest keeps a placeholder; build_msix.ps1 rewrites it from APP_VERSION."""

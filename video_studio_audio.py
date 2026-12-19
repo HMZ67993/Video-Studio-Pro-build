@@ -35,7 +35,8 @@ def audio_signature(project: Any) -> str:
         except OSError:
             mtime = 0
         rows.append([c.id, c.source_path, mtime, round(c.timeline_start, 3), round(c.duration, 3), round(c.source_in, 3),
-                     round(c.source_out, 3), c.speed, c.reverse, c.volume_db, c.fade_in, c.fade_out, c.pitch_semitones, c.eq_preset,
+                     round(c.source_out, 3), c.speed, str(getattr(c, "speed_curve", "constant") or "constant"),
+                     c.reverse, c.volume_db, c.fade_in, c.fade_out, c.pitch_semitones, c.eq_preset,
                      tuple(sorted((k, tuple((round(x.time_offset, 4), round(x.value, 4), x.easing) for x in v)) for k, v in c.keyframes.items()))])
     rows.append([round(project.total_duration(), 3), bool(getattr(project, "auto_ducking", False)), round(float(getattr(project, "ducking_amount_db", 12.0)), 2)])
     return hashlib.sha1(json.dumps(rows, sort_keys=True).encode("utf-8")).hexdigest()

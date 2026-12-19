@@ -524,29 +524,13 @@ def _clip_span(clip: TimelineClip) -> Tuple[float, float]:
 def _source_offset_to_timeline(clip: TimelineClip, source_offset: float) -> float:
     """Map source-relative seconds (Whisper timestamps) into timeline seconds.
 
-    A binary search over the integrated speed curve keeps captions aligned when a
-    clip uses speed ramping; constant-speed clips retain the exact simple mapping.
+    The integration lives in `video_studio_core.source_offset_to_timeline`, which is also what the
+    renderer uses for the picture. Two integrations that happen to agree is one too many: this was
+    the side that was already right, and the picture was the side that was wrong.
     """
-    target = max(0.0, float(source_offset))
-    if clip.speed_curve == "constant":
-        return min(max(0.0, clip.duration), target / max(0.05, float(clip.speed or 1.0)))
-    duration = max(0.05, float(clip.duration))
-    def source_at(t: float) -> float:
-        steps = max(8, int(64 * t / duration))
-        dt = t / steps if steps else 0.0
-        total = 0.0
-        for i in range(steps):
-            mid = (i + 0.5) * dt
-            total += evaluate_speed_curve(clip.speed_curve, mid / duration, clip.speed) * dt
-        return total
-    lo, hi = 0.0, duration
-    for _ in range(28):
-        mid = (lo + hi) * 0.5
-        if source_at(mid) < target:
-            lo = mid
-        else:
-            hi = mid
-    return min(duration, (lo + hi) * 0.5)
+    from video_studio_core import source_offset_to_timeline
+
+    return source_offset_to_timeline(clip, source_offset)
 
 
 class BaseAIPlugin:

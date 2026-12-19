@@ -40,6 +40,35 @@ def runtime_dir() -> Path:
     return root / APP_NAME / "ai_runtime"
 
 
+def swap_runtime_tree(source: Path, target: Path) -> Path:
+    """Replace `target` with a validated copy of `source`, atomically, never losing the good tree.
+
+    Build the new tree beside the live one, check it, then swap with renames. The previous sequence
+    deleted the last good copy first, renamed the live tree away and only then copied, so between
+    those two steps the expected path was empty - and a crash there cost the user a re-download, or
+    left a partial tree for the next attempt to overwrite the good one with.
+    """
+    source = Path(source)
+    target = Path(target)
+    incoming = target.with_name(target.name + ".incoming")
+    previous = target.with_name(target.name + ".old")
+    if incoming.exists():
+        shutil.rmtree(incoming, ignore_errors=True)
+    shutil.copytree(source, incoming)
+    if not (incoming / ".hmz_ai_runtime_ready").is_file():
+        shutil.rmtree(incoming, ignore_errors=True)
+        raise RuntimeError("AI runtime staging tree is incomplete")
+    # The swap itself: renames only, so the expected path is empty for an instant rather than for a
+    # whole copy. The previous tree is removed only after the new one is in place.
+    if target.exists():
+        if previous.exists():
+            shutil.rmtree(previous, ignore_errors=True)
+        os.replace(target, previous)
+    os.replace(incoming, target)
+    shutil.rmtree(previous, ignore_errors=True)
+    return target
+
+
 def activate_runtime() -> bool:
     """Add an already downloaded runtime to sys.path and register native DLL dirs."""
     root = runtime_dir()
@@ -136,18 +165,13 @@ def install_runtime(progress: Optional[Callable[[int], None]] = None,
         source = entries[0] if len(entries) == 1 and entries[0].is_dir() else staging
         marker = source / ".hmz_ai_runtime_ready"
         marker.write_text(str(release.get("tag_name") or "latest"), encoding="utf-8")
-        backup = target.with_name(target.name + ".old")
-        if backup.exists():
-            shutil.rmtree(backup, ignore_errors=True)
-        if target.exists():
-            target.rename(backup)
-        try:
-            shutil.copytree(source, target)
-        except Exception:
-            if backup.exists() and not target.exists():
-                backup.rename(target)
-            raise
-        shutil.rmtree(backup, ignore_errors=True)
+        # Build the new tree beside the live one, validate it, then swap in one rename. The old
+        # sequence deleted the last good copy first, renamed the live tree away, and only then
+        # copied: between those two steps the expected path was empty, and a crash there cost the
+        # user a re-download - or left a partial tree that the next attempt would overwrite the good
+        # copy with. Nothing here removes the previous tree until the new one is validated and in
+        # place.
+        swap_runtime_tree(source, target)
         if progress:
             progress(100)
         activate_runtime()

@@ -12,7 +12,7 @@
   "Store-ready" package while they are still placeholders; a structure-only package (for CI validation)
   is still produced so the pipeline can be tested without the identity.
 
-  Capabilities: the app is a full-trust Win32 desktop app (Nuitka onefile). It needs runFullTrust and
+  Capabilities: the app is a full-trust Win32 desktop app (Nuitka standalone folder build). It needs runFullTrust and
   nothing else: no internetClient is required for outbound HTTPS from a full-trust process, and the
   app asks for no device capabilities (microphone recording uses the desktop audio stack, which the
   full-trust process already has).

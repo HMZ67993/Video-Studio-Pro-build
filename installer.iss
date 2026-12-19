@@ -2,9 +2,15 @@
 ; Non-admin installation (PrivilegesRequired=lowest), Bilingual Arabic/English, Optional Desktop Shortcut
 
 #define MyAppName "HMZ Video Studio Pro"
-; Keep in sync with APP_VERSION in video_studio_i18n.py (or pass /DMyAppVersion=1.2.3 to ISCC)
+; The version comes from the application, not from a second copy that drifts: build.bat writes
+; build\version.iss from APP_VERSION in video_studio_i18n.py, and this file includes it. Pass
+; /DMyAppVersion=1.2.3 to ISCC only to override deliberately for a one-off package.
 #ifndef MyAppVersion
-#define MyAppVersion "1.1.0"
+  #if FileExists("build\version.iss")
+    #include "build\version.iss"
+  #else
+    #error build\version.iss is missing. Run "python tools\write_version_iss.py" (build.bat does it).
+  #endif
 #endif
 #define MyAppPublisher "HMZ-Bytes"
 #define MyAppURL "https://hmz67993.github.io/HMZ-Bytes/"

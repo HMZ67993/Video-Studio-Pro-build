@@ -256,6 +256,50 @@ def evaluate_clip_property(clip: "TimelineClip", prop_name: str, local_time: flo
     return interpolate_keyframes(clip.keyframes.get(prop_name, []), local_time, float(default))
 
 
+def speed_source_offset(clip: Any, local_t: float) -> float:
+    """Source seconds consumed after `local_t` seconds of the clip, under its speed curve.
+
+    This is the integral of the instantaneous speed, not the speed multiplied by the time. The
+    product is a rate: at a point where the curve says 2x the source advances at 2x, but over a
+    second of timeline the source advances by the *area* under that rate. Using the product made a
+    5 s clip read up to 8.6 s of a 5 s source and then run backwards, and the caption mapper, which
+    integrates, disagreed with the picture by construction.
+
+    One implementation, used by the renderer and by the caption mapper, so they cannot drift apart
+    again.
+    """
+    duration = max(0.05, float(getattr(clip, "duration", 0.05) or 0.05))
+    t = max(0.0, min(duration, float(local_t)))
+    base = float(getattr(clip, "speed", 1.0) or 1.0)
+    curve = str(getattr(clip, "speed_curve", "constant") or "constant")
+    if curve in ("", "constant"):
+        return t * base
+    steps = max(8, int(64 * t / duration))
+    dt = t / steps if steps else 0.0
+    total = 0.0
+    for i in range(steps):
+        mid = (i + 0.5) * dt
+        total += evaluate_speed_curve(curve, mid / duration, base) * dt
+    return total
+
+
+def source_offset_to_timeline(clip: Any, source_offset: float) -> float:
+    """Inverse of speed_source_offset: a source second -> the timeline second where it is shown."""
+    target = max(0.0, float(source_offset))
+    duration = max(0.05, float(getattr(clip, "duration", 0.05) or 0.05))
+    curve = str(getattr(clip, "speed_curve", "constant") or "constant")
+    if curve in ("", "constant"):
+        return min(duration, target / max(0.05, float(getattr(clip, "speed", 1.0) or 1.0)))
+    lo, hi = 0.0, duration
+    for _ in range(28):
+        mid = (lo + hi) * 0.5
+        if speed_source_offset(clip, mid) < target:
+            lo = mid
+        else:
+            hi = mid
+    return min(duration, (lo + hi) * 0.5)
+
+
 def evaluate_speed_curve(curve_name: str, normalized_pos: float, base_speed: float = 1.0) -> float:
     points = SPEED_CURVE_PRESETS.get(curve_name, SPEED_CURVE_PRESETS["constant"])
     pos = max(0.0, min(1.0, float(normalized_pos)))
@@ -298,6 +342,20 @@ def lut_identity_for_path(cube_path: str) -> bool:
         _LUT_IDENTITY_CACHE.clear()
     _LUT_IDENTITY_CACHE[key] = verdict
     return verdict
+
+
+def _escape_filter_path(path: str) -> str:
+    """A filesystem path, safe to put inside a single-quoted ffmpeg filter argument.
+
+    ffmpeg's filter syntax treats `:`, `'`, `,`, `[`, `]` and `;` as structure even inside quotes, so
+    a folder with an apostrophe in it used to break the chain and fail the export. Windows
+    backslashes become forward slashes first, so no separator is left to escape, and then each
+    structural character gets exactly one backslash - one level, applied once, in that order.
+    """
+    text = str(path).replace("\\", "/")
+    for char in (":", "'", ",", "[", "]", ";"):
+        text = text.replace(char, "\\" + char)
+    return text
 
 
 def parse_cube_lut(cube_path: str) -> Optional[Tuple[int, np.ndarray]]:
@@ -930,7 +988,7 @@ def build_ffmpeg_clip_filters(clip: TimelineClip) -> Tuple[List[str], List[str]]
         s = round(1.0 + cg.saturation / 100.0, 3)
         v_filters.append(f"eq=brightness={b}:contrast={c}:saturation={s}")
     if cg.lut_path and os.path.exists(cg.lut_path) and not lut_identity_for_path(cg.lut_path):
-        safe_lut = cg.lut_path.replace("\\", "/")
+        safe_lut = _escape_filter_path(cg.lut_path)
         v_filters.append(f"lut3d=file='{safe_lut}'")
     if clip.chroma.enabled:
         col = clip.chroma.key_color_hex.lstrip("#")
@@ -2121,11 +2179,12 @@ class VideoStudioProject:
                 if img is not None:
                     return cv2.resize(img, (target_w, target_h), interpolation=cv2.INTER_LINEAR)
             elif ext not in (".gif",):
-                norm_pos = local_t / max(0.1, clip.duration)
-                eff_speed = evaluate_speed_curve(clip.speed_curve, norm_pos, clip.speed)
-                src_t = clip.source_in if clip.is_freeze_frame else (clip.source_in + local_t * eff_speed)
+                # The integral of the curve, not the curve's value at this instant: the value is a
+                # rate, and the source position is the area under it.
+                offset = speed_source_offset(clip, local_t)
+                src_t = clip.source_in if clip.is_freeze_frame else (clip.source_in + offset)
                 if clip.reverse:
-                    src_t = max(0.0, clip.source_out - local_t * eff_speed)
+                    src_t = max(0.0, clip.source_out - offset)
                 frame = _reader_pool().read(path, src_t)
                 if frame is not None:
                     if clip.stabilize:
