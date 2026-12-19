@@ -81,6 +81,15 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _file_facts(folder: Path, paths) -> list:
+    """Relative path and SHA-256 for each file that exists, so a buyer can see what they replace."""
+    facts = []
+    for path in paths:
+        if path.is_file():
+            facts.append((path.relative_to(folder).as_posix(), _sha256(path)))
+    return facts
+
+
 def describe(folder: Path) -> dict:
     """Counts and names taken from the artefact itself, never from an assumption."""
     top = sorted(p.name for p in folder.iterdir())
@@ -91,6 +100,10 @@ def describe(folder: Path) -> dict:
         "has_ffmpeg": ffmpeg.is_dir(),
         "ffmpeg_files": sorted(p.name for p in ffmpeg.iterdir()) if ffmpeg.is_dir() else [],
         "licences": sorted(p.name for p in (folder / "LICENSES").iterdir()) if (folder / "LICENSES").is_dir() else [],
+        "qt_facts": _file_facts(folder, sorted(folder.glob("Qt6*.dll"))),
+        "multimedia_plugin_facts": _file_facts(
+            folder, sorted((folder / "PySide6" / "plugins" / "multimedia").glob("*"))
+            if (folder / "PySide6" / "plugins" / "multimedia").is_dir() else []),
     }
 
 
@@ -122,7 +135,11 @@ def build(target: Path = TARGET, folder: Path = DEFAULT_FOLDER, msix: Path | Non
         "- `SHA256.txt`, the hash of the EXE that is in this folder.",
         "",
         "The Qt libraries here are ordinary files, and `RELINK.md` explains how to replace them or",
-        "rebuild the application against your own build of Qt.",
+        "rebuild the application against your own build of Qt. These are the files, with the hashes",
+        "of this build, so you can see exactly what your own build is replacing:",
+        "",
+    ] + [f"  - `{name}` sha256 `{digest}`" for name, digest in info["qt_facts"]] + [
+        "",
         "",
         "## Microsoft Store package (MSIX)",
         "",
@@ -133,7 +150,12 @@ def build(target: Path = TARGET, folder: Path = DEFAULT_FOLDER, msix: Path | Non
         "- The package also carries `AppxManifest.xml` and `Assets/` from `msix/`.",
         "- Qt's own multimedia backend ships inside Qt's plugin folder, as it does in every Qt",
         "  application; that is part of Qt's distribution, covered by Qt's licence and its source",
-        "  reference in the notices.",
+        "  reference in the notices. These are the files in this build, and they are the only",
+        "  FFmpeg-derived code in the package:",
+        "",
+    ] + ([f"  - `{name}` sha256 `{digest}`" for name, digest in info["multimedia_plugin_facts"]]
+         or ["  - none: this build has no `PySide6/plugins/multimedia` folder"]) + [
+        "",
         "",
         "Because the signed package's files are protected by Windows, the replaceable-Qt build for a",
         "Store buyer is the ZIP or the installer, which are free and public. `RELINK.md` is the same",

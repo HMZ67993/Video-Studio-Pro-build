@@ -487,7 +487,7 @@ class RelinkDeliverableTests(unittest.TestCase):
 
     def test_three_relink_md_is_written_for_a_buyer(self):
         for section in ("What is what", "Swap a compatible Qt without rebuilding",
-                        "Rebuild the application from source", "What a correct result looks like"):
+                        "Rebuild the application from source", "The acceptance test"):
             self.assertIn(section, self.relink)
         self.assertIn("qwindows.dll", self.relink)
         self.assertIn("RESULT PASS", self.relink)
@@ -578,6 +578,139 @@ class ManifestRecordsTheBuildTests(unittest.TestCase):
         self.assertIn("will not be byte-identical", text)
         self.assertIn("timestamps", text)
         self.assertIn("RELINK.md", text)
+
+
+class ApplicationSourceArchiveTests(unittest.TestCase):
+    """The archive a buyer rebuilds from is inspected, not just counted."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tools"))
+        cls.module = importlib.import_module("build_application_source")
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.archive = cls.module.build(Path(cls.tmp.name) / "app-source.zip")
+        import zipfile
+        with zipfile.ZipFile(cls.archive) as bundle:
+            cls.names = set(bundle.namelist())
+            cls.contents = {name: bundle.read(name) for name in cls.names}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_every_input_relink_md_tells_the_buyer_to_use_is_in_it(self):
+        relink = (ROOT / "RELINK.md").read_text(encoding="utf-8")
+        import re as _re
+        quoted = set(_re.findall(r"`([A-Za-z0-9_.\/-]+\.(?:py|txt|bat|md|iss|yml|json))`", relink))
+        # Files RELINK.md names that are build outputs or the archive itself, not inputs.
+        outputs = {"HMZVideoStudioPro.exe", "selftest.txt", "HMZVideoStudioPro_Application_Source.zip"}
+        for name in sorted(quoted - outputs):
+            self.assertTrue(any(entry == name or entry.endswith("/" + name) for entry in self.names),
+                            f"RELINK.md tells the buyer to use {name}, which the archive does not contain")
+
+    def test_the_pins_in_the_archive_are_the_pins_the_build_used(self):
+        self.assertIn("requirements.txt", self.names)
+        self.assertEqual(self.contents["requirements.txt"],
+                         (ROOT / "requirements.txt").read_bytes(),
+                         "the archive must carry the same pins as the tree it was built from")
+        self.assertIn("requirements-ai.txt", self.names)
+
+    def test_the_build_script_and_its_pins_agree_with_requirements(self):
+        bat = (ROOT / "build.bat").read_text(encoding="utf-8")
+        pins = {}
+        for line in (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "==" in line:
+                name, _, version = line.partition("==")
+                pins[name] = version
+        for name, version in pins.items():
+            in_bat = f"echo {name}=={version}" in bat
+            mentioned = f"echo {name}==" in bat
+            if mentioned:
+                self.assertTrue(in_bat, f"build.bat pins {name} to a different version than requirements.txt")
+
+    def test_it_carries_the_paperwork_and_the_relink_guide(self):
+        for name in ("RELINK.md", "EULA.md", "THIRD_PARTY_NOTICES.md", "build.bat", "video_studio.py"):
+            self.assertIn(name, self.names)
+
+    def test_it_carries_no_build_output_caches_or_keys(self):
+        for name in self.names:
+            self.assertFalse(name.startswith(("build/", "dist/", "__pycache__/", ".git/")), name)
+            self.assertFalse(name.endswith((".pyc", ".pfx", ".key")), name)
+
+
+class QtProvenanceTests(unittest.TestCase):
+    """The running process must be able to say which Qt file it loaded, or why it cannot."""
+
+    def test_it_reports_a_path_and_a_hash_for_the_loaded_qt(self):
+        import video_studio_qtinfo as qtinfo
+        lines = qtinfo.lines()
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertTrue(line.startswith("Qt6Core:") or line.startswith("Qt6Widgets:"), line)
+            self.assertTrue("sha256=" in line or "not determinable" in line, line)
+        joined = " ".join(lines)
+        self.assertIn("sha256=", joined, "on this machine the libraries are findable; the report must show them")
+
+    def test_a_module_that_cannot_be_found_says_so_instead_of_printing_nothing(self):
+        import video_studio_qtinfo as qtinfo
+        entry = qtinfo.module_report("Qt6DefinitelyNotAModule")
+        self.assertEqual(entry["path"], "")
+        self.assertTrue(entry["note"])
+
+    def test_the_log_records_the_context_and_the_lines(self):
+        import video_studio_qtinfo as qtinfo
+        with tempfile.TemporaryDirectory() as tmp:
+            log = qtinfo.write_log(Path(tmp), "startup")
+            text = log.read_text(encoding="utf-8")
+            self.assertIn("[startup]", text)
+            self.assertIn("Qt6Core:", text)
+
+    def test_the_app_writes_it_at_startup_in_about_and_at_export(self):
+        source = (ROOT / "video_studio.py").read_text(encoding="utf-8")
+        for context in ('"startup"', '"about"', '"export"'):
+            self.assertIn(f'"{"startup" if False else context[1:-1]}"', source)
+        self.assertIn("qtinfo.write_log", source)
+        self.assertIn("QtProvenanceLabel", source)
+
+    def test_relink_md_states_the_acceptance_test_and_the_proving_line(self):
+        import re as _re
+        relink = _re.sub(r"\s+", " ", (ROOT / "RELINK.md").read_text(encoding="utf-8"))
+        self.assertIn("The acceptance test", relink)
+        self.assertIn("sha256=", relink)
+        self.assertIn("Get-FileHash", relink)
+        self.assertIn("the export completed with sound", relink)
+        self.assertIn("If the line names the shipped file instead", relink)
+
+    def test_no_document_claims_the_store_package_contains_no_ffmpeg(self):
+        """That claim cannot be made until the package's file list has been inspected."""
+        for name in ("THIRD_PARTY_NOTICES.md", "RELINK.md", "README.md", "EULA.md"):
+            text = (ROOT / name).read_text(encoding="utf-8").lower()
+            self.assertNotIn("does not contain it at all", text, name)
+            self.assertNotIn("no ffmpeg at all", text, name)
+            self.assertNotIn("contains no ffmpeg", text, name)
+
+    def test_the_manifest_records_the_shipped_qt_hashes(self):
+        import importlib
+        import sys as _sys
+        _sys.path.insert(0, str(ROOT / "tools"))
+        module = importlib.import_module("build_channel_manifest")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "artefact"
+            (folder / "LICENSES").mkdir(parents=True)
+            (folder / "ffmpeg").mkdir()
+            (folder / "PySide6" / "plugins" / "multimedia").mkdir(parents=True)
+            for name in ("HMZVideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
+                         "SHA256.txt", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt",
+                         "ffmpeg/ffmpeg.exe", "PySide6/plugins/multimedia/ffmpegmediaplugin.dll"):
+                (folder / name).write_bytes(b"payload")
+            (folder / "Qt6Core.dll").write_bytes(b"core")
+            text = module.build(Path(tmp) / "m.md", folder).read_text(encoding="utf-8")
+            self.assertIn("Qt6Core.dll", text)
+            self.assertIn("sha256", text)
+            self.assertIn("ffmpegmediaplugin.dll", text)
 
 
 if __name__ == "__main__":

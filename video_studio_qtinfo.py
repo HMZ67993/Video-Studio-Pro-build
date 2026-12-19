@@ -1,0 +1,128 @@
+# -*- coding: utf-8 -*-
+"""Which Qt the running process actually loaded, with its path and hash.
+
+Why this exists: the licence route this product relies on says a buyer may replace the Qt libraries
+with their own build. A claim like that is worth nothing unless the buyer can see, from the
+application's own output, that their build is the one running. `qVersion()` says which version
+number was compiled in; it does not say which file on disk is loaded, and a swapped Qt of the same
+version would look identical. So this module asks the operating system which module is loaded, hashes
+that file, and reports both.
+
+Headless on purpose: no Qt import is needed to describe what is already loaded, and every function
+returns a sentence rather than raising, because a provenance report that crashes is worse than one
+that says it could not tell.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+# The two modules worth reporting: the one that carries Qt's core, and the one that proves the
+# widgets stack is the build the buyer installed.
+WATCHED = ("Qt6Core", "Qt6Widgets")
+LOG_NAME = "qt-provenance.log"
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _loaded_on_windows(name: str) -> Tuple[Optional[Path], str]:
+    """Ask Windows for the full path of a module loaded into this process."""
+    try:
+        import ctypes
+
+        handle = ctypes.windll.kernel32.GetModuleHandleW(ctypes.c_wchar_p(name + ".dll"))
+        if not handle:
+            return None, f"{name}.dll is not loaded in this process"
+        buffer = ctypes.create_unicode_buffer(32768)
+        written = ctypes.windll.kernel32.GetModuleFileNameW(handle, buffer, len(buffer))
+        if not written:
+            return None, f"Windows would not give the path of {name}.dll (error {ctypes.GetLastError()})"
+        return Path(buffer.value), ""
+    except Exception as exc:  # pragma: no cover - Windows only
+        return None, f"could not ask Windows for {name}.dll: {type(exc).__name__}: {exc}"
+
+
+def _found_in_package(name: str) -> Tuple[Optional[Path], str]:
+    """Elsewhere: find the library inside the installed PySide6 package and report that file.
+
+    On Linux and macOS the library is not asked for by DLL name, so the file in the package is what
+    this process is using. It is named as found, and the report says which route found it.
+    """
+    try:
+        import PySide6
+
+        base = Path(PySide6.__file__).resolve().parent
+    except Exception as exc:
+        return None, f"PySide6 is not importable here: {type(exc).__name__}"
+    patterns = (f"{name}.*", f"lib{name}.*")
+    for pattern in patterns:
+        for candidate in sorted(base.rglob(pattern)):
+            if candidate.is_file() and candidate.suffix in (".so", ".dylib", ".dll") or ".so." in candidate.name:
+                return candidate, "found inside the installed PySide6 package"
+    return None, f"no file matching {name} inside {base}"
+
+
+def module_report(name: str) -> Dict[str, str]:
+    """One entry: the module's name, its path, its hash, and how it was determined."""
+    path, note = (None, "")
+    if sys.platform.startswith("win"):
+        path, note = _loaded_on_windows(name)
+    if path is None:
+        fallback, fallback_note = _found_in_package(name)
+        if path is None and fallback is not None:
+            path, note = fallback, fallback_note
+        elif not note:
+            note = fallback_note
+    entry = {"module": name, "path": str(path) if path else "", "sha256": "", "note": note}
+    if path is not None:
+        try:
+            entry["sha256"] = _sha256(path)
+        except OSError as exc:
+            entry["note"] = f"could not read {path}: {type(exc).__name__}"
+    return entry
+
+
+def provenance() -> List[Dict[str, str]]:
+    return [module_report(name) for name in WATCHED]
+
+
+def lines() -> List[str]:
+    """One line per watched module, ready to show or log. Never empty, never raises."""
+    out = []
+    for entry in provenance():
+        if entry["path"] and entry["sha256"]:
+            out.append(f"{entry['module']}: {entry['path']} sha256={entry['sha256']}")
+        elif entry["path"]:
+            out.append(f"{entry['module']}: {entry['path']} (hash unavailable: {entry['note']})")
+        else:
+            out.append(f"{entry['module']}: path not determinable ({entry['note']})")
+    return out
+
+
+def write_log(data_dir: Path, context: str) -> Optional[Path]:
+    """Append a provenance block to the log, labelled with why it was written. Never raises."""
+    try:
+        directory = Path(data_dir)
+        directory.mkdir(parents=True, exist_ok=True)
+        log = directory / LOG_NAME
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(f"{stamp} [{context}]\n")
+            for line in lines():
+                handle.write("  " + line + "\n")
+        if log.stat().st_size > 64 * 1024:
+            keep = log.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]
+            log.write_text("\n".join(keep) + "\n", encoding="utf-8")
+        return log
+    except OSError:
+        return None

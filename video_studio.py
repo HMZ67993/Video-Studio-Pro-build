@@ -54,6 +54,7 @@ from video_studio_license import (
     LicenseManager,
 )
 from video_studio_ffmpeg import FFMPEG_DOWNLOAD_PAGE, bundled_ffmpeg_dir, detect_nvenc, download_ffmpeg, export_audio_plan, ffmpeg_buildconf, find_ffmpeg, project_has_audio, selftest_bundled_ffmpeg, validate_ffmpeg
+import video_studio_qtinfo as qtinfo
 from video_studio_integrity import check_integrity, is_compiled, launcher_path
 from video_studio_update import is_newer_version
 from video_studio_plugins import AIPluginRegistry
@@ -2076,6 +2077,17 @@ if HAS_QT:
                                  pyside=_pyside_version(), python=f"{sys.version_info.major}.{sys.version_info.minor}"))
             versions.setWordWrap(True)
             layout.addWidget(versions)
+            # The files actually loaded, with their hashes: the check a buyer makes after swapping
+            # in their own build, and the reason this window is worth opening.
+            provenance = QLabel("\n".join(qtinfo.lines()))
+            provenance.setWordWrap(True)
+            provenance.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            provenance.setObjectName("QtProvenanceLabel")
+            layout.addWidget(provenance)
+            try:
+                qtinfo.write_log(get_app_data_dir(controller.custom_data_dir), "about")
+            except Exception:  # pragma: no cover
+                pass
             btn_support = QPushButton(tr("about_support_btn", lang))
             btn_support.clicked.connect(self._open_support)
             layout.addWidget(btn_support)
@@ -3635,6 +3647,11 @@ if HAS_QT:
                 # while it happens - rather than discovering it when the video plays.
                 export_without_audio = ffmpeg is None
             self._export_without_audio = export_without_audio
+            # The Qt that produced this export, in the log, at the moment the export starts.
+            try:
+                qtinfo.write_log(get_app_data_dir(self.controller.custom_data_dir), "export")
+            except Exception:  # pragma: no cover
+                pass
             self.progress_bar.setValue(0)
             self.progress_bar.setVisible(True)
             self.btn_cancel_task.setVisible(True)
@@ -4083,6 +4100,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     app = QApplication(sys.argv)
+    # Which Qt this process loaded, recorded before anything else can go wrong: a buyer who swaps
+    # the libraries needs to find this line in the log, not take the About window's word for it.
+    try:
+        qtinfo.write_log(get_app_data_dir(), "startup")
+    except Exception:  # pragma: no cover - never block start-up on a log line
+        pass
     app.setStyle("Fusion")  # one consistent, fully style-sheet-able look on every Windows version
 
     # Single instance: forward file arguments to the running instance and exit.

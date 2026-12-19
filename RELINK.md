@@ -21,7 +21,8 @@ and - in the ZIP and installer editions only - `ffmpeg/`.
 
 **FFmpeg** is a separate program this application runs as a child process. It is not linked into the
 application, so replacing it is only a matter of putting different files in `ffmpeg/`. The Microsoft
-Store package does not contain it at all; that edition downloads one into your own profile.
+Store package does not bundle it; that edition downloads one into your own profile on first use, and
+Qt's own multimedia backend inside that package is Qt's distribution, not this runtime.
 
 ## Swap a compatible Qt without rebuilding
 
@@ -56,16 +57,47 @@ You need Windows 10/11 x64 and Python 3.12 x64.
 The build script runs the test suite and then the compiled program's own self-test before it reports
 success, so a build that cannot start fails there rather than on your machine.
 
-## What a correct result looks like
+## The acceptance test
 
-- The application starts and its main window appears.
-- About shows the Qt and PySide6 versions you installed, not the ones that shipped.
-- The self-test passes: run `HMZVideoStudioPro.exe --selftest --selftest-out selftest.txt` and read
-  `selftest.txt`. The last line must be `RESULT PASS`, and it must contain a line beginning
-  `INFO multimedia:` and, in the ZIP and installer editions, `INFO ffmpeg: bundled ffmpeg runs`.
-- Playback works and an export with audio produces sound.
+"It starts" is not the test. A swapped build that starts could still be the old one. The test is that
+the application reports the files it loaded, and that those are yours, and that it then does real
+work. Do this in order.
 
-If those hold, the replacement worked.
+1. Close the application and replace the Qt files as described above.
+2. Note the hash of the file you installed:
+
+       Get-FileHash C:\path\to\your\Qt6Core.dll -Algorithm SHA256
+
+3. Start `HMZVideoStudioPro.exe` and open About. Under the version line the window prints two lines:
+
+       Qt6Core: C:\path\to\Qt6Core.dll sha256=<64 hex characters>
+       Qt6Widgets: C:\path\to\Qt6Widgets.dll sha256=<64 hex characters>
+
+   The path must be the file you installed, and the hash must equal the one from step 2. If the
+   window says `path not determinable` instead, it also says why, and the same block in the log says
+   the same thing: that is the honest answer on a layout where the process cannot name its own
+   module, not a pass.
+
+4. The same block is written to `%APPDATA%\HMZVideoStudioPro\qt-provenance.log`, labelled
+   `[startup]` when the program starts and `[about]` when you open About. A third block, `[export]`,
+   is written at the moment an export begins, so the export you are looking at is tied to the Qt that
+   produced it.
+
+5. Play a few seconds in the preview, then export a short clip that has audio. The export must
+   finish, the file must play with sound, and the `[export]` block in the log must show your Qt's
+   path and hash.
+
+**The line that proves it** is this one, with your path and your hash in it:
+
+    Qt6Core: <the file you installed> sha256=<the hash you measured>
+
+If you rebuilt the application rather than only swapping files, its own self-test is the second half
+of the proof: run `HMZVideoStudioPro.exe --selftest --selftest-out selftest.txt`, and the last line of
+`selftest.txt` must read `RESULT PASS`.
+
+If that line names your file with your hash, and the preview played and the export completed with
+sound, the replacement worked. If the line names the shipped file instead, the application is still
+running the old Qt and the replacement did not take.
 
 ## Where the source of the components is
 
