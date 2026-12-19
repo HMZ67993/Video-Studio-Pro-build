@@ -355,17 +355,7 @@ class TextEditorPanel(QScrollArea):
 
     def _mark_pro_fonts(self) -> None:
         """Mark the families this copy may not use, leaving the free ones plain and selectable."""
-        if entitlements.is_pro():
-            return
-        model = self.cmb_font.model()
-        for row in range(self.cmb_font.count()):
-            family = self.cmb_font.itemText(row)
-            if entitlements.font_allowed(family):
-                continue
-            self.cmb_font.setItemText(row, family + locks.LOCK_MARK)
-            item = model.item(row) if hasattr(model, "item") else None
-            if item is not None:
-                item.setToolTip(locks.tooltip("custom_fonts", self.c.lang))
+        locks.mark_locked_families(self.cmb_font, self.c.lang)
 
     def _on_font_changed(self, font) -> None:
         """Three fonts are free; picking another explains instead of silently changing the style."""

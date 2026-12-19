@@ -110,38 +110,47 @@ class FontGateTests(ControlTestBase):
                              "a refused font must not change the clip")
             panel.close()
 
-    def _a_pro_family_that_is_installed(self, panel):
-        """A family this machine really has and the free edition does not include."""
-        self.app.processEvents()
-        for row in range(panel.cmb_font.count()):
-            family = panel.cmb_font.itemText(row).replace(locks.LOCK_MARK, "").strip()
-            if family and family.lower() not in {f.lower() for f in ent.FREE_FONTS}:
-                return family
-        return ""
-
     def test_a_pro_copy_can_choose_any_font(self):
         with self.as_plan(ent.PRO):
             clip = self.add_text_clip("Tahoma")
             panel = TextEditorPanel(self.host())
-            family = self._a_pro_family_that_is_installed(panel)
-            self.assertTrue(family, "this machine has no font outside the free three")
-            panel.cmb_font.setCurrentFont(QFont(family))
-            self.app.processEvents()
-            self.assertEqual(clip.text_style.font_family, family)
+            # The handler is what the control calls; driving it avoids depending on which fonts a
+            # machine happens to have installed, which is what made this test fail on Windows.
+            panel._on_font_changed(QFont("Cairo"))
+            self.assertEqual(clip.text_style.font_family, "Cairo")
             panel.close()
 
-    def test_the_pro_families_are_marked_in_the_list(self):
+    def test_a_free_copy_is_refused_a_pro_font_through_the_control_handler(self):
         with self.as_plan(ent.FREE):
+            clip = self.add_text_clip("Tahoma")
             panel = TextEditorPanel(self.host())
-            self.app.processEvents()
-            panel._mark_pro_fonts()          # the list may be filled after the widget is built
-            marked = [panel.cmb_font.itemText(i) for i in range(panel.cmb_font.count())
-                      if locks.LOCK_MARK in panel.cmb_font.itemText(i)]
-            self.assertTrue(marked, "Pro families must be shown and marked, not hidden")
-            self.assertFalse(any(text.replace(locks.LOCK_MARK, "").strip().lower() == f.lower()
-                                 for f in ent.free_fonts() for text in marked),
-                             "a free family must not be marked as locked")
+            with mock.patch.object(locks, "explain") as told:
+                panel._on_font_changed(QFont("Cairo"))
+            self.assertTrue(told.called)
+            self.assertEqual(clip.text_style.font_family, "Tahoma")
             panel.close()
+
+    def test_a_free_family_is_accepted_through_the_same_handler(self):
+        with self.as_plan(ent.FREE):
+            clip = self.add_text_clip("Arial")
+            panel = TextEditorPanel(self.host())
+            panel._on_font_changed(QFont("Tahoma"))
+            self.assertEqual(clip.text_style.font_family, "Tahoma")
+            panel.close()
+
+    def test_the_marking_marks_pro_families_and_leaves_free_ones_alone(self):
+        """Checked on a list we control, because a headless machine may have no font database."""
+        from PySide6.QtWidgets import QComboBox
+        combo = QComboBox()
+        combo.addItems(["Tahoma", "Arial", "Cairo", "Playfair Display"])
+        with self.as_plan(ent.FREE):
+            marked = locks.mark_locked_families(combo, "en")
+        self.assertEqual(marked, 2)
+        self.assertEqual(combo.itemText(0), "Tahoma")
+        self.assertEqual(combo.itemText(1), "Arial")
+        self.assertIn(locks.LOCK_MARK, combo.itemText(2))
+        self.assertIn(locks.LOCK_MARK, combo.itemText(3))
+        self.assertTrue(combo.isEnabled(), "the box itself must stay usable: three fonts are free")
 
 
 class TextStyleGateTests(ControlTestBase):

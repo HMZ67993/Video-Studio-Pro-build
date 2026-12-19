@@ -49,6 +49,28 @@ def lock_combo_item(combo: QComboBox, index: int, key: str, lang: str) -> None:
     combo.setItemData(index, tooltip(key, lang), 3)  # Qt.ToolTipRole
 
 
+def mark_locked_families(combo: QComboBox, lang: str) -> int:
+    """Mark every family this copy may not use, and return how many were marked.
+
+    A free copy has three fonts, so the box itself must stay usable; only the families are locked.
+    """
+    if ent.is_pro():
+        return 0
+    model = combo.model()
+    marked = 0
+    for row in range(combo.count()):
+        family = combo.itemText(row).replace(LOCK_MARK, "").strip()
+        if not family or ent.font_allowed(family):
+            continue
+        if LOCK_MARK not in combo.itemText(row):
+            combo.setItemText(row, family + LOCK_MARK)
+        item = model.item(row) if hasattr(model, "item") else None
+        if item is not None:
+            item.setToolTip(tooltip("custom_fonts", lang))
+        marked += 1
+    return marked
+
+
 def explain(parent: Optional[QWidget], key: str, lang: str) -> None:
     QMessageBox.information(
         parent, tr("locked_title", lang),
