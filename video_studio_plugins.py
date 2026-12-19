@@ -517,20 +517,26 @@ class AIPluginDescriptor:
 
 def _clip_span(clip: TimelineClip) -> Tuple[float, float]:
     """Source start and length (seconds of source) covered by the clip."""
+    from video_studio_core import speed_source_offset
+
     declared = float(clip.source_out) - float(clip.source_in)
-    return clip.source_in, max(0.1, declared if declared > 0.05 else clip.duration * clip.speed)
+    if declared > 0.05:
+        return clip.source_in, max(0.1, declared)
+    # What a clip consumes is the integral of its speed, not its duration times one speed.
+    return clip.source_in, max(0.1, speed_source_offset(clip, float(clip.duration)))
 
 
-def _source_offset_to_timeline(clip: TimelineClip, source_offset: float) -> float:
-    """Map source-relative seconds (Whisper timestamps) into timeline seconds.
+def _src_to_timeline(clip: TimelineClip, t_src: float) -> float:
+    """Absolute source second -> absolute timeline second, through the integral in core.
 
-    The integration lives in `video_studio_core.source_offset_to_timeline`, which is also what the
-    renderer uses for the picture. Two integrations that happen to agree is one too many: this was
-    the side that was already right, and the picture was the side that was wrong.
+    There is one integration in this program and it lives in `video_studio_core`, because the
+    renderer asks it where to read the picture for a timeline instant. A second mapping that
+    multiplied by the clip's speed was right only for constant-speed clips and put beat markers,
+    scene cuts and silence spans on the wrong seconds of every clip with a curve.
     """
     from video_studio_core import source_offset_to_timeline
 
-    return source_offset_to_timeline(clip, source_offset)
+    return clip.timeline_start + source_offset_to_timeline(clip, float(t_src) - float(clip.source_in))
 
 
 class BaseAIPlugin:
@@ -593,10 +599,6 @@ class BaseAIPlugin:
             raise AIError("no_ffmpeg")
         return str(ff)
 
-    def _src_to_timeline(self, clip: TimelineClip, t_src: float) -> float:
-        return clip.timeline_start + (t_src - clip.source_in) / max(0.05, clip.speed)
-
-
 # ---------------------------------------------------------------------------
 # 1) Beat detection
 # ---------------------------------------------------------------------------
@@ -626,7 +628,7 @@ class AutoBeatDetectionPlugin(BaseAIPlugin):
         if info is None:
             raise AIError("no_rhythm")
         _tick(progress, 100)
-        beats = [self._src_to_timeline(clip, start + t) for t in info["beats"]]
+        beats = [_src_to_timeline(clip, start + t) for t in info["beats"]]
         beats = [b for b in beats if clip.timeline_start <= b <= clip.timeline_end]
         return {"ok": True, "bpm": round(info["bpm"], 1), "beats": beats, "confidence": info["confidence"]}
 
@@ -659,7 +661,7 @@ class AutoSceneSplitPlugin(BaseAIPlugin):
         cuts = detect_scene_cuts(clip.source_path, start, length, progress=progress, cancel=cancel)
         if not cuts:
             raise AIError("no_scenes")
-        return {"ok": True, "cuts": [self._src_to_timeline(clip, t) for t in cuts]}
+        return {"ok": True, "cuts": [_src_to_timeline(clip, t) for t in cuts]}
 
     def apply(self, project, clip, result):
         cur = clip
@@ -832,8 +834,13 @@ def captions_to_timeline(project: VideoStudioProject, clip: Optional[TimelineCli
     added = 0
     for seg in segments:
         lines = split_caption(seg["text"])
-        t0 = base + _source_offset_to_timeline(clip, seg["start"]) if clip else base + float(seg["start"])
-        t1 = base + _source_offset_to_timeline(clip, seg["end"]) if clip else base + float(seg["end"])
+        if clip is not None:
+            # Whisper's timestamps are seconds into the decoded audio, which starts at source_in.
+            t0 = _src_to_timeline(clip, clip.source_in + float(seg["start"]))
+            t1 = _src_to_timeline(clip, clip.source_in + float(seg["end"]))
+        else:
+            t0 = base + float(seg["start"])
+            t1 = base + float(seg["end"])
         piece = (t1 - t0) / len(lines)
         for i, line in enumerate(lines):
             c = TimelineClip(
@@ -1288,7 +1295,7 @@ class SilenceRemoverPlugin(BaseAIPlugin):
         spans = detect_silences(x, 16000)
         if not spans:
             raise AIError("no_silence")
-        out = [(self._src_to_timeline(clip, start + a), self._src_to_timeline(clip, start + b)) for a, b in spans]
+        out = [(_src_to_timeline(clip, start + a), _src_to_timeline(clip, start + b)) for a, b in spans]
         _tick(progress, 100)
         return {"ok": True, "spans": out}
 

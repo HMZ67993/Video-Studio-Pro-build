@@ -1,5 +1,11 @@
 # Export Performance Diagnosis
 
+> **This is a measurement from 1.0.2, not a profile of the current build.** The numbers and the
+> cost ranking below were taken then. The export path has changed since (the speed-ramp read now
+> integrates the curve instead of multiplying by one speed, and composition time is recorded per
+> frame), so treat this as an older measurement that still explains the shape of the cost, not as
+> a current benchmark. Re-measure before quoting any figure from it for this build.
+
 The current export path is a CPU-side frame compositor followed by FFmpeg encoding. For every output frame, `VideoStudioProject._frame_for_export()` calls `render_composite_frame()` at the target resolution. That method iterates active clips, decodes or seeks source frames, applies color/effects/masks/chroma, renders text/stickers, performs transforms, and composites layers. The resulting full-resolution BGR24 frame is copied to bytes and written to FFmpeg stdin.
 
 ## Main cost centers
@@ -27,4 +33,4 @@ The current export path is a CPU-side frame compositor followed by FFmpeg encodi
 - Separate preview proxies from final export sources; proxy frames should never silently reduce final export quality.
 - Consider a GPU compositor only as a later architectural project, with CPU fallback and output-equivalence tests.
 
-No export-rendering code was changed in v1.0.2. This report records the concrete bottlenecks found in the current implementation and the safest optimization order.
+No export-rendering code was changed in v1.0.2, which is when this was measured. The bottlenecks below were real then and the safest optimization order still reads correctly; the numbers were never re-taken, so they describe 1.0.2 and not the 1.1.1 build.

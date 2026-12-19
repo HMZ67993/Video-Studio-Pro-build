@@ -13,7 +13,7 @@ from video_studio_core import (  # noqa: E402
     evaluate_clip_property, process_frame_effects,
 )
 from video_studio_ffmpeg import build_audio_mix, clip_audio_chain  # noqa: E402
-from video_studio_plugins import smooth_tracking_path, detect_gradual_transition_times, _source_offset_to_timeline  # noqa: E402
+from video_studio_plugins import smooth_tracking_path, detect_gradual_transition_times, _src_to_timeline  # noqa: E402
 
 
 class Phase23FeatureTests(unittest.TestCase):
@@ -94,12 +94,13 @@ class Phase23FeatureTests(unittest.TestCase):
         self.assertAlmostEqual(incoming.transition_duration, 0.5)
 
     def test_transcript_timing_maps_source_time_through_speed_curve(self):
+        # _src_to_timeline takes an absolute source second and returns an absolute timeline second.
         clip = TimelineClip(duration=4.0, speed=2.0, speed_curve="constant")
-        self.assertAlmostEqual(_source_offset_to_timeline(clip, 3.0), 1.5, places=3)
+        self.assertAlmostEqual(_src_to_timeline(clip, clip.source_in + 3.0), clip.timeline_start + 1.5, places=3)
         clip.speed_curve = "ease_in"
-        mapped = _source_offset_to_timeline(clip, 1.0)
-        self.assertGreater(mapped, 0.0)
-        self.assertLess(mapped, 4.0)
+        mapped = _src_to_timeline(clip, clip.source_in + 1.0)
+        self.assertGreater(mapped, clip.timeline_start)
+        self.assertLess(mapped, clip.timeline_start + 4.0)
 
     def test_ab_transition_blends_both_clips_during_overlap(self):
         from PIL import Image

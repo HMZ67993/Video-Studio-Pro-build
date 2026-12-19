@@ -54,17 +54,31 @@ def swap_runtime_tree(source: Path, target: Path) -> Path:
     previous = target.with_name(target.name + ".old")
     if incoming.exists():
         shutil.rmtree(incoming, ignore_errors=True)
+    # A .old with no live tree is what an update killed between its two renames leaves behind. Put
+    # it back before doing anything else: it is the last working runtime the user has.
+    if previous.exists() and not target.exists():
+        os.replace(previous, target)
     shutil.copytree(source, incoming)
     if not (incoming / ".hmz_ai_runtime_ready").is_file():
         shutil.rmtree(incoming, ignore_errors=True)
         raise RuntimeError("AI runtime staging tree is incomplete")
     # The swap itself: renames only, so the expected path is empty for an instant rather than for a
-    # whole copy. The previous tree is removed only after the new one is in place.
-    if target.exists():
-        if previous.exists():
-            shutil.rmtree(previous, ignore_errors=True)
-        os.replace(target, previous)
-    os.replace(incoming, target)
+    # whole copy. The previous tree is removed only after the new one is in place and validated.
+    moved_away = False
+    try:
+        if target.exists():
+            if previous.exists():
+                shutil.rmtree(previous, ignore_errors=True)
+            os.replace(target, previous)
+            moved_away = True
+        os.replace(incoming, target)
+    except OSError:
+        # The live path is empty right now. Put the previous tree back before raising, so a failed
+        # swap leaves a runtime that works instead of none at all.
+        if moved_away and previous.exists() and not target.exists():
+            os.replace(previous, target)
+        shutil.rmtree(incoming, ignore_errors=True)
+        raise
     shutil.rmtree(previous, ignore_errors=True)
     return target
 

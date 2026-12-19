@@ -8,6 +8,14 @@ name: Build Windows EXE
 
 on:
   workflow_dispatch:
+    inputs:
+      msix_mode:
+        description: "MSIX identity: test (placeholder, labelled, cannot be submitted) or store (real Partner Center identity, verified)"
+        type: choice
+        options:
+          - test
+          - store
+        default: test
   push:
     branches:
       - main
@@ -22,6 +30,10 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      # A push always builds the test package. Only a deliberate dispatch can ask for a Store
+      # release, because that one needs identity values that only exist once Partner Center has them.
+      MSIX_MODE: ${{ github.event.inputs.msix_mode || 'test' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -209,21 +221,58 @@ jobs:
           Get-Content $out
           if (-not (Select-String -Path $out -Pattern "^RESULT PASS" -Quiet)) { throw "Self-test failed" }
 
-      - name: Build Microsoft Store MSIX
+      - name: Build Microsoft Store MSIX (test mode, placeholder identity)
+        if: env.MSIX_MODE != 'store'
         shell: pwsh
         env:
           MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
           MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
           MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
         run: |
-          # Structure-only package while the Store identity is unset; the script prints
-          # "STORE-READY: NO" and still produces a valid MSIX so the pipeline is proven.
+          # Structure-only package while the Store identity is unset. It is allowed to be a
+          # placeholder, but it is not allowed to look submittable: the package is named
+          # NOT-STORE-READY, carries STORE-READY-NO.txt inside, and this step fails if either is
+          # missing. That is the difference between a test package and a green build nobody checked.
           $v = python tools/print_version.py --four
           pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version $v -AllowPlaceholder
-          if (-not (Test-Path dist/HMZVideoStudioPro_*_x64.msix)) { throw "MSIX was not produced" }
+          if ($LASTEXITCODE -ne 0) { throw "The test MSIX build failed" }
+          $pkg = Get-ChildItem dist/HMZVideoStudioPro_*_x64.msix | Select-Object -First 1
+          if (-not $pkg) { throw "MSIX was not produced" }
+          python tools/verify_msix.py --package $pkg.FullName --mode test
+          if ($LASTEXITCODE -ne 0) { throw "The test MSIX is not labelled as a test build" }
+          Write-Host "::notice title=Test MSIX::$($pkg.Name) is a structure-only package with a placeholder identity. It cannot be submitted to the Store."
+
+      - name: Build Microsoft Store MSIX (store release, real identity)
+        if: env.MSIX_MODE == 'store'
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          # A Store release needs all three values from Partner Center. Refusing here is the point:
+          # a package built without them cannot be submitted, and finding that out at submission is
+          # worse than finding it out now.
+          foreach ($name in @("MSIX_IDENTITY_NAME", "MSIX_PUBLISHER", "MSIX_PUBLISHER_DISPLAY_NAME")) {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if (-not $value) { throw "$name is not set. A Store release needs the Partner Center identity values." }
+            if ($value -match "(?i)placeholder") { throw "$name still holds a placeholder: $value" }
+          }
+          $v = python tools/print_version.py --four
+          pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version $v
+          if ($LASTEXITCODE -ne 0) { throw "The Store MSIX build failed" }
+          $pkg = Get-ChildItem dist/HMZVideoStudioPro_*_x64.msix | Select-Object -First 1
+          if (-not $pkg) { throw "MSIX was not produced" }
+          python tools/verify_msix.py --package $pkg.FullName --mode store --version $v
+          if ($LASTEXITCODE -ne 0) { throw "The Store package did not pass verification" }
+
+      - name: Record the package hash in the release manifest
+        shell: pwsh
+        run: |
           # Regenerated after packing, so the release manifest records the hash of the exact package
           # that was uploaded, next to the commit, pins and toolchain that produced it.
           $msix = Get-ChildItem dist/HMZVideoStudioPro_*_x64.msix | Select-Object -First 1
+          if (-not $msix) { throw "No MSIX to record" }
           python tools/build_channel_manifest.py --target dist/SHIPMENT_MANIFEST.md --msix $msix.FullName
           if (-not (Select-String -Path dist/SHIPMENT_MANIFEST.md -Pattern "SHA-256" -Quiet)) {
             throw "The release manifest does not record the package hash"

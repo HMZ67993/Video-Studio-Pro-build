@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -53,7 +54,7 @@ class SpeedIntegralTests(unittest.TestCase):
         """They disagreed by construction: one multiplied, the other integrated."""
         clip = make_clip(speed_curve="hero")
         for source_offset in (0.5, 1.0, 2.5, 4.0):
-            timeline = plugins._source_offset_to_timeline(clip, source_offset)
+            timeline = plugins._src_to_timeline(clip, clip.source_in + source_offset) - clip.timeline_start
             back = core.speed_source_offset(clip, timeline)
             self.assertAlmostEqual(back, source_offset, delta=0.05)
 
@@ -164,6 +165,64 @@ class RuntimeSwapTests(unittest.TestCase):
         with self.assertRaises(Exception):
             runtime.swap_runtime_tree(self.root / "does-not-exist", target)
         self.assertTrue((target / ".hmz_ai_runtime_ready").is_file())
+
+    def _failing_os(self, runtime, fail_on):
+        """A shim for the module's os whose replace() fails on the call number `fail_on`."""
+        real_os = runtime.os
+        calls = {"n": 0}
+
+        class Shim:
+            def __getattr__(self, name):
+                return getattr(real_os, name)
+
+            @staticmethod
+            def replace(src, dst):
+                calls["n"] += 1
+                if calls["n"] == fail_on:
+                    raise OSError(f"simulated failure on replace #{fail_on}")
+                return real_os.replace(src, dst)
+
+        return Shim()
+
+    def test_a_failure_moving_the_live_tree_away_leaves_it_in_place(self):
+        import video_studio_ai_runtime as runtime
+        target = self._tree("live", "old")
+        source = self._tree("staged", "new")
+        with mock.patch.object(runtime, "os", self._failing_os(runtime, 1)):
+            with self.assertRaises(OSError):
+                runtime.swap_runtime_tree(source, target)
+        self.assertEqual((target / ".hmz_ai_runtime_ready").read_text(encoding="utf-8"), "old")
+        self.assertFalse((self.root / "live.incoming").exists(), "the failed staging copy must not be left behind")
+
+    def test_a_failure_moving_the_new_tree_in_puts_the_old_one_back(self):
+        import video_studio_ai_runtime as runtime
+        target = self._tree("live", "old")
+        source = self._tree("staged", "new")
+        with mock.patch.object(runtime, "os", self._failing_os(runtime, 2)):
+            with self.assertRaises(OSError):
+                runtime.swap_runtime_tree(source, target)
+        self.assertTrue(target.is_dir(), "the expected path must never be left empty")
+        self.assertEqual((target / ".hmz_ai_runtime_ready").read_text(encoding="utf-8"), "old",
+                         "the tree that was working before the failed swap must be back")
+
+    def test_an_update_killed_between_its_renames_is_recovered(self):
+        """An app closed mid-update leaves .old and no live tree; the next run must put it back."""
+        import video_studio_ai_runtime as runtime
+        orphan = self._tree("live.old", "old")
+        source = self._tree("staged", "new")
+        target = self.root / "live"
+        runtime.swap_runtime_tree(source, target)
+        self.assertEqual((target / ".hmz_ai_runtime_ready").read_text(encoding="utf-8"), "new")
+        self.assertFalse(orphan.exists())
+
+    def test_a_leftover_old_tree_from_an_earlier_update_is_cleared(self):
+        import video_studio_ai_runtime as runtime
+        target = self._tree("live", "old")
+        stale = self._tree("live.old", "stale")
+        source = self._tree("staged", "new")
+        runtime.swap_runtime_tree(source, target)
+        self.assertEqual((target / ".hmz_ai_runtime_ready").read_text(encoding="utf-8"), "new")
+        self.assertFalse(stale.exists())
 
 
 class VersionTests(unittest.TestCase):
