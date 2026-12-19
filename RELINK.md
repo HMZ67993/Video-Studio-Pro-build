@@ -111,8 +111,8 @@ holds the old libraries, and its output would be about the old build.
 - the preview played and the export completed with sound.
 
 If any of the `Qt6Core` or `Qt6Widgets` conditions is missing, the verification has **failed**. A
-required library with no OS-confirmed path is a failure, not a partial pass. `loaded library unverified` in the output is a failure, with
-the reason in brackets. A hash with no OS-confirmed path beside it - `package on disk` - is a
+required library with no OS-confirmed path is a failure, not a partial pass. `loaded library unverified`
+for `Qt6Core` or `Qt6Widgets` is a failure, with the reason in brackets. A hash with no OS-confirmed path beside it - `package on disk` - is a
 statement about a file, not about the process, and does not count.
 
 **The line that proves it** is this one, with your run id, your path and your hash in it:
@@ -125,8 +125,9 @@ did not take.
 8. **If you also want a claim about Qt6Multimedia**, make it its own check: play a preview with
    sound, then reopen About in the same run. If the audio path loaded the library, its line now names
    the file and its hash, and you can compare it with `Get-FileHash` of the multimedia file you
-   installed. If it still reads `loaded library unverified`, the application is not using it on this
-   machine, and no claim is made about it either way. The export block written when an export starts
+   installed. If it still reads `loaded library unverified`, loading was not confirmed; nothing follows
+   from that about whether the application uses it, no conclusion can be drawn either way, and no
+   claim is made about it. The export block written when an export starts
    is recorded before the export runs, so it is not where a multimedia check belongs.
 
 If you rebuilt the application rather than only swapping files, its own self-test is the second half

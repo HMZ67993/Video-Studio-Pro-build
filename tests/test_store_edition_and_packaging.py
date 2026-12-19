@@ -739,7 +739,30 @@ class QtProvenanceTests(unittest.TestCase):
         self.assertIn("`Qt6Multimedia` is **not** part of this rule", relink)
         self.assertIn("that is expected and is not a failure", relink)
         self.assertIn("If you also want a claim about Qt6Multimedia", relink)
-        self.assertIn("no claim is made about it either way", relink)
+        self.assertIn("no claim is made about it", relink)
+
+    def test_no_failure_sentence_is_left_unscoped(self):
+        """The defect this pins: a general failure rule sitting two lines under a Multimedia exemption.
+
+        Any sentence that calls an unverified library a failure has to name Qt6Core or Qt6Widgets,
+        or the document argues with itself and a buyer reads a pass as a failure.
+        """
+        import re as _re
+        relink = _re.sub(r"\s+", " ", (ROOT / "RELINK.md").read_text(encoding="utf-8"))
+        self.assertNotIn("`loaded library unverified` in the output is a failure", relink,
+                         "the old unscoped sentence must not come back")
+        for sentence in _re.split(r"(?<=[.!?]) ", relink):
+            lowered = sentence.lower()
+            if "unverified" in lowered and "failure" in lowered and "not a failure" not in lowered:
+                self.assertTrue("qt6core" in lowered or "qt6widgets" in lowered,
+                                f"a failure sentence must name the required libraries: {sentence!r}")
+
+    def test_no_conclusion_is_drawn_from_an_unverified_multimedia_line(self):
+        """Unverified means loading was not confirmed. It does not mean the library is unused."""
+        import re as _re
+        relink = _re.sub(r"\s+", " ", (ROOT / "RELINK.md").read_text(encoding="utf-8"))
+        self.assertNotIn("the application is not using it", relink)
+        self.assertIn("no conclusion can be drawn either way", relink)
 
     def test_the_claim_is_scoped_to_the_modules_that_are_measured(self):
         import video_studio_qtinfo as qtinfo
