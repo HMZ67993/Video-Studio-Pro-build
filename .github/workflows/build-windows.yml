@@ -412,9 +412,14 @@ jobs:
           $report | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) { throw "Publishing the AI runtime to Hugging Face failed (exit $code)" }
 
-          $repoId = "${{ steps.publish_runtime.outputs.repo_id }}"
+          # Read the id from the script's own output. A step cannot read its own output with
+          # ${{ steps.<id>.outputs.* }}: the expression is filled in before the step runs, so it is
+          # always empty there - which is exactly how this failed once, after both files had
+          # uploaded successfully.
+          $repoId = ($report | Where-Object { $_ -like "REPO_ID=*" } | Select-Object -First 1)
+          if ($repoId) { $repoId = $repoId.Substring("REPO_ID=".Length) }
           if (-not $repoId) { throw "the publish script did not report a repository id" }
-          if ("${{ steps.publish_runtime.outputs.constant_matches }}" -ne "yes") {
+          if ($report | Where-Object { $_ -like "CONSTANT_MATCHES=no" }) {
             Write-Host "::warning title=AI runtime::published under $repoId, which is not the repository in video_studio_ai_runtime.AI_RUNTIME_REPO; the app constant has to be changed deliberately"
           }
 

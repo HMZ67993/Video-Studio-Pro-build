@@ -146,6 +146,7 @@ def run(repo: str, files: Iterable[Path], token: Optional[str], out: Any = None)
         raise PublishError(f"could not create or find {target}: {type(exc).__name__}: {exc}") from exc
     publish(api, target, files)
     print(f"REPO_ID={target}")
+    print(f"CONSTANT_MATCHES={'yes' if matches else 'no'}")
     if out:
         with open(out, "a", encoding="utf-8") as handle:
             handle.write(f"repo_id={target}\n")

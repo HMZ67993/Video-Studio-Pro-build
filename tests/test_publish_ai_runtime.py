@@ -166,6 +166,25 @@ class EntryPointTests(TempFiles):
         self.assertIn("repo_id=someone-else/repo", written)
         self.assertIn("constant_matches=no", written)
 
+    def test_the_repository_id_and_the_match_flag_are_printed_for_the_workflow(self):
+        """The workflow reads these two lines from stdout.
+
+        A step cannot read its own output with ${{ steps.<id>.outputs.* }} - that expression is
+        filled in before the step runs - so the id has to come back through stdout, and this pins
+        the shape the workflow parses.
+        """
+        import contextlib
+        import io
+        path = self.make("bundle.zip", b"runtime bytes")
+        api = FakeApi(whoami="HMZ-Bytes")
+        buffer = io.StringIO()
+        with mock.patch.dict(sys.modules, {"huggingface_hub": mock.MagicMock(HfApi=lambda token=None: api)}), \
+                contextlib.redirect_stdout(buffer):
+            pub.run("hmzbytes/repo", [path], "token")
+        out = buffer.getvalue()
+        self.assertIn("REPO_ID=HMZ-Bytes/repo", out)
+        self.assertIn("CONSTANT_MATCHES=no", out)
+
     def test_a_create_failure_stops_before_any_upload(self):
         path = self.make("bundle.zip", b"runtime bytes")
         api = FakeApi(create_error=RuntimeError("403 Forbidden"))
