@@ -451,7 +451,7 @@ jobs:
               Get-Content upload.json -ErrorAction SilentlyContinue
               throw "Uploading $file to Hugging Face failed ($code)"
             }
-            Write-Host "uploaded $file: HTTP $code"
+            Write-Host "${file}: uploaded, HTTP $code"
           }
 
           # Prove the file the app will ask for actually resolves with no credentials at all. This

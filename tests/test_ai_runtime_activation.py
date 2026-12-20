@@ -245,6 +245,28 @@ def test_the_publish_step_only_runs_for_a_release_tag_or_a_manual_dispatch():
     )
 
 
+def test_no_powershell_string_interpolates_a_variable_before_a_colon():
+    """`"$file: ..."` is a parse error in PowerShell, and it kills the whole step.
+
+    The publish step shipped with `Write-Host "uploaded $file: HTTP $code"`. PowerShell reads
+    `$file:` as a scope-qualified variable, refuses to parse the script at all, and the job fails
+    before the first line runs: no repository created, no upload, no probe. The step had never been
+    executed, so nothing caught it. `$env:` and the other scope prefixes are the only legitimate
+    form; everything else needs `${name}`.
+    """
+    import re
+
+    root = Path(__file__).parents[1]
+    workflow = (root / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+    scopes = ("env", "global", "local", "script", "private", "using", "variable", "function")
+    bad = []
+    for number, line in enumerate(workflow.splitlines(), start=1):
+        for match in re.finditer(r"\$([A-Za-z_][A-Za-z0-9_]*):", line):
+            if match.group(1).lower() not in scopes:
+                bad.append(f"line {number}: {match.group(0)} in {line.strip()}")
+    assert not bad, "a $name: inside a PowerShell string is a parse error, use ${name}:\n" + "\n".join(bad)
+
+
 def test_an_identical_runtime_is_not_uploaded_again():
     """The upload is skipped when the file already there is the same bytes.
 
