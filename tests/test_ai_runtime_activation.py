@@ -221,10 +221,14 @@ def test_a_wrong_checksum_refuses_the_package(tmp_path, monkeypatch):
 def test_the_workflow_publishes_to_hugging_face_and_proves_it_is_public():
     root = Path(__file__).parents[1]
     workflow = (root / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
-    assert "huggingface.co/api/repos/create" in workflow
-    assert "huggingface.co/api/models/$($env:HF_REPO)/upload/main/$file" in workflow
+    assert "tools/publish_ai_runtime.py" in workflow
     assert "secrets.HF_TOKEN" in workflow
     assert "resolve/main/HMZ_AI_Runtime_Windows_Py312.zip" in workflow
+    # The probe must use the repository the script actually published to, not the constant.
+    assert 'https://huggingface.co/$repoId/resolve/main/HMZ_AI_Runtime_Windows_Py312.zip' in workflow
+    # The hand-rolled HTTP create/upload pair is gone: it reported a create that had not happened.
+    assert "huggingface.co/api/repos/create" not in workflow
+    assert "upload/main/$file" not in workflow
     # The old GitHub-release route for the runtime must be gone, not merely unused.
     assert "tag_name: ai-runtime" not in workflow
 
@@ -276,11 +280,9 @@ def test_an_identical_runtime_is_not_uploaded_again():
     """
     root = Path(__file__).parents[1]
     workflow = (root / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
-    assert "huggingface.co/api/models/$($env:HF_REPO)/tree/main" in workflow
-    assert "$existing.lfs.oid.ToLower() -eq $localHash" in workflow
-    assert "upload skipped" in workflow
-    # Fail open: when the listing is unreadable the files are uploaded, not skipped.
-    assert "could not read the existing file list: every file will be uploaded" in workflow
-    skip = workflow.index("upload skipped")
-    upload = workflow.index("upload/main/$file", skip)
-    assert skip < upload, "the skip decision must be made before the upload call"
+    assert "tools/publish_ai_runtime.py" in workflow
+    script = (root / "tools" / "publish_ai_runtime.py").read_text(encoding="utf-8")
+    assert "upload skipped" in script
+    assert "could not read the existing" in script
+    # Fail open: an unreadable listing returns None, and None never skips.
+    assert "return None" in script

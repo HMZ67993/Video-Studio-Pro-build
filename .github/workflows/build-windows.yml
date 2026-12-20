@@ -381,6 +381,7 @@ jobs:
             LICENSES/GPL-3.0.txt
 
       - name: Publish the AI runtime bundle to Hugging Face
+        id: publish_runtime
         # The app downloads the runtime from a public Hugging Face file, not from a GitHub release:
         # a public file is a plain HTTPS GET with no API call and no token, and it can be fetched by
         # an installed app on a machine that has never seen this repository. This step is what puts
@@ -393,71 +394,34 @@ jobs:
           HF_REPO: hmzbytes/hmz-video-studio-pro-ai-runtime
         run: |
           if (-not $env:HF_TOKEN) { throw "HF_TOKEN is not set: the AI runtime cannot be published" }
-          $auth = "Authorization: Bearer $($env:HF_TOKEN)"
-          $owner, $name = $env:HF_REPO.Split('/')
 
-          # Create the repository if it is not there yet. 409 means it already exists, which is the
-          # normal case on every build after the first, and is not an error.
-          $payload = @{ name = $name; type = "model"; private = $false } | ConvertTo-Json
-          $create = "https://huggingface.co/api/repos/create"
-          $status = curl.exe -s -o create-repo.json -w "%{http_code}" -X POST $create `
-            -H $auth -H "Content-Type: application/json" --data-binary $payload
-          if ($status -notin @("200", "201", "409")) {
-            Get-Content create-repo.json -ErrorAction SilentlyContinue
-            throw "Could not create or find the Hugging Face repository ($status)"
-          }
-          Write-Host "repository $($env:HF_REPO): HTTP $status"
+          # The client library owns this protocol. The hand-rolled HTTP version reported a
+          # repository create that had not happened and then an upload 404 that named no cause,
+          # which cost two builds to read. It is installed here rather than assumed, so the step
+          # does not depend on what the build happened to leave in the runner's environment.
+          python -m pip install --quiet --disable-pip-version-check "huggingface_hub>=0.34"
 
-          # What is already there, so an unchanged runtime is not uploaded again. The runtime is the
-          # same file across most builds, and pushing the same hundreds of megabytes on every release
-          # tag is traffic on his free account for no gain. If the listing cannot be read, upload:
-          # a redundant upload is cheap, a stale file the app downloads and then rejects is not.
-          $remote = $null
-          $tree = curl.exe -s "https://huggingface.co/api/models/$($env:HF_REPO)/tree/main" -H $auth
-          try {
-            # @() because ConvertFrom-Json hands back a bare object for a one-element array.
-            $parsed = @($tree | ConvertFrom-Json)
-            if ($parsed.Count -ge 1 -and $parsed[0].path) {
-              $remote = @{}
-              foreach ($entry in $parsed) { $remote[$entry.path] = $entry }
-              Write-Host "existing files in $($env:HF_REPO): $($remote.Keys -join ', ')"
-            }
-          } catch { $remote = $null }
-          if (-not $remote) { Write-Host "could not read the existing file list: every file will be uploaded" }
+          # Prints whoami, the create_repo result, one line per file, and the repository id it
+          # actually used. The id can differ from HF_REPO when the token belongs to another
+          # account; the probes below then check the file that was really published.
+          $report = python tools/publish_ai_runtime.py --repo $env:HF_REPO `
+            --file dist/HMZ_AI_Runtime_Windows_Py312.zip `
+            --file dist/HMZ_AI_Runtime_Windows_Py312.sha256 `
+            --github-output $env:GITHUB_OUTPUT
+          $code = $LASTEXITCODE
+          $report | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) { throw "Publishing the AI runtime to Hugging Face failed (exit $code)" }
 
-          foreach ($path in @("dist/HMZ_AI_Runtime_Windows_Py312.zip",
-                              "dist/HMZ_AI_Runtime_Windows_Py312.sha256")) {
-            if (-not (Test-Path $path)) { throw "$path was not built" }
-            $file = Split-Path $path -Leaf
-
-            # Identical means the same size and, for a file stored through LFS, the same sha256
-            # (Hugging Face reports it as the LFS object id). A file small enough to be stored
-            # without LFS carries no content hash we can compare, so it is uploaded.
-            $localHash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
-            $localSize = (Get-Item $path).Length
-            $existing = if ($remote) { $remote[$file] } else { $null }
-            if ($existing -and $existing.lfs -and $existing.lfs.oid) {
-              $remoteSize = if ($existing.lfs.size) { $existing.lfs.size } else { $existing.size }
-              if ([int64]$remoteSize -eq $localSize -and $existing.lfs.oid.ToLower() -eq $localHash) {
-                Write-Host "$file is already there and identical (sha256 $localHash, $localSize bytes): upload skipped"
-                continue
-              }
-            }
-
-            $upload = "https://huggingface.co/api/models/$($env:HF_REPO)/upload/main/$file"
-            $code = curl.exe -s -o upload.json -w "%{http_code}" -X POST $upload `
-              -H $auth -H "Content-Type: application/octet-stream" --data-binary "@$path"
-            if ($code -notin @("200", "201")) {
-              Get-Content upload.json -ErrorAction SilentlyContinue
-              throw "Uploading $file to Hugging Face failed ($code)"
-            }
-            Write-Host "${file}: uploaded, HTTP $code"
+          $repoId = "${{ steps.publish_runtime.outputs.repo_id }}"
+          if (-not $repoId) { throw "the publish script did not report a repository id" }
+          if ("${{ steps.publish_runtime.outputs.constant_matches }}" -ne "yes") {
+            Write-Host "::warning title=AI runtime::published under $repoId, which is not the repository in video_studio_ai_runtime.AI_RUNTIME_REPO; the app constant has to be changed deliberately"
           }
 
           # Prove the file the app will ask for actually resolves with no credentials at all. This
           # is the only check that matters to an installed copy: a 200 from the upload API says the
           # bytes arrived, not that a stranger can read them.
-          $url = "https://huggingface.co/$($env:HF_REPO)/resolve/main/HMZ_AI_Runtime_Windows_Py312.zip"
+          $url = "https://huggingface.co/$repoId/resolve/main/HMZ_AI_Runtime_Windows_Py312.zip"
           $checksumUrl = "$url.sha256"
           foreach ($probe in @($url, $checksumUrl)) {
             $code = curl.exe -s -o NUL -w "%{http_code}" --range 0-0 $probe
