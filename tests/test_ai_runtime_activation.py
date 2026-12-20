@@ -227,3 +227,38 @@ def test_the_workflow_publishes_to_hugging_face_and_proves_it_is_public():
     assert "resolve/main/HMZ_AI_Runtime_Windows_Py312.zip" in workflow
     # The old GitHub-release route for the runtime must be gone, not merely unused.
     assert "tag_name: ai-runtime" not in workflow
+
+
+def test_the_publish_step_only_runs_for_a_release_tag_or_a_manual_dispatch():
+    """A push to main or a release branch builds, but it must not republish the runtime.
+
+    This is what he was told, so it is pinned here: widening the guard would start pushing the
+    runtime on every commit, which is traffic on his account for a file that did not change.
+    """
+    root = Path(__file__).parents[1]
+    workflow = (root / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+    lines = workflow.splitlines()
+    step = next(i for i, line in enumerate(lines) if "Publish the AI runtime bundle" in line)
+    guard = next(line.strip() for line in lines[step:step + 12] if line.strip().startswith("if:"))
+    assert guard == (
+        "if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'"
+    )
+
+
+def test_an_identical_runtime_is_not_uploaded_again():
+    """The upload is skipped when the file already there is the same bytes.
+
+    The comparison has to be able to fail open: a file list that cannot be read must lead to an
+    upload, never to a skipped upload, because a skipped upload of a changed bundle leaves the app
+    downloading an old package whose hash then does not match.
+    """
+    root = Path(__file__).parents[1]
+    workflow = (root / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+    assert "huggingface.co/api/models/$($env:HF_REPO)/tree/main" in workflow
+    assert "$existing.lfs.oid.ToLower() -eq $localHash" in workflow
+    assert "upload skipped" in workflow
+    # Fail open: when the listing is unreadable the files are uploaded, not skipped.
+    assert "could not read the existing file list: every file will be uploaded" in workflow
+    skip = workflow.index("upload skipped")
+    upload = workflow.index("upload/main/$file", skip)
+    assert skip < upload, "the skip decision must be made before the upload call"

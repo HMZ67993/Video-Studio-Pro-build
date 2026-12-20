@@ -408,10 +408,42 @@ jobs:
           }
           Write-Host "repository $($env:HF_REPO): HTTP $status"
 
+          # What is already there, so an unchanged runtime is not uploaded again. The runtime is the
+          # same file across most builds, and pushing the same hundreds of megabytes on every release
+          # tag is traffic on his free account for no gain. If the listing cannot be read, upload:
+          # a redundant upload is cheap, a stale file the app downloads and then rejects is not.
+          $remote = $null
+          $tree = curl.exe -s "https://huggingface.co/api/models/$($env:HF_REPO)/tree/main" -H $auth
+          try {
+            # @() because ConvertFrom-Json hands back a bare object for a one-element array.
+            $parsed = @($tree | ConvertFrom-Json)
+            if ($parsed.Count -ge 1 -and $parsed[0].path) {
+              $remote = @{}
+              foreach ($entry in $parsed) { $remote[$entry.path] = $entry }
+              Write-Host "existing files in $($env:HF_REPO): $($remote.Keys -join ', ')"
+            }
+          } catch { $remote = $null }
+          if (-not $remote) { Write-Host "could not read the existing file list: every file will be uploaded" }
+
           foreach ($path in @("dist/HMZ_AI_Runtime_Windows_Py312.zip",
                               "dist/HMZ_AI_Runtime_Windows_Py312.sha256")) {
             if (-not (Test-Path $path)) { throw "$path was not built" }
             $file = Split-Path $path -Leaf
+
+            # Identical means the same size and, for a file stored through LFS, the same sha256
+            # (Hugging Face reports it as the LFS object id). A file small enough to be stored
+            # without LFS carries no content hash we can compare, so it is uploaded.
+            $localHash = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+            $localSize = (Get-Item $path).Length
+            $existing = if ($remote) { $remote[$file] } else { $null }
+            if ($existing -and $existing.lfs -and $existing.lfs.oid) {
+              $remoteSize = if ($existing.lfs.size) { $existing.lfs.size } else { $existing.size }
+              if ([int64]$remoteSize -eq $localSize -and $existing.lfs.oid.ToLower() -eq $localHash) {
+                Write-Host "$file is already there and identical (sha256 $localHash, $localSize bytes): upload skipped"
+                continue
+              }
+            }
+
             $upload = "https://huggingface.co/api/models/$($env:HF_REPO)/upload/main/$file"
             $code = curl.exe -s -o upload.json -w "%{http_code}" -X POST $upload `
               -H $auth -H "Content-Type: application/octet-stream" --data-binary "@$path"
