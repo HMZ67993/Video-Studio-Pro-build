@@ -133,7 +133,7 @@ def test_every_runtime_reason_has_a_message_in_both_languages():
 
 def test_the_download_url_is_the_public_hugging_face_file():
     """One constant decides where the runtime lives, and the URL is derived from it."""
-    expected = ("https://huggingface.co/hmzbytes/hmz-video-studio-pro-ai-runtime"
+    expected = ("https://huggingface.co/HMZ-Bytes/hmz-video-studio-pro-ai-runtime"
                 "/resolve/main/HMZ_AI_Runtime_Windows_Py312.zip")
     assert runtime.runtime_base_url() + "/" + runtime.ASSET_NAME == expected
 
@@ -216,6 +216,62 @@ def test_a_wrong_checksum_refuses_the_package(tmp_path, monkeypatch):
             assert exc.reason == "runtime_checksum_mismatch"
         else:
             raise AssertionError("a package whose hash does not match must be refused")
+
+
+def test_the_checksum_falls_back_to_the_api_record_when_the_sidecar_is_not_served():
+    """Measured on 20 Dec: the `.sha256` beside the package answered 404 while the package itself
+    answered 200. The API records the same hash as the LFS object id, so a sidecar that is not
+    served must not stop an install."""
+    import io
+    import json as _json
+
+    tree = [
+        {"type": "file", "path": "README.md", "size": 10},
+        {"type": "file", "path": runtime.ASSET_NAME, "size": 96747212,
+         "lfs": {"oid": "52D0F24DE9F83E9A241DA50F578349BE8D475A4EFF953A9B0CDBC4D5433E68BF", "size": 96747212}},
+    ]
+
+    class Response(io.BytesIO):
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(request, timeout=0):
+        return Response(_json.dumps(tree).encode())
+
+    with patch("urllib.request.urlopen", fake_urlopen):
+        got = runtime.published_sha256_from_api("HMZ-Bytes/hmz-video-studio-pro-ai-runtime")
+    assert got == "52d0f24de9f83e9a241da50f578349be8d475a4eff953a9b0cdbc4d5433e68bf"
+
+    def broken(request, timeout=0):
+        raise OSError("no network")
+
+    with patch("urllib.request.urlopen", broken):
+        assert runtime.published_sha256_from_api("HMZ-Bytes/hmz-video-studio-pro-ai-runtime") == ""
+
+
+def test_the_repository_is_the_account_that_can_actually_publish_it():
+    """The owner in the constant must be the account the publishing token belongs to.
+
+    It was `hmzbytes`, which is the name we expected; the token belongs to `HMZ-Bytes`. A create
+    call in one namespace then reported success while the upload, asking for the other, answered
+    404 "Repository not found" - two builds spent on a difference of letter case.
+    """
+    root = Path(__file__).parents[1]
+    source = (root / "video_studio_ai_runtime.py").read_text(encoding="utf-8")
+    assert 'AI_RUNTIME_REPO = "HMZ-Bytes/hmz-video-studio-pro-ai-runtime"' in source
+    assert 'AI_RUNTIME_REPO = "hmzbytes' not in source
+    with patch.dict("os.environ", {}, clear=False):
+        import os
+        os.environ.pop("HMZ_AI_BASE_URL", None)
+        os.environ.pop("HMZ_AI_REPOSITORY", None)
+        assert runtime.runtime_base_url() == (
+            "https://huggingface.co/HMZ-Bytes/hmz-video-studio-pro-ai-runtime/resolve/main"
+        )
 
 
 def test_the_workflow_publishes_to_hugging_face_and_proves_it_is_public():

@@ -29,7 +29,11 @@ from typing import Callable, Optional
 APP_NAME = "HMZVideoStudioPro"
 # Where the optional runtime package lives. One constant, so moving it again is one edit: the
 # download URL is derived from these two, and HMZ_AI_BASE_URL overrides both at runtime.
-AI_RUNTIME_REPO = "hmzbytes/hmz-video-studio-pro-ai-runtime"
+# The token that publishes this file belongs to the account HMZ-Bytes, so the repository lives
+# there. A namespace is not a preference: a token can only write inside its own account, and
+# asking for another one produced a create call that reported success and an upload that could
+# not find the repository. Verified against the published file, not against the plan.
+AI_RUNTIME_REPO = "HMZ-Bytes/hmz-video-studio-pro-ai-runtime"
 AI_RUNTIME_REVISION = "main"
 
 
@@ -87,6 +91,40 @@ def _repository() -> str:
     except Exception:
         pass
     return repo or AI_RUNTIME_REPO
+
+
+def published_sha256_from_api(repo: str, asset: str = ASSET_NAME,
+                              revision: str = AI_RUNTIME_REVISION) -> str:
+    """The sha256 Hugging Face records for the published package, read from its public API.
+
+    This exists because the `.sha256` file beside the package is not always served: measured on
+    20 Dec, `/resolve/` and `/raw/` answered 404 for it while the package itself answered 200, and
+    minutes earlier both answered 200. A checksum that flaps between present and absent must not
+    decide whether a user can install the runtime, so the API's own record of the file - the LFS
+    object id, which is its sha256 - is the fallback. Both are public and need no token.
+
+    Returns "" when nothing could be read; the caller then refuses the download, as before.
+    """
+    if not repo or "/" not in repo:
+        return ""
+    url = f"https://huggingface.co/api/models/{repo}/tree/{revision}"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(req, timeout=30) as response:
+            entries = json.loads(response.read().decode("utf-8", errors="ignore") or "[]")
+    except Exception as exc:
+        _log_failure("runtime_checksum_unavailable", f"{url} -> {type(exc).__name__}: {exc}")
+        return ""
+    if not isinstance(entries, list):
+        return ""
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("path") != asset:
+            continue
+        lfs = entry.get("lfs") or {}
+        digest = str(lfs.get("oid") or "").strip().lower()
+        if len(digest) == 64 and all(c in "0123456789abcdef" for c in digest):
+            return digest
+    return ""
 
 
 def runtime_dir() -> Path:
@@ -223,7 +261,21 @@ def install_runtime(progress: Optional[Callable[[int], None]] = None,
     # The package itself is fetched by the download loop below, so a missing file is discovered
     # there; the checksum is fetched first because a package with no published hash is refused
     # before a single byte of it is downloaded.
-    expected_hash = fetch_checksum()
+    try:
+        expected_hash = fetch_checksum()
+    except AIRuntimeUnavailable as exc:
+        # The checksum file was not served. Before refusing, ask the API what hash it records for
+        # the package: the file and the API are two views of the same publication, and the API is
+        # the one that did not flap when the file did.
+        if exc.reason != "runtime_not_found":
+            raise
+        expected_hash = published_sha256_from_api(repo)
+        if not expected_hash:
+            # Neither the file nor the API knows this package. "Not found" is the honest reason
+            # then: there is nothing published to verify, not a checksum that is wrong.
+            raise
+        _log_failure("runtime_checksum_from_api",
+                     f"{checksum_url} was not served; using the API record")
     if not expected_hash:
         # Refused before a single byte of the package is downloaded: a package nobody published a
         # hash for cannot be verified, and an unverified native runtime is not something to install.
@@ -278,7 +330,11 @@ def install_runtime(progress: Optional[Callable[[int], None]] = None,
         staging.mkdir()
         source = extract_runtime_archive(archive, staging)
         marker = source / ".hmz_ai_runtime_ready"
-        marker.write_text(str(release.get("tag_name") or "latest"), encoding="utf-8")
+        # The marker names what was installed, from the same two constants the URL came from. It
+        # used to read `release.get("tag_name")`, left over from the GitHub-release route: `release`
+        # no longer exists there, so every successful download would have died at this line with a
+        # NameError, after the bytes had arrived and the hash had matched.
+        marker.write_text(f"{repo}@{AI_RUNTIME_REVISION} {expected_hash}", encoding="utf-8")
         # Build the new tree beside the live one, validate it, then swap in one rename. The old
         # sequence deleted the last good copy first, renamed the live tree away, and only then
         # copied: between those two steps the expected path was empty, and a crash there cost the
