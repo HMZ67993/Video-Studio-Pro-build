@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -13,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 import numpy as np  # noqa: E402
 
 import video_studio as vs  # noqa: E402
+import video_studio_entitlements as entitlements  # noqa: E402
 from video_studio_core import TimelineClip, blend_layers  # noqa: E402
 from video_studio_plugins import SilenceRemoverPlugin, detect_silences  # noqa: E402
 from video_studio_stickers import sticker_file  # noqa: E402
@@ -41,7 +43,10 @@ class TestV2(unittest.TestCase):
         self.assertTrue(np.array_equal(blend_layers(base.copy(), top, np.zeros_like(alpha)), base))
 
     def test_stickers_share_one_visible_lane(self):
-        with tempfile.TemporaryDirectory() as d:
+        # Pro, because every built-in sticker is behind the sticker_library gate now that the
+        # gate lives in add_sticker_to_timeline rather than only in the button that calls it.
+        with mock.patch.object(entitlements, "is_pro", return_value=True), \
+                tempfile.TemporaryDirectory() as d:
             ctl = vs.StudioAppController(custom_data_dir=Path(d))
             a = sticker_file("star", ctl.stickers_dir(), "#FFD60A")
             b = sticker_file("heart", ctl.stickers_dir(), "#FF3B30")
@@ -58,7 +63,9 @@ class TestV2(unittest.TestCase):
             self.assertEqual(kinds, ["video", "sticker", "sticker", "text", "audio"])
 
     def test_sticker_names_and_import(self):
-        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as src:
+        # An own-image sticker is a Pro feature, and the gate is in add_sticker_to_timeline.
+        with mock.patch.object(entitlements, "is_pro", return_value=True), \
+                tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as src:
             ctl = vs.StudioAppController(custom_data_dir=Path(d))
             f = Path(src) / "my_logo.png"
             f.write_bytes(Path(sticker_file("star", Path(src), "#FFD60A")).read_bytes())

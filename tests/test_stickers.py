@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -12,6 +13,7 @@ sys.path.insert(0, str(ROOT))
 import numpy as np  # noqa: E402
 
 import video_studio as vs  # noqa: E402
+import video_studio_entitlements as entitlements  # noqa: E402
 from video_studio_core import TimelineClip, VideoStudioProject, probe_media_duration  # noqa: E402
 from video_studio_stickers import COLORS, STICKERS, render_frame, sticker_file  # noqa: E402
 
@@ -38,7 +40,8 @@ class TestStickers(unittest.TestCase):
             self.assertTrue(static.exists() and anim.exists())
             self.assertGreater(probe_media_duration(str(anim)), 0.2)
             ctl = vs.StudioAppController(custom_data_dir=Path(d))
-            self.assertTrue(ctl.add_sticker_to_timeline(str(anim), 1.0))
+            with mock.patch.object(entitlements, "is_pro", return_value=True):
+                self.assertTrue(ctl.add_sticker_to_timeline(str(anim), 1.0))
             clips = [c for t in ctl.project.tracks for c in t.clips if c.clip_type == "sticker"]
             self.assertEqual(len(clips), 1)
             self.assertAlmostEqual(clips[0].timeline_start, 1.0, delta=0.01)

@@ -563,6 +563,15 @@ class StudioAppController:
         path = Path(path_str)
         if not path.exists():
             return False
+        # The gate lives here, not only in the button that adds a sticker: the same clip can arrive
+        # by drag-and-drop onto the preview or the timeline, and a gate on one entry point is a hole
+        # in the other. Every path to a sticker clip goes through this method.
+        sticker_id = str((meta or {}).get("sticker_id") or "")
+        if sticker_id:
+            if not entitlements.sticker_allowed(sticker_id):
+                return False
+        elif not entitlements.own_sticker_allowed():
+            return False
         if str(path) not in self.media_bin:
             self.media_bin.append(str(path))
         start = round(max(0.0, self.project.playhead_sec if at is None else at), 3)
@@ -3291,7 +3300,14 @@ if HAS_QT:
                             if Path(p).parent != c.my_stickers_dir():
                                 imported = c.import_stickers([p])  # keep external stickers in "my stickers" too
                                 use = imported[0] if imported else p
-                        added |= c.add_sticker_to_timeline(use, at=at, track_id=track_id, meta=(meta or None) if meta and meta.get("sticker_id") else None)
+                        placed = c.add_sticker_to_timeline(
+                            use, at=at, track_id=track_id,
+                            meta=(meta or None) if meta and meta.get("sticker_id") else None)
+                        if not placed:
+                            # A drop that a gate refuses must say so: silence reads as a broken drag.
+                            key = "sticker_library" if (meta and meta.get("sticker_id")) else "sticker_own_image"
+                            locks.explain(self, key, c.lang)
+                        added |= placed
                     elif ext in (".srt", ".hvsp"):
                         added |= c.open_cli_file(p)
                     elif Path(p).suffix.lower() in MEDIA_EXTS:

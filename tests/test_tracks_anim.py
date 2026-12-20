@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -11,6 +12,7 @@ sys.path.insert(0, str(Path(os.path.abspath(__file__)).parent.parent))
 import numpy as np  # noqa: E402
 
 import video_studio as vs  # noqa: E402
+import video_studio_entitlements as entitlements  # noqa: E402
 from video_studio_core import TimelineClip, VideoStudioProject, blend_layers, clip_animation_state, track_accepts  # noqa: E402
 from video_studio_i18n import track_display_name  # noqa: E402
 from video_studio_stickers import STICKERS, clip_display_name, sticker_file  # noqa: E402
@@ -24,6 +26,9 @@ class TestStickerTracks(unittest.TestCase):
         self.assertEqual([t.track_type for t in p.tracks], ["video", "sticker", "text", "audio"])
 
     def test_sticker_goes_to_sticker_track_and_name_follows_language(self):
+        self._pro = mock.patch.object(entitlements, "is_pro", return_value=True)
+        self._pro.start()
+        self.addCleanup(self._pro.stop)
         with tempfile.TemporaryDirectory() as d:
             ctl = vs.StudioAppController(custom_data_dir=Path(d))
             f = sticker_file("star", Path(d), "#FFD60A")
@@ -71,6 +76,9 @@ class TestAnimBlend(unittest.TestCase):
         self.assertLess(clip_animation_state(c, 2.95, 960, 540)[4], 0.5)
 
     def test_animated_sticker_changes_render(self):
+        self._pro = mock.patch.object(entitlements, "is_pro", return_value=True)
+        self._pro.start()
+        self.addCleanup(self._pro.stop)
         with tempfile.TemporaryDirectory() as d:
             ctl = vs.StudioAppController(custom_data_dir=Path(d))
             f = sticker_file("star", Path(d), "#FFD60A")
