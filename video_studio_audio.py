@@ -44,7 +44,7 @@ def audio_signature(project: Any) -> str:
 
 def render_preview_wav(project: Any, ffmpeg: str, out_path: Path, cancel: Optional[Callable[[], bool]] = None) -> bool:
     """Mix the audible clips into `out_path` (44.1 kHz stereo WAV). Returns False if there is nothing to play."""
-    dur = max(0.5, project.total_duration())
+    dur = max(0.05, project.total_duration())
     mix = build_audio_mix(project, ffmpeg, dur, first_input_index=0)
     if mix is None:
         return False

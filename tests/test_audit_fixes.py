@@ -41,7 +41,9 @@ class SpeedIntegralTests(unittest.TestCase):
             previous = offset
 
     def test_the_offset_is_the_integral_not_the_product(self):
-        clip = make_clip(speed_curve="montage")
+        # Enough source that the curve is not scaled down to fit: this test is about the integral,
+        # not about the fit. (tests/test_duration_and_speed_curve.py owns the fit.)
+        clip = make_clip(speed_curve="montage", source_out=30.0)
         # Midpoint sampling of the same curve, done here independently.
         duration, steps = 5.0, 320
         total = 0.0

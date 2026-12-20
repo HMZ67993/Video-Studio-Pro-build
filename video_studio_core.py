@@ -274,12 +274,34 @@ def speed_source_offset(clip: Any, local_t: float) -> float:
     curve = str(getattr(clip, "speed_curve", "constant") or "constant")
     if curve in ("", "constant"):
         return t * base
-    steps = max(8, int(64 * t / duration))
+    # A curve is a shape over the clip, and a fast one can ask for more source than the clip has.
+    # "Montage" averages 1.87x, so on a clip whose slot equals its source length the source ran out
+    # at about a third of the way in and the rest of the clip was a frozen frame over silence. When
+    # the curve would overrun, the whole shape is scaled down to fit the source exactly; when it
+    # would not, nothing changes. Fitting keeps the clip the length the user sized and uses the
+    # whole source, which clamping the slot or holding the last frame do not.
+    raw_total = _curve_integral(curve, base, duration, duration)
+    available = float(getattr(clip, "source_out", 0.0) or 0.0) - float(getattr(clip, "source_in", 0.0) or 0.0)
+    if raw_total > 0.0 and available > 0.05 and raw_total > available:
+        return _curve_integral(curve, base, t, duration) * (available / raw_total)
+    return _curve_integral(curve, base, t, duration)
+
+
+def _curve_integral(curve: str, base: float, t: float, duration: float = 0.0) -> float:
+    """Integrate the speed curve from 0 to `t` over a clip of `duration` seconds.
+
+    The curve is defined on the clip's normalised position, so the integral has to know the clip's
+    length to sample it. `duration` defaults to `t`, which is only right for the full-length call.
+    """
+    span = max(1e-6, float(duration or t))
+    if t <= 0.0:
+        return 0.0
+    steps = max(8, int(64 * t / span))
     dt = t / steps if steps else 0.0
     total = 0.0
     for i in range(steps):
         mid = (i + 0.5) * dt
-        total += evaluate_speed_curve(curve, mid / duration, base) * dt
+        total += evaluate_speed_curve(curve, mid / span, base) * dt
     return total
 
 
@@ -1517,7 +1539,10 @@ class VideoStudioProject:
         return ASPECT_RATIOS.get(self.aspect_ratio, (1920, 1080))
 
     def total_duration(self) -> float:
-        max_end = 5.0
+        # The project's own length, not a default. This used to start at 5.0, which meant a four
+        # second project exported as five seconds: the last second was a frozen frame over silence.
+        # An empty project is zero seconds long, and export refuses an empty timeline by name.
+        max_end = 0.0
         for trk in self.tracks:
             for c in trk.clips:
                 if c.timeline_end > max_end:
@@ -2440,7 +2465,9 @@ class VideoStudioProject:
         out_file = Path(output_path)
         out_file.parent.mkdir(parents=True, exist_ok=True)
         scale = RESOLUTION_PRESETS.get(resolution_label, 1.0)
-        dur = max(0.5, self.total_duration())
+        # One frame is the floor, not half a second: a project of a single frame is a real thing to
+        # render, and padding it to twelve frames of frozen picture is not what its owner asked for.
+        dur = max(1.0 / max(1, int(fps)), self.total_duration())
         total_frames = max(1, int(dur * fps))
         ext = out_file.suffix.lower()
         pool = _reader_pool()

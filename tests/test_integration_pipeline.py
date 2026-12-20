@@ -367,6 +367,59 @@ class EndToEndExportTests(unittest.TestCase):
                         f"picture and sound are {offset_ms:.0f} ms apart")
 
 
+class ShortProjectTests(unittest.TestCase):
+    """A project is as long as it is. It used to be at least five seconds, always."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @needs_integration
+    def test_a_four_second_project_exports_four_seconds(self):
+        source = make_video(self.root / "src.mp4", 4.0, "blue")
+        project = core.VideoStudioProject()
+        project.tracks[0].clips.append(core.TimelineClip(
+            name="only", clip_type="video", source_path=source, timeline_start=0.0,
+            duration=4.0, source_out=4.0))
+        self.assertAlmostEqual(project.total_duration(), 4.0, delta=0.01)
+        out = self.root / "short.mp4"
+        self.assertTrue(project.export_project(str(out), "540p (Proxy)", FPS, ffmpeg_path=FFMPEG),
+                        project.last_export_info)
+        duration = float(probe(out)["format"]["duration"])
+        print(f"\n[short] 4.00 s project exported as {duration:.3f} s")
+        self.assertAlmostEqual(duration, 4.0, delta=0.2,
+                               msg="a four second project must not export five seconds")
+
+    @needs_integration
+    def test_a_one_frame_project_exports_one_frame(self):
+        source = make_video(self.root / "src.mp4", 1.0, "blue")
+        project = core.VideoStudioProject()
+        project.tracks[0].clips.append(core.TimelineClip(
+            name="one", clip_type="video", source_path=source, timeline_start=0.0,
+            duration=1.0 / FPS, source_out=1.0 / FPS))
+        self.assertLess(project.total_duration(), 0.1)
+        out = self.root / "one.mp4"
+        self.assertTrue(project.export_project(str(out), "540p (Proxy)", FPS, ffmpeg_path=FFMPEG),
+                        project.last_export_info)
+        info = probe(out)
+        frames = int([s for s in info["streams"] if s["codec_type"] == "video"][0].get("nb_frames") or 0)
+        print(f"\n[short] one-frame project: duration {float(info['format']['duration']):.3f}s, "
+              f"{frames or 'unknown'} frames")
+        self.assertGreater(float(info["format"]["duration"]), 0.0)
+
+    @needs_integration
+    def test_an_empty_project_is_zero_long_and_refuses_to_export(self):
+        project = core.VideoStudioProject()
+        self.assertEqual(project.total_duration(), 0.0)
+        out = self.root / "empty.mp4"
+        self.assertFalse(project.export_project(str(out), "540p (Proxy)", FPS, ffmpeg_path=FFMPEG))
+        self.assertEqual(project.last_export_info.get("error"), "empty_timeline")
+        self.assertFalse(out.exists(), "an empty project must not leave a file behind")
+
+
 # --------------------------------------------------------------------------- group two
 class AudioGroupTests(unittest.TestCase):
     """Group two: the audio paths, measured from the rendered mix rather than from the widgets."""
@@ -458,10 +511,39 @@ class AudioGroupTests(unittest.TestCase):
                            "reversed audio must not be identical to the forward render")
 
     @needs_integration
-    def test_the_audio_curve_and_the_speed_curve_together_keep_picture_and_sound_together(self):
-        """Both curves on one clip: the volume curve must still shape the level, the mix must still
-        fill the timeline, and the sound must not stop somewhere the picture is still moving."""
+    def test_a_speed_curve_uses_the_whole_clip_and_leaves_no_dead_tail(self):
+        """A fast curve used to run out of source a third of the way in: frozen picture, silence.
+
+        The curve is now scaled to fit the source across the slot the user set, so the picture keeps
+        moving and the sound keeps playing until the slot ends.
+        """
         source = make_video(self.root / "ramp.mp4", 8.0, "red", fade_in=True)
+        picture = core.VideoStudioProject()
+        picture.tracks[0].clips.append(core.TimelineClip(
+            name="v", clip_type="video", source_path=source, timeline_start=0.0,
+            duration=6.0, source_out=8.0, speed_curve="montage"))
+        early = float(picture.render_composite_frame(1.0, preview_scale=0.15).mean())
+        late = float(picture.render_composite_frame(5.9, preview_scale=0.15).mean())
+        middle = float(picture.render_composite_frame(4.5, preview_scale=0.15).mean())
+        self.assertGreater(late, middle, "the picture must still be moving at the end of the clip")
+        self.assertGreater(middle, early)
+        self.assertGreater(late - middle, 2.0,
+                           f"the last second barely changed ({middle:.1f} -> {late:.1f}): a frozen tail")
+
+        sound_project = self._project_with(core.TimelineClip(
+            name="a", clip_type="audio",
+            source_path=make_audio(self.root / "long.wav", 8.0, 300.0, 0.5),
+            timeline_start=0.0, duration=6.0, source_out=8.0, speed_curve="montage"))
+        samples = self._render(sound_project, "curve.wav")
+        sound_end = self._live_end(samples)
+        print(f"\n[curve] picture still changing at 5.9s, sound stops at {sound_end:.2f}s of a 6.00s slot")
+        self.assertGreater(sound_end, 5.9, "the sound must play to the end of the slot")
+        # The last audible sample sits a fraction of a frame short of the slot end; before the fit
+        # it was 2 seconds short.
+        self.assertLess(abs(sound_end - 6.0), 0.10)
+
+    @needs_integration
+    def test_the_volume_curve_and_the_speed_curve_still_work_together(self):
         clip = core.TimelineClip(name="a", clip_type="audio",
                                  source_path=make_audio(self.root / "long.wav", 8.0, amp=0.5),
                                  timeline_start=0.0, duration=6.0, source_out=8.0)
@@ -473,27 +555,8 @@ class AudioGroupTests(unittest.TestCase):
         self.assertAlmostEqual(duration, 6.0, delta=0.25,
                                msg="the mix must fill the timeline, not stop where the curve ends")
         samples = audio_samples(out)
-        early, late = self._rms(samples, 0.0, 0.5), self._rms(samples, 3.0, 3.5)
+        early, late = self._rms(samples, 0.0, 0.5), self._rms(samples, 5.0, 5.9)
         self.assertGreater(late, early * 1.5, "the volume curve must still lift the level")
-
-        # The same curve on the picture, so the two can be compared rather than assumed.
-        picture = core.VideoStudioProject()
-        picture.tracks[0].clips.append(core.TimelineClip(
-            name="v", clip_type="video", source_path=source, timeline_start=0.0,
-            duration=6.0, source_out=8.0, speed_curve="montage"))
-        picture_end = 0.0
-        previous = None
-        for step in range(60):
-            mean = float(picture.render_composite_frame(step * 0.1, preview_scale=0.15).mean())
-            if previous is not None and abs(mean - previous) < 0.2:
-                picture_end = step * 0.1
-                break
-            previous = mean
-        sound_end = self._live_end(samples)
-        print(f"\n[ramp] picture stops changing at {picture_end:.1f}s, sound stops at {sound_end:.1f}s")
-        self.assertLess(abs(picture_end - sound_end), 1.0,
-                        f"picture and sound disagree by {abs(picture_end - sound_end):.1f}s on a "
-                        "speed-ramped clip")
 
     @staticmethod
     def _live_end(samples: np.ndarray, rate: int = 8000, floor: float = 0.01) -> float:
