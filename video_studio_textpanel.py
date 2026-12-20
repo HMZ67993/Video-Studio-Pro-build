@@ -86,6 +86,10 @@ class TextEditorPanel(QScrollArea):
         self.host = host
         self.c = host.controller
         self._loading = False
+        # True while the panel is being built. Qt fills a QFontComboBox from the font database
+        # asynchronously and emits currentFontChanged when it does, with nobody having touched
+        # anything; that must never reach a dialog.
+        self._building = True
         self._last_snapshot = 0.0
         self._i18n: List[Tuple[Any, str, str]] = []
         self._combos: List[Tuple[QComboBox, List[Tuple[str, str]]]] = []
@@ -146,6 +150,9 @@ class TextEditorPanel(QScrollArea):
         self.cmb_font.setMaximumHeight(26)
         self.cmb_font.setMinimumContentsLength(7)
         self.cmb_font.currentFontChanged.connect(self._on_font_changed)
+        # The upsell belongs to a user picking a family from the list, which is the only thing
+        # textActivated reports. currentFontChanged fires for programmatic changes too.
+        self.cmb_font.textActivated.connect(self._on_font_activated)
         # The family list is filled by Qt's font database, which on some platforms happens after the
         # widget is built. Mark again when the list is opened, so the lock is always on screen.
         _show_popup = self.cmb_font.showPopup
@@ -173,7 +180,7 @@ class TextEditorPanel(QScrollArea):
 
         # Three fonts are free, so the box itself stays enabled: disabling it locked a free user out
         # of the fonts the free edition promises. A Pro family carries the lock mark and is refused
-        # on selection by _on_font_changed, which puts the clip's own font back.
+        # on selection by _on_font_activated, which explains and puts the clip's own font back.
         self._mark_pro_fonts()
 
         # ---- fill ----
@@ -268,6 +275,7 @@ class TextEditorPanel(QScrollArea):
         self._i18n.append((reset, "txt_preset_reset", "setText"))
         reset.clicked.connect(self._reset_style)
         gl.addWidget(reset, (len(PRESETS) + 1) // 2, 0, 1, 4)
+        self._building = False
 
     # ---- widget factories -------------------------------------------------
     def _label(self, key: str) -> QLabel:
@@ -358,8 +366,28 @@ class TextEditorPanel(QScrollArea):
         locks.mark_locked_families(self.cmb_font, self.c.lang)
 
     def _on_font_changed(self, font) -> None:
-        """Three fonts are free; picking another explains instead of silently changing the style."""
-        family = font.family()
+        """Follow the box, but never open a dialog here.
+
+        This fires while the panel is being built and whenever a clip's own font is loaded into the
+        box, so a dialog raised from it is an unprompted upsell (and, unattended, a hang: the build
+        self-test builds this panel). A family this copy may not use is quietly put back; the
+        explanation belongs to _on_font_activated, where a person actually chose it.
+        """
+        if self._building or self._loading:
+            return
+        family = (font.family() or "").replace(locks.LOCK_MARK, "").strip()
+        if not family:
+            family = locks.family_name(self.cmb_font)
+        if not entitlements.font_allowed(family):
+            self._restore_current_font()
+            return
+        self._edit(lambda ts: setattr(ts, "font_family", family))
+
+    def _on_font_activated(self, _text: str) -> None:
+        """The user picked a family from the list: this is where a locked one is explained."""
+        if self._building or self._loading:
+            return
+        family = locks.family_name(self.cmb_font)
         if not entitlements.font_allowed(family):
             locks.explain(self, "custom_fonts", self.c.lang)
             self._restore_current_font()

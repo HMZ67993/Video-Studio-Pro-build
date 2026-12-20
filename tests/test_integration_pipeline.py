@@ -47,13 +47,26 @@ EXPORT_LABEL = os.environ.get("HMZ_INTEGRATION_LABEL", "720p (HD)")
 FPS = 24
 MARK = round(SPAN / 3.0, 3)          # where the flash and the beep are written
 
-FFMPEG = shutil.which("ffmpeg") or "/opt/instinct/media/bin/ffmpeg"
-FFPROBE = shutil.which("ffprobe") or "/opt/instinct/media/bin/ffprobe"
+def _tool(name: str) -> str:
+    """An ffmpeg/ffprobe to run, or "" when this machine has none and the groups should skip."""
+    found = shutil.which(name)
+    if found:
+        return found
+    # The folder build stages FFmpeg beside the EXE; a developer running from source may have it there.
+    for candidate in (ROOT / "ffmpeg" / f"{name}.exe", ROOT / "ffmpeg" / name):
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+
+FFMPEG = _tool("ffmpeg")
+FFPROBE = _tool("ffprobe")
+HAVE_FFMPEG = bool(FFMPEG) and bool(FFPROBE) and Path(FFMPEG).is_file() and Path(FFPROBE).is_file()
 
 needs_integration = unittest.skipUnless(
-    RUN and Path(FFMPEG).exists(), "set HMZ_INTEGRATION=1 (and have ffmpeg) to run the integration suite")
+    RUN and HAVE_FFMPEG, "set HMZ_INTEGRATION=1 (and have ffmpeg on PATH) to run the integration suite")
 needs_heavy = unittest.skipUnless(
-    HEAVY and Path(FFMPEG).exists(), "set HMZ_INTEGRATION_HEAVY=1 (and have ffmpeg) for the heavy tests")
+    HEAVY and HAVE_FFMPEG, "set HMZ_INTEGRATION_HEAVY=1 (and have ffmpeg on PATH) for the heavy tests")
 needs_ai = unittest.skipUnless(
     AI, "set HMZ_INTEGRATION_AI=1 to download the real AI runtime and run Whisper")
 
@@ -249,8 +262,8 @@ class EndToEndExportTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        if not (RUN and Path(FFMPEG).exists()):
-            raise unittest.SkipTest("set HMZ_INTEGRATION=1 (and have ffmpeg)")
+        if not (RUN and HAVE_FFMPEG):
+            raise unittest.SkipTest("set HMZ_INTEGRATION=1 (and have ffmpeg on PATH)")
         cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.root = Path(cls.tmp.name)
         started = time.monotonic()

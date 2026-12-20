@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Optional
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QMessageBox, QWidget
 
 import video_studio_entitlements as ent
@@ -49,10 +50,18 @@ def lock_combo_item(combo: QComboBox, index: int, key: str, lang: str) -> None:
     combo.setItemData(index, tooltip(key, lang), 3)  # Qt.ToolTipRole
 
 
+FAMILY_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+
+
 def mark_locked_families(combo: QComboBox, lang: str) -> int:
     """Mark every family this copy may not use, and return how many were marked.
 
     A free copy has three fonts, so the box itself must stay usable; only the families are locked.
+
+    The mark goes in the item's *text*, which is what QFontComboBox reports as the current family -
+    so a marked box reports "DejaVu Sans <mark>" and any allowlist check then runs against a name
+    with a symbol in it. The real family is stored on every row here, mark or no mark, and
+    `family_name()` is how the rest of the code asks for it.
     """
     if ent.is_pro():
         return 0
@@ -60,6 +69,7 @@ def mark_locked_families(combo: QComboBox, lang: str) -> int:
     marked = 0
     for row in range(combo.count()):
         family = combo.itemText(row).replace(LOCK_MARK, "").strip()
+        combo.setItemData(row, family, FAMILY_ROLE)
         if not family or ent.font_allowed(family):
             continue
         if LOCK_MARK not in combo.itemText(row):
@@ -69,6 +79,21 @@ def mark_locked_families(combo: QComboBox, lang: str) -> int:
             item.setToolTip(tooltip("custom_fonts", lang))
         marked += 1
     return marked
+
+
+def family_name(combo: QComboBox) -> str:
+    """The real family name for the current row, without the lock mark.
+
+    QFontComboBox builds its current font from the item text, so `currentFont().family()` carries
+    the mark once a family is locked. This reads the family that was stored when the list was
+    marked, and falls back to stripping the mark for a box that was never marked.
+    """
+    row = combo.currentIndex()
+    if row >= 0:
+        stored = combo.itemData(row, FAMILY_ROLE)
+        if isinstance(stored, str) and stored.strip():
+            return stored.strip()
+    return combo.currentText().replace(LOCK_MARK, "").strip()
 
 
 def explain(parent: Optional[QWidget], key: str, lang: str) -> None:

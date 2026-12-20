@@ -103,9 +103,11 @@ class FontGateTests(ControlTestBase):
             clip = self.add_text_clip("Tahoma")
             panel = TextEditorPanel(self.host())
             with mock.patch.object(locks, "explain") as told:
+                # Through the control, the way the widget fires: setCurrentFont is programmatic, so
+                # it must be refused silently and the clip must keep its own family.
                 panel.cmb_font.setCurrentFont(QFont("Cairo"))
                 self.app.processEvents()
-            self.assertTrue(told.called, "choosing a Pro font must explain")
+            self.assertFalse(told.called, "a programmatic font change must never explain")
             self.assertEqual(clip.text_style.font_family, "Tahoma",
                              "a refused font must not change the clip")
             panel.close()
@@ -121,12 +123,25 @@ class FontGateTests(ControlTestBase):
             panel.close()
 
     def test_a_free_copy_is_refused_a_pro_font_through_the_control_handler(self):
+        """The refusal is silent here on purpose: this signal also fires while the panel is being
+        built, so a dialog raised from it was an unprompted upsell. The explanation belongs to
+        _on_font_activated, which is only reached when a person picks a family."""
         with self.as_plan(ent.FREE):
             clip = self.add_text_clip("Tahoma")
             panel = TextEditorPanel(self.host())
             with mock.patch.object(locks, "explain") as told:
                 panel._on_font_changed(QFont("Cairo"))
-            self.assertTrue(told.called)
+            self.assertFalse(told.called, "a programmatic font change must never explain")
+            self.assertEqual(clip.text_style.font_family, "Tahoma")
+            panel.close()
+
+    def test_a_free_copy_is_explained_a_pro_font_when_the_user_picks_it(self):
+        with self.as_plan(ent.FREE):
+            clip = self.add_text_clip("Tahoma")
+            panel = TextEditorPanel(self.host())
+            with mock.patch.object(locks, "explain") as told:
+                panel._on_font_activated("Cairo")
+            self.assertTrue(told.called, "choosing a Pro font by hand must explain")
             self.assertEqual(clip.text_style.font_family, "Tahoma")
             panel.close()
 
