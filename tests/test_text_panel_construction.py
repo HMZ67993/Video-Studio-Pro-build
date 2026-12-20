@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from PySide6.QtGui import QFont, QFontDatabase  # noqa: E402
-from PySide6.QtWidgets import QApplication, QFontComboBox, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QComboBox, QFontComboBox, QMessageBox  # noqa: E402
 
 import video_studio_entitlements as ent  # noqa: E402
 import video_studio_locks as locks  # noqa: E402
@@ -153,9 +153,34 @@ class FamilyIdentityTests(unittest.TestCase):
         self.assertEqual(locks.family_name(combo), free[0])
 
     def test_an_unmarked_box_still_reports_its_family(self):
-        combo = QFontComboBox()
-        combo.setCurrentFont(QFont(QFontDatabase.families()[0]))
-        self.assertEqual(locks.family_name(combo), QFontDatabase.families()[0])
+        """A box that was never marked reports its own text, with nothing to strip.
+
+        Built from an item rather than from QFontDatabase: the Windows runner populates no font
+        database under the offscreen platform plugin, so indexing the family list died with
+        IndexError on CI while passing on a desktop with fonts installed.
+        """
+        combo = QComboBox()
+        combo.addItem("Comic Sans MS")
+        combo.setCurrentIndex(0)
+        self.assertEqual(locks.family_name(combo), "Comic Sans MS")
+
+    def test_the_mark_never_reaches_the_family_name_without_a_font_database(self):
+        """The original defect, proved without needing one installed font.
+
+        `mark_locked_families` takes any QComboBox, so the whole mark-and-read cycle can run on a
+        machine whose font database is empty. This is the test that has to hold on CI, where the
+        three tests above can all skip for want of a real family.
+        """
+        combo = QComboBox()
+        combo.addItem("Comic Sans MS")
+        combo.setCurrentIndex(0)
+        marked = locks.mark_locked_families(combo, "en")
+        self.assertEqual(marked, 1, "a non-free family must be marked")
+        self.assertIn(locks.LOCK_MARK, combo.currentText(), "the mark must stay visible")
+        self.assertEqual(locks.family_name(combo), "Comic Sans MS",
+                         "the family identity must carry no mark")
+        self.assertFalse(ent.font_allowed(combo.currentText()),
+                         "this is the defect: the reported family carries the mark")
 
 
 if __name__ == "__main__":
