@@ -81,18 +81,19 @@ class RunTests(unittest.TestCase):
         latin = _a_font_covering("W")
         self.assertIsNotNone(latin)
         for value in ("Hello World", "1234"):
-            runs = text._text_runs(value, latin, 48, True, False)
+            drawn, runs = text._text_runs(value, latin, 48, True, False)
             self.assertEqual(len(runs), 1, (value, runs))
+            self.assertEqual(drawn, value, "a covered line must be drawn exactly as given")
             self.assertIs(runs[0][1], latin, f"{value!r} must stay on the primary font")
 
         arabic = _arabic_only_font()
-        runs = text._text_runs("مرحبا بالعالم", arabic, 48, True, False)
+        _drawn, runs = text._text_runs("مرحبا بالعالم", arabic, 48, True, False)
         self.assertEqual(len(runs), 1, runs)
         self.assertIs(runs[0][1], arabic)
 
     def test_a_mixed_line_splits_and_every_run_is_drawable(self):
         primary = _arabic_only_font()
-        runs = text._text_runs("مرحبا Welcome", primary, 48, True, False)
+        _drawn, runs = text._text_runs("مرحبا Welcome", primary, 48, True, False)
         self.assertGreater(len(runs), 1, runs)
         for run_text, run_font in runs:
             coverage = text.font_coverage(run_font)
@@ -134,7 +135,7 @@ class IdenticalOutputTests(unittest.TestCase):
             for value, family in cases:
                 text._CACHE.clear()
                 with_fallback = _render(value, size=41, family=family)
-                text._text_runs = lambda line, font, size, bold, italic: [(line, font)]
+                text._text_runs = lambda line, font, size, bold, italic: (line, [(line, font)])
                 text._CACHE.clear()
                 without_fallback = _render(value, size=41, family=family)
                 self.assertTrue(np.array_equal(with_fallback, without_fallback), (value, family))

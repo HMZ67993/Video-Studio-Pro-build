@@ -4011,7 +4011,11 @@ def run_selftest(out_path: Optional[str]) -> int:
         assert isinstance(frame, np.ndarray) and frame.ndim == 3
 
     def t_text() -> None:
-        from video_studio_text import render_text_layer
+        from video_studio_text import render_text_layer, text_shaping_state
+        state = text_shaping_state()
+        lines.append("INFO text: raqm={raqm} reorders={raqm_reorders} reshaper={reshaper}".format(**state))
+        # Without one of the two, Arabic is drawn in logical order and reads backwards on screen.
+        assert state["shapes_arabic"], "no Arabic shaping available: raqm is absent or not reordering, and arabic_reshaper/python-bidi are missing"
         ts = TextStyleSettings(text="اختبار Test", shadow_enabled=True, stroke_width=2, reflection_enabled=True)
         bgr, alpha = render_text_layer(ts, 320, 180)
         assert alpha.max() > 0

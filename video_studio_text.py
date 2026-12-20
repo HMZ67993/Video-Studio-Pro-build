@@ -28,6 +28,19 @@ ALIGNMENTS = ("left", "center", "right")
 
 _FALLBACK_FAMILIES = ("Segoe UI", "Tahoma", "Arial", "Noto Sans Arabic", "DejaVu Sans", "Liberation Sans", "FreeSans")
 _HAS_RAQM = bool(features.check("raqm"))
+# `features.check("raqm")` says the library is there. It does not say the library applies the
+# bidirectional algorithm, and a raqm without a working bidi pass shapes the letters correctly and
+# then leaves them in logical order: Arabic comes out backwards while everything looks fine. The
+# probe below settles it once, at import, with a string whose answer is known.
+_RAQM_BIDI_VERIFIED: Optional[bool] = None
+
+try:                                   # the fallback shaper: reshaping plus a bidi pass in Python
+    import arabic_reshaper as _arabic_reshaper_check  # type: ignore  # noqa: F401
+    from bidi.algorithm import get_display as _get_display_check  # type: ignore  # noqa: F401
+
+    _RESHAPER_OK = True
+except Exception:                      # pragma: no cover - depends on what is installed
+    _RESHAPER_OK = False
 
 _font_index: Optional[Dict[str, Dict[str, str]]] = None
 
@@ -83,7 +96,7 @@ def available_font_families() -> List[str]:
 
 
 @lru_cache(maxsize=256)
-def resolve_font(family: str, bold: bool, italic: bool, size: int) -> Any:
+def resolve_font(family: str, bold: bool, italic: bool, size: int, basic: bool = False) -> Any:
     idx = font_index()
     wanted = [family] + list(_FALLBACK_FAMILIES)
     variant = ("bold" if bold else "") + ("italic" if italic else "") or "regular"
@@ -95,21 +108,85 @@ def resolve_font(family: str, bold: bool, italic: bool, size: int) -> Any:
             path = entry.get(key)
             if path:
                 try:
-                    return _load(path, size)
+                    return _load(path, size, basic)
                 except Exception:
                     continue
     return ImageFont.load_default()
 
 
-def _load(path: str, size: int) -> Any:
+def raqm_applies_bidi() -> bool:
+    """True only when this Pillow and libraqm actually reorder right-to-left text.
+
+    The probe is a right-to-left override around "AB". With a working bidi pass the picture is
+    "BA", which is exactly what a plain left-to-right draw of "BA" produces, so the two images can
+    be compared pixel for pixel. If they differ, the library is not reordering, and every caller
+    falls back to the reshaper and python-bidi, which is the path this project has proved.
+    """
+    global _RAQM_BIDI_VERIFIED
+    if _RAQM_BIDI_VERIFIED is not None:
+        return _RAQM_BIDI_VERIFIED
+    verified = True
     if _HAS_RAQM:
+        try:
+            path = ""
+            for entry in font_index().values():
+                for candidate in entry.values():
+                    path = candidate
+                    break
+                if path:
+                    break
+            if path:
+                raqm_font = ImageFont.truetype(path, 24, layout_engine=ImageFont.Layout.RAQM)
+                plain_font = ImageFont.truetype(path, 24)
+
+                def draw(font: Any, text: str) -> np.ndarray:
+                    canvas = Image.new("L", (96, 48), 0)
+                    ImageDraw.Draw(canvas).text((4, 4), text, font=font, fill=255)
+                    return np.array(canvas)
+
+                verified = bool(np.array_equal(draw(raqm_font, "\u202eAB\u202c"), draw(plain_font, "BA")))
+        except Exception:
+            verified = True          # a probe that cannot run must not disable a working library
+    _RAQM_BIDI_VERIFIED = verified
+    return verified
+
+
+def usable_raqm() -> bool:
+    """Raqm, but only if it reorders. Everything that shapes text asks this, not the flag."""
+    return _HAS_RAQM and raqm_applies_bidi()
+
+
+def text_shaping_state() -> Dict[str, Any]:
+    """What this machine can do with Arabic, for the self-test log and for a support case.
+
+    Three states matter. A working raqm shapes and reorders in one pass. A raqm that is present but
+    does not reorder is worse than none, because it looks like it worked; it is detected and
+    bypassed. With neither, Arabic is drawn in logical order and reads backwards, which is why the
+    self-test fails instead of shipping it.
+    """
+    return {"raqm": bool(_HAS_RAQM), "raqm_reorders": bool(raqm_applies_bidi()),
+            "reshaper": bool(_RESHAPER_OK), "shapes_arabic": bool(usable_raqm() or _RESHAPER_OK)}
+
+
+def _load(path: str, size: int, basic: bool = False) -> Any:
+    """A font at `size`. `basic=True` asks for the plain layout engine even when raqm exists.
+
+    That matters when the string has already been put into visual order by the reshaper: handing
+    visual-order text to a raqm font makes libraqm apply the bidirectional algorithm a second time
+    and the line comes out reversed.
+    """
+    if usable_raqm() and not basic:
         return ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.RAQM)
-    return ImageFont.truetype(path, size)
+    # Explicit BASIC, not the default. Pillow's default layout engine is raqm *when it is
+    # installed*, so asking for a plain font without naming the engine still gives a raqm font, and
+    # raqm applies the bidirectional algorithm to text the reshaper has already put into visual
+    # order. That is what reversed the Arabic: not the reshaper, and not the export path.
+    return ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.BASIC)
 
 
 def _shape(text: str) -> str:
     """Join/reorder Arabic only when Pillow lacks raqm (optional arabic_reshaper + python-bidi)."""
-    if _HAS_RAQM or not any("\u0600" <= ch <= "\u06ff" for ch in text):
+    if usable_raqm() or not any("\u0600" <= ch <= "\u06ff" for ch in text):
         return text
     try:
         import arabic_reshaper  # type: ignore
@@ -178,7 +255,7 @@ _CACHE_LOCK = threading.Lock()  # preview thread, UI thread and export thread al
 
 _COVERAGE_LOCK = threading.Lock()
 _COVERAGE_CACHE: Dict[str, Any] = {}
-_FALLBACK_FONT_CACHE: Dict[Tuple[int, bool, bool, int], Any] = {}
+_FALLBACK_FONT_CACHE: Dict[Tuple[int, bool, bool, int, bool], Any] = {}
 
 
 class _FontCoverage:
@@ -276,9 +353,10 @@ def font_coverage(font: Any) -> _FontCoverage:
     return coverage
 
 
-def _fallback_font_for(ch: str, size: int, bold: bool, italic: bool, primary: Any) -> Any:
+def _fallback_font_for(ch: str, size: int, bold: bool, italic: bool, primary: Any,
+                       basic: bool = False) -> Any:
     """A font that actually has a glyph for `ch`, cached per character, size and style."""
-    key = (ord(ch), bool(bold), bool(italic), int(size))
+    key = (ord(ch), bool(bold), bool(italic), int(size), bool(basic))
     with _COVERAGE_LOCK:
         hit = _FALLBACK_FONT_CACHE.get(key)
         if hit is not None:
@@ -286,7 +364,7 @@ def _fallback_font_for(ch: str, size: int, bold: bool, italic: bool, primary: An
     chosen = primary
     for family in _FALLBACK_FAMILIES:
         try:
-            candidate = resolve_font(family, bold, italic, size)
+            candidate = resolve_font(family, bold, italic, size, basic)
         except Exception:
             continue
         if font_coverage(candidate).covers(ch):
@@ -299,35 +377,54 @@ def _fallback_font_for(ch: str, size: int, bold: bool, italic: bool, primary: An
     return chosen
 
 
-def _text_runs(line: str, font: Any, size: int, bold: bool, italic: bool) -> List[Tuple[str, Any]]:
-    """Split a line into runs of characters sharing a font.
+def _text_runs(line: str, font: Any, size: int, bold: bool, italic: bool) -> Tuple[str, List[Tuple[str, Any]]]:
+    """Split a line into runs of characters sharing a font, and say what text to draw.
 
-    A line the primary font fully covers comes back as exactly one run, so the caller's drawing
-    path is byte-for-byte what it was before fallback existed.
+    A line the primary font fully covers comes back as exactly one run with the line unchanged, so
+    the caller's drawing path is byte-for-byte what it was before fallback existed.
+
+    A mixed line has to be drawn left to right in VISUAL order, because each run is drawn separately
+    and each draw call only sees one string. The runs are then drawn with the *plain* layout engine:
+    the text is already in visual order, and handing it to libraqm makes raqm apply the
+    bidirectional algorithm again, which reverses the Arabic. That double pass is what put
+    "استوديو المونتاج الاحترافي" on screen as "يفارتحلا جاتنوملا ويدوتسلا".
     """
     coverage = font_coverage(font)
     if all(coverage.covers(ch) for ch in line):
-        return [(line, font)]
-    # A mixed line has to be drawn left to right in VISUAL order, because each run is drawn
-    # separately and the renderer's bidi pass only sees one string at a time. Without this the
-    # Arabic would be drawn on the left of the Latin instead of the right.
-    if _HAS_RAQM and any("\u0600" <= ch <= "\u06ff" for ch in line):
+        return line, [(line, font)]
+    visual = False
+    if usable_raqm() and any("\u0600" <= ch <= "\u06ff" for ch in line):
         try:
             import arabic_reshaper  # type: ignore
             from bidi.algorithm import get_display  # type: ignore
 
             line = get_display(arabic_reshaper.reshape(line))
+            visual = True
         except Exception:
             pass
         coverage = font_coverage(font)
     runs: List[Tuple[str, Any]] = []
     for ch in line:
-        ch_font = font if coverage.covers(ch) else _fallback_font_for(ch, size, bold, italic, font)
+        if coverage.covers(ch):
+            ch_font = font
+        else:
+            ch_font = _fallback_font_for(ch, size, bold, italic, font, basic=visual)
         if runs and runs[-1][1] is ch_font:
             runs[-1] = (runs[-1][0] + ch, ch_font)
         else:
             runs.append((ch, ch_font))
-    return runs
+    if visual:
+        # Every run for this line must use the plain layout engine, the primary font included, or
+        # the characters it covers get reordered by raqm while the fallback ones do not.
+        primary_plain = font
+        path = str(getattr(font, "path", "") or "")
+        if path:
+            try:
+                primary_plain = _load(path, size, True)
+            except Exception:
+                primary_plain = font
+        runs = [(text, primary_plain if run_font is font else run_font) for text, run_font in runs]
+    return line, runs
 
 
 def render_text_layer(
@@ -369,15 +466,17 @@ def render_text_layer(
     use_spacing = abs(spacing) > 0.01 and not has_arabic  # per-character drawing would break Arabic joining
     widths: List[float] = []
     line_runs: List[List[Tuple[str, Any]]] = []
+    line_texts: List[str] = []
     for ln in lines:
-        runs = _text_runs(ln, font, font_px, bool(_g(ts, "bold", True)), bool(_g(ts, "italic", False)))
+        drawn, runs = _text_runs(ln, font, font_px, bool(_g(ts, "bold", True)), bool(_g(ts, "italic", False)))
+        line_texts.append(drawn)
         line_runs.append(runs)
         if len(runs) == 1:
-            w_ln = probe.textlength(ln, font=font)
+            w_ln = probe.textlength(drawn, font=runs[0][1])
         else:
             w_ln = sum(probe.textlength(run_text, font=run_font) for run_text, run_font in runs)
         if use_spacing:
-            w_ln += spacing * max(0, len(ln) - 1)
+            w_ln += spacing * max(0, len(drawn) - 1)
         widths.append(w_ln)
     try:
         ascent, descent = font.getmetrics()
@@ -416,7 +515,8 @@ def render_text_layer(
                 td.text((x, y0), ch, font=font, fill=fill_rgb + (fill_a,), stroke_width=stroke_w, stroke_fill=stroke_rgb + (255,))
                 x += probe.textlength(ch, font=font) + spacing
         elif len(line_runs[i]) == 1:
-            td.text((x0, y0), ln, font=font, fill=fill_rgb + (fill_a,), stroke_width=stroke_w, stroke_fill=stroke_rgb + (255,))
+            td.text((x0, y0), line_texts[i], font=line_runs[i][0][1], fill=fill_rgb + (fill_a,),
+                    stroke_width=stroke_w, stroke_fill=stroke_rgb + (255,))
         else:
             # Mixed fonts in one line: advance by each run's own measured width, same baseline.
             x = x0
