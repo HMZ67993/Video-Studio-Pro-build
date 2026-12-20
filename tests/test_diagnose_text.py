@@ -47,13 +47,17 @@ class DiagnoseTests(unittest.TestCase):
             self.assertGreater(Path(written).stat().st_size, 1000, written)
 
     def test_it_reports_when_the_fallback_branch_fires(self):
-        real = T.font_coverage
+        # Pinned like the fallback tests: the runner has no raqm, a desktop has one, and the branch
+        # being reported here is the font fallback, not the shaping strategy.
+        real_cov, real_raqm = T.font_coverage, T.usable_raqm
         T.font_coverage = lambda font: _CoverageWithoutArabic()  # type: ignore[assignment]
+        T.usable_raqm = lambda: True  # type: ignore[assignment]
         try:
             T._CACHE.clear()
             report = T.diagnose_text(ARABIC, out_dir=self.out)
         finally:
-            T.font_coverage = real  # type: ignore[assignment]
+            T.font_coverage = real_cov  # type: ignore[assignment]
+            T.usable_raqm = real_raqm  # type: ignore[assignment]
             T._CACHE.clear()
         self.assertTrue(report["fallback_branch_fired"],
                         "a family with no Arabic must be reported as taking the fallback branch")
@@ -78,7 +82,7 @@ class DiagnoseTests(unittest.TestCase):
         result = subprocess.run(
             [sys.executable, str(ROOT / "video_studio.py"), "--diagnose-text", ARABIC,
              "--diagnose-out", str(self.out)],
-            capture_output=True, text=True, timeout=120,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
             env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
         )
         self.assertEqual(result.returncode, 0, result.stderr[-800:])
@@ -92,7 +96,7 @@ class DiagnoseTests(unittest.TestCase):
     def test_a_missing_string_is_a_clear_exit_not_a_crash(self):
         result = subprocess.run(
             [sys.executable, str(ROOT / "video_studio.py"), "--diagnose-text"],
-            capture_output=True, text=True, timeout=120,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
             env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
         )
         self.assertEqual(result.returncode, 2)
