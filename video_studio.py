@@ -4213,6 +4213,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             out = args[i + 1] if i + 1 < len(args) else None
         return run_selftest(out)
     if "--diagnose-text" in args:
+        # Before anything is printed: the usage line below contains Arabic, and on a Windows console
+        # whose code page is not UTF-8 that print raises UnicodeEncodeError and exits 1 instead of
+        # the intended 2. Same reason the diagnostic itself reconfigures first.
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except Exception:
+            pass
         i = args.index("--diagnose-text")
         text = args[i + 1] if i + 1 < len(args) else ""
         family = "Segoe UI"
