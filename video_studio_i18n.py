@@ -659,6 +659,8 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "stk_import_none": ("لم يُستورد أي ملف: الصيغ المدعومة PNG / GIF / WebP.", "Nothing imported: supported formats are PNG / GIF / WebP."),
     "media_import_short": ("استيراد…", "Import…"),
     "media_add_short": ("إضافة للتايم لاين", "Add to Timeline"),
+    "media_view_grid": ("صور مصغرة", "Thumbnails"),
+    "media_view_list": ("قائمة", "List"),
     "media_proxy_short": ("Proxy", "Proxy"),
     "tab_hint_effects": ("انقر مرتين لتطبيق المؤثر على المقطع المحدد", "Double-click to apply the effect to the selected clip"),
     "sh_x": ("X", "X"),

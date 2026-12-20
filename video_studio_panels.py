@@ -69,6 +69,7 @@ from video_studio_core import (
 from video_studio_i18n import tr
 import video_studio_entitlements as entitlements
 import video_studio_locks as locks
+import video_studio_thumbnails as thumbs
 from video_studio_stickers import COLORS as STICKER_COLORS, STICKERS, render_frame, sticker_display_name, sticker_file
 from video_studio_timeline import STICKER_MIME
 from video_studio_textpanel import TextEditorPanel
@@ -386,6 +387,30 @@ class SideTabs(QWidget):
         return self._stack.currentIndex()
 
 
+class _ThumbnailThread(QThread):
+    """Makes the media panel's thumbnails off the UI thread, one file at a time.
+
+    One worker for the whole batch rather than a thread per file: the panel only ever has one batch
+    in flight, and a queue of twenty threads all calling ffmpeg would be slower than one.
+    """
+
+    ready = Signal(str, str)  # (media path, thumbnail path or "" when none could be made)
+
+    def __init__(self, paths: List[str], cache_dir: Path, ffmpeg: Optional[str]):
+        super().__init__()
+        self._paths = list(paths)
+        self._cache = Path(cache_dir)
+        self._ffmpeg = ffmpeg
+
+    def run(self) -> None:
+        for path in self._paths:
+            try:
+                made = thumbs.make_thumbnail(path, self._cache, ffmpeg=self._ffmpeg)
+            except Exception:
+                made = None
+            self.ready.emit(path, str(made) if made is not None else "")
+
+
 class _StickerList(QListWidget):
     """Compact icon grid. Items can be dragged to the timeline; files dropped from the computer are imported."""
 
@@ -494,8 +519,24 @@ class BrowserPanel(SideTabs):
         self.lbl_drop.setObjectName("HintLabel")
         self.media_list = _MediaList(self.host.handle_dropped_paths)
         self.media_list.itemDoubleClicked.connect(lambda _i: self._add_media_to_timeline())
+        self.media_list.setIconSize(QSize(96, 96))
+        self.media_list.setGridSize(QSize(116, 136))
+        self.media_list.setResizeMode(QListWidget.ResizeMode.Adjust)
+        self.media_list.setWordWrap(True)
+        self._thumb_worker: Any = None
+        self._thumb_pending: set = set()
+        head = QHBoxLayout()
+        head.setSpacing(4)
+        head.addWidget(self.lbl_drop, 1)
+        self.btn_media_view = QPushButton()
+        self.btn_media_view.setObjectName("IconButton")
+        self.btn_media_view.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_media_view.setFixedWidth(34)
+        self.btn_media_view.clicked.connect(self._toggle_media_view)
+        head.addWidget(self.btn_media_view, 0)
+        lay.addLayout(head)
         lay.addWidget(self.media_list, 1)
-        lay.addWidget(self.lbl_drop)
+        self._apply_media_view(str(self.c.settings.data.get("media_view", "list")))
         row = QHBoxLayout()
         row.setSpacing(4)
         row.addWidget(self._btn("media_import_short", self.host._on_import_media))
@@ -506,11 +547,62 @@ class BrowserPanel(SideTabs):
 
     def refresh_media(self) -> None:
         self.media_list.clear()
+        missing: List[str] = []
         for p in self.c.media_bin:
             it = QListWidgetItem(Path(p).name)
             it.setData(Qt.ItemDataRole.UserRole, p)
             it.setToolTip(p)
+            cached = thumbs.cached_thumbnail(p, self._thumb_dir())
+            if cached is not None:
+                it.setIcon(QIcon(str(cached)))
+            else:
+                missing.append(p)
             self.media_list.addItem(it)
+        if missing and self.media_list.viewMode() == QListWidget.ViewMode.IconMode:
+            self._start_thumbnails(missing)
+
+    # ---- media view: list or thumbnails ---------------------------------
+    def _thumb_dir(self) -> Path:
+        return Path(self.c.my_stickers_dir()).parent / "thumbnails"
+
+    def _apply_media_view(self, mode: str) -> None:
+        grid = mode == "grid"
+        self.media_list.setViewMode(QListWidget.ViewMode.IconMode if grid else QListWidget.ViewMode.ListMode)
+        self.media_list.setMovement(QListWidget.Movement.Static)
+        self.btn_media_view.setText(tr("media_view_list" if grid else "media_view_grid", self.c.lang))
+        self.btn_media_view.setToolTip(tr("media_view_list" if grid else "media_view_grid", self.c.lang))
+        if grid:
+            self._start_thumbnails([p for p in self.c.media_bin if thumbs.cached_thumbnail(p, self._thumb_dir()) is None])
+
+    def _toggle_media_view(self) -> None:
+        mode = "list" if self.media_list.viewMode() == QListWidget.ViewMode.IconMode else "grid"
+        self.c.settings.data["media_view"] = mode
+        self.c.settings.save()
+        self._apply_media_view(mode)
+
+    def _start_thumbnails(self, paths: List[str]) -> None:
+        """Ask the worker for the thumbnails this panel does not have yet."""
+        if not paths:
+            return
+        todo = [p for p in paths if p not in self._thumb_pending]
+        if not todo:
+            return
+        self._thumb_pending.update(todo)
+        worker = _ThumbnailThread(todo, self._thumb_dir(), self.c.ffmpeg_path())
+        worker.ready.connect(self._on_thumbnail)
+        worker.finished.connect(worker.deleteLater)
+        self._thumb_worker = worker
+        worker.start()
+
+    def _on_thumbnail(self, path: str, image: str) -> None:
+        self._thumb_pending.discard(path)
+        if not image:
+            return
+        for row in range(self.media_list.count()):
+            it = self.media_list.item(row)
+            if it is not None and it.data(Qt.ItemDataRole.UserRole) == path:
+                it.setIcon(QIcon(image))
+                break
 
     def _selected_media(self) -> Optional[str]:
         it = self.media_list.currentItem()
