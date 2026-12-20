@@ -648,7 +648,9 @@ def diagnose_text(text: str, family: str = "Segoe UI", size: int = 64,
             a = np.clip(alpha, 0.0, 1.0)[..., None]
             composed = (bgr.astype(np.float32) * a + canvas.astype(np.float32) * (1.0 - a)).astype(np.uint8)
             layer_path = out_dir / "diagnose-text-layer.png"
-            _Image.fromarray(composed[:, :, ::-1]).save(layer_path)
+            # ascontiguousarray: the BGR->RGB view has a negative stride, and PIL's fromarray
+            # does not accept a strided array on every platform (it failed on Windows).
+            _Image.fromarray(np.ascontiguousarray(composed[:, :, ::-1])).save(layer_path)
             written.append(str(layer_path))
             mask = (np.clip(alpha, 0.0, 1.0) * 255).astype(np.uint8)
             alpha_path = out_dir / "diagnose-text-alpha.png"

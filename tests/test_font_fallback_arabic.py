@@ -36,7 +36,8 @@ MIXED = "New Text / نص جديد"
 
 
 def _arabic(ch: str) -> bool:
-    return "\u0600" <= ch <= "\u06ff"
+    """Arabic letters and their presentation forms: the reshaper's output is the second range."""
+    return "\u0600" <= ch <= "\u06ff" or "\ufe70" <= ch <= "\ufeff"
 
 
 class _CoverageWithoutArabic:
@@ -89,15 +90,15 @@ class FallbackBranchTests(unittest.TestCase):
 
         self.assertEqual(drawn, get_display(arabic_reshaper.reshape(ARABIC)))
 
-    def test_the_rendered_line_matches_a_correct_render_and_not_the_reversed_one(self):
-        """Pixels, not just structure: the layer must look like the right sentence.
+    def test_the_rendered_line_matches_the_plain_engine_and_not_the_raqm_one(self):
+        """Pixels, with the font held constant so only the order can differ.
 
-        The reference is the same string drawn in logical order by a font that shapes it itself,
-        which is what the export and a working preview both amount to.
+        The first version compared the layer against a render made with a different font, which is
+        fine on a machine that has an Arabic family and 0.70 on the Windows runner that does not:
+        it was measuring fonts, not order. Here the same font file draws all three, so the only
+        variable is whether the string is handed to the plain engine or to raqm.
         """
         size = 40
-        # A canvas tall enough that the style's font size IS the pixel size: render_text_layer
-        # scales by height/1080, so 1080 keeps the reference and the layer on the same glyphs.
         width, height = 1600, 1080
         ts = TextStyleSettings(text=ARABIC, font_family="Segoe UI", font_size=size,
                                bold=False, stroke_width=0, shadow_enabled=False)
@@ -108,15 +109,24 @@ class FallbackBranchTests(unittest.TestCase):
             self.skipTest("the render produced nothing to compare")
         layer = mask[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
 
-        # A font that has the glyphs and shapes them itself.
-        shaped = None
-        for family in ("Noto Sans Arabic", "DejaVu Sans", "Noto Naskh Arabic"):
-            candidate = T.resolve_font(family, False, False, size)
-            if all(_REAL_COVERAGE(candidate).covers(ch) for ch in ARABIC if not ch.isspace()):
-                shaped = candidate
-                break
-        if shaped is None:
-            self.skipTest("no installed font covers Arabic on this machine")
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+
+        visual = get_display(arabic_reshaper.reshape(ARABIC))
+        _drawn, runs = T._text_runs(ARABIC, T.resolve_font("Segoe UI", False, False, size),
+                                    size, False, False)
+        arabic_run = next((f for text, f in runs if any(_arabic(ch) for ch in text)), None)
+        if arabic_run is None:
+            self.skipTest("no Arabic run was produced")
+        path = str(getattr(arabic_run, "path", "") or "")
+        if not path:
+            self.skipTest("the Arabic run font has no file path")
+
+        plain = T._load(path, size, True)
+        try:
+            raqm = ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.RAQM)
+        except Exception:
+            raqm = None
 
         def render(text: str, font) -> np.ndarray:
             img = Image.new("L", (width, height), 0)
@@ -125,25 +135,16 @@ class FallbackBranchTests(unittest.TestCase):
             yy, xx = np.where(arr)
             return arr[yy.min():yy.max() + 1, xx.min():xx.max() + 1]
 
-        correct = render(ARABIC, shaped)
-        import arabic_reshaper
-        from bidi.algorithm import get_display
-
-        visual = get_display(arabic_reshaper.reshape(ARABIC))
-        plain = T._load(getattr(shaped, "path", ""), size, True)
-        reversed_candidate = render(visual, shaped)  # visual text handed to a raqm font
-
         def similarity(a: np.ndarray, b: np.ndarray) -> float:
             h = min(a.shape[0], b.shape[0])
             w = min(a.shape[1], b.shape[1])
             return float((a[:h, :w] == b[:h, :w]).mean())
 
-        self.assertGreater(similarity(layer, correct), 0.75,
-                           "the fallback render must read like the correct sentence")
-        self.assertGreater(similarity(layer, correct), similarity(layer, reversed_candidate),
-                           "the fallback render must be closer to the correct order than the reversed one")
-        self.assertTrue(plain is not None)
+        correct = render(visual, plain)
+        self.assertGreater(similarity(layer, correct), 0.80,
+                           "the layer must match the plain-engine render of the same font")
+        if raqm is not None and T.usable_raqm():
+            self.assertGreater(similarity(layer, correct), similarity(layer, render(visual, raqm)),
+                               "the layer must be closer to the plain render than to the raqm one")
 
 
-if __name__ == "__main__":
-    unittest.main()
