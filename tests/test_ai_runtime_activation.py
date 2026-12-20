@@ -42,7 +42,10 @@ def test_windows_build_explicitly_bundles_asyncio_for_lazy_ai_imports():
     assert "--include-package=asyncio" in workflow
     assert "--include-module=ctypes.wintypes" in workflow
     assert "--include-module=ctypes.wintypes" in build_bat
-    assert "from ctypes import wintypes" in source
+    # The build includes it explicitly, which is why the source no longer carries a Windows-only
+    # import at module top level: that import was dead, and it made an unconditional Windows
+    # dependency out of something the packaging already handles by name.
+    assert "from ctypes import wintypes" not in source
     assert "import asyncio" in source
     # Pinned exactly now (the build must be reproducible), still inside the 0.x range the runtime
     # was tested against. The old assertion required the range string itself.

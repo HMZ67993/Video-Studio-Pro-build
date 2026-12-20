@@ -25,6 +25,26 @@ import video_studio_panels as panels  # noqa: E402
 import video_studio_timeline as timeline  # noqa: E402
 
 
+# Directories that hold someone else's code. A developer who ran build.bat has a virtualenv inside
+# the project (.hmz_build_venv), and a test that walks the tree and reads every .py then fails on
+# three files inside site-packages that this project does not own.
+SKIP_DIRS = {
+    "__pycache__", "site-packages", "dist-packages", "node_modules",
+    ".hmz_build_venv", ".venv", "venv", "env", "build", "dist", ".git", ".mypy_cache",
+}
+
+
+def _source_files(root: Path):
+    """Every .py file this project owns, skipping virtualenvs, packaging output and tool caches."""
+    for path in root.rglob("*.py"):
+        parts = set(path.parts)
+        if parts & SKIP_DIRS:
+            continue
+        if any(part.startswith(".") and part not in (".", "..") for part in path.relative_to(root).parts[:-1]):
+            continue
+        yield path
+
+
 class BindingTests(unittest.TestCase):
     def test_the_application_runs_on_pyside6_and_never_imports_pyqt6(self):
         self.assertTrue(vs.HAS_QT)
@@ -39,8 +59,8 @@ class BindingTests(unittest.TestCase):
         # explains in prose why the project left the old binding. It imports nothing from Qt at all
         # (asserted below), so it is text, not code that could bind to the wrong library.
         generated_data = {"video_studio_notices.py"}
-        for path in ROOT.rglob("*.py"):
-            if "__pycache__" in path.parts or path.name in generated_data:
+        for path in _source_files(ROOT):
+            if path.name in generated_data:
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
             # Built from pieces so this file does not itself contain the needles it looks for.

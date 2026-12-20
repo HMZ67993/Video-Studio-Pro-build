@@ -16,7 +16,6 @@ Implements the 5-Zone CapCut Pro Desktop Interface + Full HMZ-Bytes-App Standard
 
 import datetime
 import asyncio
-from ctypes import wintypes
 import hashlib
 import json
 import platform
