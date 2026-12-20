@@ -4171,11 +4171,11 @@ def make_splash(pal: Dict[str, str], lang: str) -> Any:
         return None
 
 
-def run_diagnose_text(text: str, family: str, out_dir: Path, size: int = 64) -> int:
-    """Print what the text engine does with one string here, and write the rendered line.
+def run_diagnose_text(text: str, family: str, size: int = 64) -> int:
+    """Print what the text engine does with one string here.
 
-    Read-only and headless: it does not open the editor and changes nothing. It exists so a report of
-    reversed text from a machine nobody can log into becomes one command and two PNG files.
+    Read-only, headless and text-only: no window, no files. It exists so a report of reversed text
+    from a machine nobody can log into becomes one command whose output can be pasted back.
     """
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
@@ -4183,7 +4183,7 @@ def run_diagnose_text(text: str, family: str, out_dir: Path, size: int = 64) -> 
         pass
     from video_studio_text import diagnose_text
 
-    report = diagnose_text(text, family=family, size=size, out_dir=out_dir)
+    report = diagnose_text(text, family=family, size=size)
     lines = [
         "HMZ Video Studio Pro - text diagnosis",
         f"text: {report['text']}",
@@ -4198,11 +4198,7 @@ def run_diagnose_text(text: str, family: str, out_dir: Path, size: int = 64) -> 
     ]
     for index, run in enumerate(report["runs"], start=1):
         lines.append(f"  run {index}: {run['layout_engine']}  {run['font_path']}  {run['text']}")
-    if "render_error" in report:
-        lines.append(f"render error: {report['render_error']}")
     lines.append(f"python {report['python']}  Pillow {report['pillow']}  platform {report['platform']}")
-    if report["files"]:
-        lines.append("wrote: " + ", ".join(report["files"]))
     for line in lines:
         print(line)
     return 0
@@ -4223,14 +4219,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         if "--diagnose-font" in args:
             j = args.index("--diagnose-font")
             family = args[j + 1] if j + 1 < len(args) else family
-        out_dir = Path.cwd()
-        if "--diagnose-out" in args:
-            k = args.index("--diagnose-out")
-            out_dir = Path(args[k + 1]) if k + 1 < len(args) else out_dir
         if not text:
             print("--diagnose-text needs a string, for example: --diagnose-text \"نص عربي\"")
             return 2
-        return run_diagnose_text(text, family, out_dir)
+        return run_diagnose_text(text, family)
     if "--remove-integrations" in args:
         return handle_remove_integrations()
 

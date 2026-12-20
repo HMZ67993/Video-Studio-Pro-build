@@ -592,13 +592,14 @@ def alpha_bounds(alpha: np.ndarray, thresh: float = 0.02) -> Optional[Tuple[int,
 
 
 def diagnose_text(text: str, family: str = "Segoe UI", size: int = 64,
-                  out_dir: Optional[Path] = None, bold: bool = False) -> Dict[str, Any]:
+                  bold: bool = False) -> Dict[str, Any]:
     """What the text engine actually does with one string on this machine.
 
-    Read-only: it renders into its own image and changes nothing about the application. It exists
-    because a reversal that cannot be reproduced on the machine doing the fixing has to be answered
-    by the machine that shows it, and the answer needs to be one command and one file rather than a
-    conversation.
+    Read-only and text-only. It renders nothing to disk: an image was tried first and cost two CI
+    runs on a platform where PIL refused a strided array, and what a report of reversed text needs
+    is something the person can paste back, not a file. Everything here is a fact about the machine
+    that produced it: which engine the font got, whether the engine reordered the string, which file
+    drew the Arabic run, and whether the fallback branch was taken.
     """
     import os
 
@@ -615,50 +616,17 @@ def diagnose_text(text: str, family: str = "Segoe UI", size: int = 64,
         for run_text, run_font in runs
     ]
     primary_path = str(getattr(font, "path", "") or "")
-    # "The fallback branch fired" is three signals, because on a machine where the fallback family
-    # happens to be the same file as the primary one the runs merge and the font comparison alone
-    # would say no. A reordered drawn string is the definitive one: the engine put the text into
-    # visual order itself, which is what this branch does and what the raqm path does not.
     report["fallback_branch_fired"] = bool(
         drawn != text
         or len(runs) > 1
         or any(run["font_path"] and run["font_path"] != primary_path for run in report["runs"])
     )
     report["arabic_run_font_path"] = next(
-        (run["font_path"] for run in report["runs"] if any("\u0600" <= ch <= "\u06ff" for ch in run["text"])),
+        (run["font_path"] for run in report["runs"]
+         if any("\u0600" <= ch <= "\u06ff" or "\ufe70" <= ch <= "\ufeff" for ch in run["text"])),
         "",
     )
     report["reordered"] = drawn != text
-
-    written: List[str] = []
-    try:
-        from PIL import Image as _Image
-
-        from video_studio_core import TextStyleSettings  # local: core imports this module
-
-        style = TextStyleSettings(text=text, font_family=family, font_size=size,
-                                  bold=bold, stroke_width=0, shadow_enabled=False)
-        width, height = 1600, 1080
-        bgr, alpha = render_text_layer(style, width, height)
-        if out_dir is not None:
-            out_dir = Path(out_dir)
-            out_dir.mkdir(parents=True, exist_ok=True)
-            canvas = np.zeros((height, width, 3), dtype=np.uint8)
-            canvas[:] = (16, 18, 22)
-            a = np.clip(alpha, 0.0, 1.0)[..., None]
-            composed = (bgr.astype(np.float32) * a + canvas.astype(np.float32) * (1.0 - a)).astype(np.uint8)
-            layer_path = out_dir / "diagnose-text-layer.png"
-            # ascontiguousarray: the BGR->RGB view has a negative stride, and PIL's fromarray
-            # does not accept a strided array on every platform (it failed on Windows).
-            _Image.fromarray(np.ascontiguousarray(composed[:, :, ::-1])).save(layer_path)
-            written.append(str(layer_path))
-            mask = (np.clip(alpha, 0.0, 1.0) * 255).astype(np.uint8)
-            alpha_path = out_dir / "diagnose-text-alpha.png"
-            _Image.fromarray(mask).save(alpha_path)
-            written.append(str(alpha_path))
-    except Exception as exc:
-        report["render_error"] = f"{type(exc).__name__}: {exc}"
-    report["files"] = written
     report["python"] = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
     try:
         import PIL
