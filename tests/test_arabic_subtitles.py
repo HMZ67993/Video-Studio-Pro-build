@@ -267,20 +267,45 @@ class StyleTests(unittest.TestCase):
                 self.assertEqual(clip.text_style.stroke_width, expected, item.key)
 
     def test_the_box_styles_actually_draw_a_box_and_the_clean_ones_do_not(self):
-        """Measured on the layer's alpha: a black box over a black canvas is invisible in RGB."""
+        """Measured on the layer's alpha: a black box over a black canvas is invisible in RGB.
+
+        A box style must paint more pixels than the text's own bounding box, and its bounding box
+        must be wider and taller than the text's: only a box behind the words does that, since the
+        words themselves fill part of that rectangle and can never exceed it.
+
+        This used to assert three times the clean style's coverage, and it failed on the Linux
+        runner at 2.93x with nothing wrong: the ratio depends on the box's line height, line height
+        comes from font metrics, so it was measuring the machine's font rather than the box. The
+        comparison above is what the box means, and the margins are wide on both machines: here the
+        box paints 22210 pixels against a 6248-pixel text box, and on the Linux runner it painted
+        14068 against a clean style that covered 4802.
+        """
         import numpy as np
         from video_studio_text import render_text_layer
 
         coverage = {}
+        boxes = {}
         for item in sub.STYLES:
             clips = sub.subtitle_clips(self.project, "مرحبا", "Hello", 0.0, 2.0, style_key=item.key)
             _bgr, alpha = render_text_layer(clips[0].text_style, 1920, 1080)
-            coverage[item.key] = int((alpha > 0.01).sum())
+            mask = alpha > 0.01
+            coverage[item.key] = int(mask.sum())
             self.assertGreater(coverage[item.key], 200, item.key)
+            ys, xs = np.where(mask)
+            boxes[item.key] = (int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1))
+
+        text_width, text_height = boxes["clean"]
+        text_area = text_width * text_height
         for item in sub.STYLES:
-            if item.background:
-                self.assertGreater(coverage[item.key], coverage["clean"] * 3,
-                                   f"{item.key} should cover far more area than text alone")
+            if not item.background:
+                continue
+            self.assertGreater(boxes[item.key][0], text_width,
+                               f"{item.key}: the box must be wider than the text alone")
+            self.assertGreater(boxes[item.key][1], text_height,
+                               f"{item.key}: the box must be taller than the text alone")
+            self.assertGreater(coverage[item.key], text_area,
+                               f"{item.key}: a box must paint more than the text's bounding box "
+                               f"({coverage[item.key]} pixels against {text_area})")
 
     def test_restyling_keeps_the_words_the_timing_and_the_cue(self):
         original = sub.subtitle_clips(self.project, "النص الأصلي", "Original text", 2.0, 3.0)
