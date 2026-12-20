@@ -129,3 +129,101 @@ def test_every_runtime_reason_has_a_message_in_both_languages():
             text = i18n.tr(f"ai_reason_{reason}", lang)
             assert text != f"ai_reason_{reason}", f"{reason} has no {lang} message"
             assert text.strip()
+
+
+def test_the_download_url_is_the_public_hugging_face_file():
+    """One constant decides where the runtime lives, and the URL is derived from it."""
+    expected = ("https://huggingface.co/hmzbytes/hmz-video-studio-pro-ai-runtime"
+                "/resolve/main/HMZ_AI_Runtime_Windows_Py312.zip")
+    assert runtime.runtime_base_url() + "/" + runtime.ASSET_NAME == expected
+
+
+def test_the_base_url_can_be_moved_without_touching_code(monkeypatch):
+    monkeypatch.setenv("HMZ_AI_BASE_URL", "https://example.invalid/files/")
+    assert runtime.runtime_base_url() == "https://example.invalid/files"
+
+
+def test_a_checksum_that_cannot_be_read_stops_the_install_before_the_download(tmp_path, monkeypatch):
+    """Fail closed: no published hash means no download, not a download without a check."""
+    calls = []
+
+    class Response:
+        def __init__(self, body):
+            self.body = body
+            self.sent = False
+
+        def read(self, _n=-1):
+            if self.sent:
+                return b""
+            self.sent = True
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(request.full_url)
+        if request.full_url.endswith(".sha256"):
+            return Response(b"not a checksum, just a page")
+        return Response(b"PK\x03\x04 pretend zip")
+
+    monkeypatch.setattr(runtime.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(runtime, "activate_runtime", lambda: False)
+    monkeypatch.setattr(runtime, "runtime_dir", lambda: tmp_path / "ai_runtime")
+    with patch.object(runtime, "_log_failure", lambda *a, **k: None):
+        try:
+            runtime.install_runtime()
+        except runtime.AIRuntimeUnavailable as exc:
+            assert exc.reason == "runtime_checksum_missing"
+        else:
+            raise AssertionError("an unreadable checksum must stop the install")
+    assert all(url.endswith(".sha256") for url in calls), f"the package was downloaded anyway: {calls}"
+
+
+def test_a_wrong_checksum_refuses_the_package(tmp_path, monkeypatch):
+    class Response:
+        def __init__(self, body):
+            self.body = body
+            self.sent = False
+
+        def read(self, _n=-1):
+            if self.sent:
+                return b""
+            self.sent = True
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(request, timeout=None):
+        if request.full_url.endswith(".sha256"):
+            return Response(b"0" * 64 + b"  HMZ_AI_Runtime_Windows_Py312.zip\n")
+        return Response(b"PK\x03\x04 a package that is not what the hash describes")
+
+    monkeypatch.setattr(runtime.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(runtime, "activate_runtime", lambda: False)
+    monkeypatch.setattr(runtime, "runtime_dir", lambda: tmp_path / "ai_runtime")
+    with patch.object(runtime, "_log_failure", lambda *a, **k: None):
+        try:
+            runtime.install_runtime()
+        except runtime.AIRuntimeUnavailable as exc:
+            assert exc.reason == "runtime_checksum_mismatch"
+        else:
+            raise AssertionError("a package whose hash does not match must be refused")
+
+
+def test_the_workflow_publishes_to_hugging_face_and_proves_it_is_public():
+    root = Path(__file__).parents[1]
+    workflow = (root / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+    assert "huggingface.co/api/repos/create" in workflow
+    assert "huggingface.co/api/models/$($env:HF_REPO)/upload/main/$file" in workflow
+    assert "secrets.HF_TOKEN" in workflow
+    assert "resolve/main/HMZ_AI_Runtime_Windows_Py312.zip" in workflow
+    # The old GitHub-release route for the runtime must be gone, not merely unused.
+    assert "tag_name: ai-runtime" not in workflow

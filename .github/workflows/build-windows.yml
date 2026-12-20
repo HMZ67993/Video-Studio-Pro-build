@@ -380,19 +380,59 @@ jobs:
             LICENSES/LGPL-3.0.txt
             LICENSES/GPL-3.0.txt
 
-      - name: Publish on-demand AI runtime release
-        # Only from a release tag or a deliberate manual run. Now that every push to release/**
-        # builds, an unguarded step here would rewrite a public release from a branch push.
+      - name: Publish the AI runtime bundle to Hugging Face
+        # The app downloads the runtime from a public Hugging Face file, not from a GitHub release:
+        # a public file is a plain HTTPS GET with no API call and no token, and it can be fetched by
+        # an installed app on a machine that has never seen this repository. This step is what puts
+        # it there, and it fails the job if either upload fails, because a build that ships a
+        # downloader pointing at a file nobody published is worse than a red build.
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ai-runtime
-          name: HMZ Video Studio Pro - AI Runtime
-          prerelease: true
-          make_latest: false
-          files: |
-            dist/HMZ_AI_Runtime_Windows_Py312.zip
-            dist/HMZ_AI_Runtime_Windows_Py312.sha256
+        shell: pwsh
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO: hmzbytes/hmz-video-studio-pro-ai-runtime
+        run: |
+          if (-not $env:HF_TOKEN) { throw "HF_TOKEN is not set: the AI runtime cannot be published" }
+          $auth = "Authorization: Bearer $($env:HF_TOKEN)"
+          $owner, $name = $env:HF_REPO.Split('/')
+
+          # Create the repository if it is not there yet. 409 means it already exists, which is the
+          # normal case on every build after the first, and is not an error.
+          $payload = @{ name = $name; type = "model"; private = $false } | ConvertTo-Json
+          $create = "https://huggingface.co/api/repos/create"
+          $status = curl.exe -s -o create-repo.json -w "%{http_code}" -X POST $create `
+            -H $auth -H "Content-Type: application/json" --data-binary $payload
+          if ($status -notin @("200", "201", "409")) {
+            Get-Content create-repo.json -ErrorAction SilentlyContinue
+            throw "Could not create or find the Hugging Face repository ($status)"
+          }
+          Write-Host "repository $($env:HF_REPO): HTTP $status"
+
+          foreach ($path in @("dist/HMZ_AI_Runtime_Windows_Py312.zip",
+                              "dist/HMZ_AI_Runtime_Windows_Py312.sha256")) {
+            if (-not (Test-Path $path)) { throw "$path was not built" }
+            $file = Split-Path $path -Leaf
+            $upload = "https://huggingface.co/api/models/$($env:HF_REPO)/upload/main/$file"
+            $code = curl.exe -s -o upload.json -w "%{http_code}" -X POST $upload `
+              -H $auth -H "Content-Type: application/octet-stream" --data-binary "@$path"
+            if ($code -notin @("200", "201")) {
+              Get-Content upload.json -ErrorAction SilentlyContinue
+              throw "Uploading $file to Hugging Face failed ($code)"
+            }
+            Write-Host "uploaded $file: HTTP $code"
+          }
+
+          # Prove the file the app will ask for actually resolves with no credentials at all. This
+          # is the only check that matters to an installed copy: a 200 from the upload API says the
+          # bytes arrived, not that a stranger can read them.
+          $url = "https://huggingface.co/$($env:HF_REPO)/resolve/main/HMZ_AI_Runtime_Windows_Py312.zip"
+          $checksumUrl = "$url.sha256"
+          foreach ($probe in @($url, $checksumUrl)) {
+            $code = curl.exe -s -o NUL -w "%{http_code}" --range 0-0 $probe
+            if ($code -notin @("200", "206")) { throw "$probe does not resolve without authentication ($code)" }
+            Write-Host "public: $probe -> HTTP $code"
+          }
+          Write-Host "::notice title=AI runtime::published to $url"
 
   # A second operating system, as its own job so a Linux failure is visible as a Linux failure and
   # never hides inside a Windows log. It exists because the Windows-only pipeline let a real defect

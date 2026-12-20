@@ -2,8 +2,14 @@
 """On-demand, per-user AI runtime installer for HMZ Video Studio Pro.
 
 The main EXE stays small. Optional native Python wheels are downloaded as a
-separate ZIP from the latest GitHub Release and activated from the user data
-folder; no system Python or pip installation is required on customer PCs.
+separate ZIP from a public Hugging Face repository and activated from the user
+data folder; no system Python or pip installation is required on customer PCs.
+
+Hugging Face rather than a GitHub release: a release asset is reached through the GitHub API,
+which rate-limits an unauthenticated caller and cannot serve a private repository at all, while a
+public Hugging Face file is a plain HTTPS GET with no API call and no token. The package and its
+.sha256 are published side by side by the build, and a package whose checksum cannot be fetched is
+refused before it is downloaded.
 """
 from __future__ import annotations
 
@@ -21,6 +27,10 @@ from pathlib import Path, PurePosixPath
 from typing import Callable, Optional
 
 APP_NAME = "HMZVideoStudioPro"
+# Where the optional runtime package lives. One constant, so moving it again is one edit: the
+# download URL is derived from these two, and HMZ_AI_BASE_URL overrides both at runtime.
+AI_RUNTIME_REPO = "hmzbytes/hmz-video-studio-pro-ai-runtime"
+AI_RUNTIME_REVISION = "main"
 
 
 class AIRuntimeUnavailable(RuntimeError):
@@ -51,7 +61,24 @@ USER_AGENT = "HMZ-VideoStudio-Pro-AI-Runtime"
 _DLL_HANDLES = []
 
 
+def runtime_base_url() -> str:
+    """The directory the runtime package and its checksum are fetched from.
+
+    Hugging Face serves a public file at /<owner>/<repo>/resolve/<revision>/<path> with no
+    authentication and no API call, which is why the package lives there rather than in a GitHub
+    release: a release needs an API request and, for a private repository, a token the app does not
+    have. HMZ_AI_BASE_URL overrides the whole thing, so the next move is one environment variable
+    or one edit to AI_RUNTIME_REPO.
+    """
+    override = os.environ.get("HMZ_AI_BASE_URL", "").strip()
+    if override:
+        return override.rstrip("/")
+    repo = os.environ.get("HMZ_AI_REPOSITORY", "").strip() or AI_RUNTIME_REPO
+    return f"https://huggingface.co/{repo}/resolve/{AI_RUNTIME_REVISION}"
+
+
 def _repository() -> str:
+    """The hosting repository, for the log and for the error text. Never used to build a URL."""
     repo = os.environ.get("HMZ_AI_REPOSITORY", "").strip()
     cfg = Path(__file__).with_name("hmz_ai_config.json")
     try:
@@ -59,7 +86,7 @@ def _repository() -> str:
             repo = str(json.loads(cfg.read_text(encoding="utf-8")).get("repository") or repo).strip()
     except Exception:
         pass
-    return repo
+    return repo or AI_RUNTIME_REPO
 
 
 def runtime_dir() -> Path:
@@ -164,33 +191,45 @@ def install_runtime(progress: Optional[Callable[[int], None]] = None,
     if not repo or "/" not in repo or repo.startswith("http"):
         _log_failure("runtime_not_configured", f"repository={repo!r}")
         raise AIRuntimeUnavailable("runtime_not_configured", "no AI repository is configured for this build")
-    api = f"https://api.github.com/repos/{repo}/releases/tags/ai-runtime"
-    req = urllib.request.Request(api, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as response:
-            release = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            _log_failure("runtime_not_found", f"{api} -> HTTP 404 (no {ASSET_NAME} release at this tag)")
-            raise AIRuntimeUnavailable(
-                "runtime_not_found",
-                f"{api} returned 404: no release tagged ai-runtime in {repo}") from None
-        _log_failure("runtime_unreachable", f"{api} -> HTTP {exc.code}")
-        raise AIRuntimeUnavailable("runtime_unreachable", f"{api} returned HTTP {exc.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        _log_failure("runtime_unreachable", f"{api} -> {type(exc).__name__}: {exc}")
-        raise AIRuntimeUnavailable("runtime_unreachable", f"{api}: {type(exc).__name__}: {exc}") from None
-    except ValueError as exc:            # a body that is not JSON: a captive portal, a proxy page
-        _log_failure("runtime_unreachable", f"{api} -> invalid JSON: {exc}")
-        raise AIRuntimeUnavailable("runtime_unreachable", f"{api}: invalid JSON") from None
-    asset = next((a for a in release.get("assets", []) if a.get("name") == ASSET_NAME), None)
-    if not asset:
-        _log_failure("runtime_not_found", f"{api}: release exists but has no {ASSET_NAME}")
-        raise AIRuntimeUnavailable(
-            "runtime_not_found", f"release ai-runtime in {repo} has no asset named {ASSET_NAME}")
-    url = str(asset.get("browser_download_url") or "")
-    if not url.startswith("https://"):
-        raise RuntimeError("Invalid AI runtime download URL")
+    base = runtime_base_url()
+    url = f"{base}/{ASSET_NAME}"
+    checksum_url = f"{url}.sha256"
+
+    def fetch_checksum() -> str:
+        """The published sha256 for the package, or "" when the host has none. Never guessed."""
+        req = urllib.request.Request(checksum_url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                body = response.read(4096).decode("ascii", errors="ignore")
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403, 404):
+                # Hugging Face answers 401 for a repository that does not exist, so "not there" and
+                # "not public" arrive as the same thing: either way the package is not available to
+                # this user, and the message should say so rather than blame the connection.
+                _log_failure("runtime_not_found", f"{checksum_url} -> HTTP {exc.code}")
+                raise AIRuntimeUnavailable(
+                    "runtime_not_found", f"{checksum_url} returned HTTP {exc.code}") from None
+            _log_failure("runtime_unreachable", f"{checksum_url} -> HTTP {exc.code}")
+            raise AIRuntimeUnavailable("runtime_unreachable",
+                                       f"{checksum_url} returned HTTP {exc.code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            _log_failure("runtime_unreachable", f"{checksum_url} -> {type(exc).__name__}: {exc}")
+            raise AIRuntimeUnavailable("runtime_unreachable",
+                                       f"{checksum_url}: {type(exc).__name__}: {exc}") from None
+        import re
+        match = re.search(r"\b([0-9a-fA-F]{64})\b", body)
+        return match.group(1).lower() if match else ""
+
+    # The package itself is fetched by the download loop below, so a missing file is discovered
+    # there; the checksum is fetched first because a package with no published hash is refused
+    # before a single byte of it is downloaded.
+    expected_hash = fetch_checksum()
+    if not expected_hash:
+        # Refused before a single byte of the package is downloaded: a package nobody published a
+        # hash for cannot be verified, and an unverified native runtime is not something to install.
+        _log_failure("runtime_checksum_missing", f"{checksum_url} has no sha256 in it")
+        raise AIRuntimeUnavailable("runtime_checksum_missing",
+                                   f"no sha256 published at {checksum_url}")
 
     target = runtime_dir()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -199,9 +238,22 @@ def install_runtime(progress: Optional[Callable[[int], None]] = None,
     staging = temp_root / "runtime"
     try:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        total = int(asset.get("size") or 0)
+        total = 0
         done = 0
-        with urllib.request.urlopen(request, timeout=60) as response, archive.open("wb") as out:
+        try:
+            response_ctx = urllib.request.urlopen(request, timeout=60)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403, 404):
+                _log_failure("runtime_not_found", f"{url} -> HTTP {exc.code}")
+                raise AIRuntimeUnavailable(
+                    "runtime_not_found", f"{url} returned HTTP {exc.code}: {repo} has no public {ASSET_NAME}") from None
+            _log_failure("runtime_unreachable", f"{url} -> HTTP {exc.code}")
+            raise AIRuntimeUnavailable("runtime_unreachable", f"{url} returned HTTP {exc.code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            _log_failure("runtime_unreachable", f"{url} -> {type(exc).__name__}: {exc}")
+            raise AIRuntimeUnavailable("runtime_unreachable",
+                                       f"{url}: {type(exc).__name__}: {exc}") from None
+        with response_ctx as response, archive.open("wb") as out:
             while True:
                 if cancel and cancel():
                     raise AIRuntimeUnavailable("runtime_cancelled", "the download was cancelled")
@@ -212,18 +264,6 @@ def install_runtime(progress: Optional[Callable[[int], None]] = None,
                 done += len(chunk)
                 if progress and total:
                     progress(min(85, int(done * 85 / total)))
-        expected_hash = ""
-        sidecar = next((a for a in release.get("assets", [])
-                        if a.get("name") == ASSET_NAME + ".sha256"), None)
-        if sidecar and str(sidecar.get("browser_download_url", "")).startswith("https://"):
-            side_req = urllib.request.Request(sidecar["browser_download_url"], headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(side_req, timeout=30) as response:
-                import re
-                match = re.search(r"\b([0-9a-fA-F]{64})\b", response.read(4096).decode("ascii", errors="ignore"))
-                expected_hash = match.group(1).lower() if match else ""
-        digest = str(asset.get("digest") or "")
-        if digest.startswith("sha256:"):
-            expected_hash = digest.split(":", 1)[1].lower()
         if not expected_hash:
             _log_failure("runtime_checksum_missing", f"{url} has no sha256 sidecar or digest")
             raise AIRuntimeUnavailable("runtime_checksum_missing", f"no checksum published for {ASSET_NAME}")
