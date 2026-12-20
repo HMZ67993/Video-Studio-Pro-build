@@ -305,6 +305,25 @@ def test_the_publish_step_only_runs_for_a_release_tag_or_a_manual_dispatch():
     )
 
 
+def test_no_expression_is_written_inside_a_workflow_comment():
+    """GitHub evaluates `${{ ... }}` even inside a YAML comment.
+
+    A comment explaining that a step cannot read its own output quoted the expression verbatim, with
+    `<id>` as a placeholder. That is not a valid expression, so the whole workflow became
+    unparseable, and the next four pushes produced runs that failed in the same second with zero
+    jobs - a red board with nothing in it to read.
+    """
+    root = Path(__file__).parents[1]
+    workflow = (root / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+    offenders = [
+        f"line {number}: {line.strip()}"
+        for number, line in enumerate(workflow.splitlines(), start=1)
+        if line.strip().startswith("#") and "${{" in line
+    ]
+    assert not offenders, (
+        "an expression inside a comment is still evaluated by GitHub:\n" + "\n".join(offenders))
+
+
 def test_no_powershell_string_interpolates_a_variable_before_a_colon():
     """`"$file: ..."` is a parse error in PowerShell, and it kills the whole step.
 

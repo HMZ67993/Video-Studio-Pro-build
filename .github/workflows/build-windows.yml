@@ -412,10 +412,12 @@ jobs:
           $report | ForEach-Object { Write-Host $_ }
           if ($code -ne 0) { throw "Publishing the AI runtime to Hugging Face failed (exit $code)" }
 
-          # Read the id from the script's own output. A step cannot read its own output with
-          # ${{ steps.<id>.outputs.* }}: the expression is filled in before the step runs, so it is
-          # always empty there - which is exactly how this failed once, after both files had
-          # uploaded successfully.
+          # Read the id from the script's own output. A step cannot read its own output: the
+          # expression is filled in before the step runs, so it is always empty there - which is
+          # exactly how this failed once, after both files had uploaded successfully. (Spelled out
+          # in words on purpose: an expression written inside a comment is still evaluated, and an
+          # invalid one makes the whole workflow unparseable - which is how the four runs after
+          # this one failed instantly with no jobs at all.)
           $repoId = ($report | Where-Object { $_ -like "REPO_ID=*" } | Select-Object -First 1)
           if ($repoId) { $repoId = $repoId.Substring("REPO_ID=".Length) }
           if (-not $repoId) { throw "the publish script did not report a repository id" }
