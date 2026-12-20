@@ -41,7 +41,7 @@ class DiagnoseTests(unittest.TestCase):
                     "shaping_shapes_arabic", "resolved_font_path", "drawn_text",
                     "fallback_branch_fired", "arabic_run_font_path", "reordered", "files"):
             self.assertIn(key, report, key)
-        self.assertEqual(len(report["files"]), 2)
+        self.assertEqual(len(report["files"]), 2, report.get("render_error", "no error reported"))
         for written in report["files"]:
             self.assertTrue(Path(written).is_file(), written)
             self.assertGreater(Path(written).stat().st_size, 1000, written)

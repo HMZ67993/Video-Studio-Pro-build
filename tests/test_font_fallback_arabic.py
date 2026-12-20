@@ -144,7 +144,13 @@ class FallbackBranchTests(unittest.TestCase):
         self.assertGreater(similarity(layer, correct), 0.80,
                            "the layer must match the plain-engine render of the same font")
         if raqm is not None and T.usable_raqm():
-            self.assertGreater(similarity(layer, correct), similarity(layer, render(visual, raqm)),
+            raqm_render = render(visual, raqm)
+            if np.array_equal(raqm_render, correct):
+                # This Pillow has raqm but does not reorder with it: the two candidates are the same
+                # picture, so there is nothing here to tell apart. The engine assertion is what
+                # carries this case.
+                self.skipTest("raqm does not reorder on this machine, so both candidates are identical")
+            self.assertGreater(similarity(layer, correct), similarity(layer, raqm_render),
                                "the layer must be closer to the plain render than to the raqm one")
 
 
