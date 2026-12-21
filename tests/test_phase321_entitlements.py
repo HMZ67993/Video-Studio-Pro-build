@@ -81,6 +81,21 @@ def test_document_rejects_unknown_feature_and_tampering(signing):
     assert result.state is document.DocumentState.BAD_SIGNATURE
 
 
+def test_document_rejects_unknown_plan_and_non_hex_device_fingerprint(signing):
+    private, _public = signing
+    bad_plan = signed_payload(private)
+    bad_plan["entitlements"]["plan_code"] = "trial"
+    parsed, problem = document.parse(bad_plan, {"export_4k", "ai_auto_cutout"})
+    assert parsed is None
+    assert "plan_code" in problem
+
+    bad_fingerprint = signed_payload(private)
+    bad_fingerprint["entitlements"]["device_fingerprint"] = "z" * 64
+    parsed, problem = document.parse(bad_fingerprint, {"export_4k", "ai_auto_cutout"})
+    assert parsed is None
+    assert "device_fingerprint" in problem
+
+
 def test_state_mirrors_and_refuses_corrupt_reinitialization(tmp_path):
     assert state.load(tmp_path)["_status"] == "absent"
     initial = {"mode": state.MANDATORY, "mode_version": 2, "accepted": {},

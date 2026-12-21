@@ -129,6 +129,12 @@ def save(data_dir: Path, state: Dict[str, Any]) -> bool:
     with _lock:
         for path in (primary, mirror):
             try:
+                if path.exists() and _read(path)[1] == "corrupt":
+                    path.with_suffix(".corrupt.json").write_text(
+                        path.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+            except OSError:
+                pass
+            try:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = path.with_suffix(path.suffix + ".tmp")
                 tmp.write_text(encoded, encoding="utf-8")

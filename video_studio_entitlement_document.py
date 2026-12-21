@@ -92,16 +92,19 @@ def parse(payload: Any, known_features: Optional[Set[str]] = None):
         return None, "missing device identity"
     if not isinstance(body.get("product_code"), str) or not body["product_code"].strip():
         return None, "invalid product_code"
+    plan_code = body.get("plan_code")
+    if plan_code is not None and plan_code not in ("free", "pro"):
+        return None, "unsupported plan_code"
     raw_license = body.get("license_id")
-    if raw_license is None and body.get("plan_code") == "free":
+    if raw_license is None and plan_code == "free":
         license_id = ""
     elif isinstance(raw_license, str):
         license_id = raw_license
     else:
         return None, "invalid license_id"
-    if body.get("plan_code") == "pro" and not license_id.strip():
+    if plan_code == "pro" and not license_id.strip():
         return None, "Pro entitlement has no license_id"
-    if body.get("plan_code") == "free" and license_id.strip():
+    if plan_code == "free" and license_id.strip():
         return None, "Free entitlement unexpectedly has a license_id"
     for name in ("issued_at", "expires_at", "sequence"):
         if not _is_int(body.get(name)):
@@ -132,7 +135,8 @@ def parse(payload: Any, known_features: Optional[Set[str]] = None):
         if not isinstance(legacy, str) or not legacy:
             return None, "invalid device_id"
         fingerprint = device_fingerprint(legacy)
-    if not isinstance(fingerprint, str) or len(fingerprint) != 64:
+    if (not isinstance(fingerprint, str) or len(fingerprint) != 64
+            or any(ch not in "0123456789abcdef" for ch in fingerprint.lower())):
         return None, "invalid device_fingerprint"
     if not isinstance(signature, str) or not signature:
         return None, "missing signature"
