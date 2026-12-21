@@ -8,7 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from video_studio_license import PRODUCT_CODE, SERVER_BASE_URL, _server_json_request  # noqa: E402
+from video_studio_licensing import PRODUCT_CODE, server_api_base  # noqa: E402
+from video_studio_store import _server_json_request  # noqa: E402
 
 
 def main() -> int:
@@ -19,7 +20,7 @@ def main() -> int:
         "payment_info": f"/api/v1/payment-info/{PRODUCT_CODE}.json",
         "purchase_catalog": f"/api/v1/purchase-catalog/{PRODUCT_CODE}.json",
     }
-    print(f"HMZ License Server: {SERVER_BASE_URL}")
+    print(f"HMZ License Server: {server_api_base()}")
     failed = False
     for name, path in checks.items():
         try:

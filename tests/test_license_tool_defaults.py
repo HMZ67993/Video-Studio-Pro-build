@@ -26,6 +26,13 @@ def test_update_target_comes_from_the_server_config_not_a_local_constant():
     assert not hasattr(issue_serial, "DEFAULT_UPDATE_URL")
 
 
+def test_payment_diagnostic_uses_the_build_channel_server_origin():
+    source = (Path(__file__).resolve().parents[1] / "tools" / "diagnose_payment.py").read_text(encoding="utf-8")
+    assert "server_api_base" in source
+    assert "DEFAULT_API_BASE" not in source
+    assert "SERVER_BASE_URL" not in source
+
+
 def test_local_manual_license_issuance_is_disabled():
     import pytest
     with pytest.raises(SystemExit):
