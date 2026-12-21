@@ -1709,6 +1709,7 @@ if HAS_QT:
             self.txt_en.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
             self.txt_en.setPlaceholderText(tr("subs_english_hint", lang))
             self.txt_en.setFixedHeight(90)
+            locks.apply_lock(self.txt_en, "subtitles_bilingual", lang)
             left.addWidget(QLabel(tr("subs_english", lang)))
             left.addWidget(self.txt_en)
 
@@ -1717,6 +1718,7 @@ if HAS_QT:
             for item in subtitle_styles:
                 self.cmb_style.addItem(item.name_ar if lang == "ar" else item.name_en, item.key)
             self.cmb_style.currentIndexChanged.connect(self._refresh_preview)
+            locks.apply_lock(self.cmb_style, "subtitle_styles", lang)
             left.addWidget(QLabel(tr("subs_style", lang)))
             left.addWidget(self.cmb_style)
 
@@ -1826,6 +1828,15 @@ if HAS_QT:
         def _style_key(self) -> str:
             return str(self.cmb_style.currentData() or "clean")
 
+        def _check_subtitle_features(self) -> bool:
+            if self.txt_en.toPlainText().strip() and not entitlements.allowed_feature("subtitles_bilingual"):
+                locks.explain(self, "subtitles_bilingual", self.controller.lang)
+                return False
+            if self._style_key() != "clean" and not entitlements.allowed_feature("subtitle_styles"):
+                locks.explain(self, "subtitle_styles", self.controller.lang)
+                return False
+            return True
+
         def _refresh_preview(self) -> None:
             lang = self.controller.lang
             clips, start, duration = self._preview_clips()
@@ -1891,6 +1902,8 @@ if HAS_QT:
                     track.clips.append(clip)
 
         def _add_cue(self) -> None:
+            if not self._check_subtitle_features():
+                return
             clips, _start, _duration = self._preview_clips()
             if not clips:
                 return
@@ -1900,6 +1913,8 @@ if HAS_QT:
 
         def _update_cue(self) -> None:
             if not self._cue_id:
+                return
+            if not self._check_subtitle_features():
                 return
             project = self.controller.project
             start = min(c.timeline_start for c in self._subtitle_clips()

@@ -1189,7 +1189,7 @@ class BrowserPanel(SideTabs):
                 state = tr("ai_status_installed" if p.is_installed() else "ai_status_not_installed", lang)
             size = f"  (~{d.approx_size_mb} MB)" if d.model_filename and not p.is_installed() else ""
             name = d.name_ar if lang == "ar" else d.name_en
-            if not entitlements.allowed("ai_tools"):
+            if not entitlements.allowed_feature(d.plugin_id):
                 name += locks.LOCK_MARK
             self.ai_list.addItem(f"{name}\n{state}{size}")
         self.ai_list.blockSignals(False)
@@ -1232,7 +1232,7 @@ class BrowserPanel(SideTabs):
         if p is None or self._ai_job is not None:
             return
         lang = self.c.lang
-        if not entitlements.allowed("ai_tools"):
+        if not entitlements.allowed_feature(p.descriptor.plugin_id):
             locks.explain(self, "ai_tools", lang)
             return
         if p.descriptor.plugin_id == "ai_whisper_captions":
