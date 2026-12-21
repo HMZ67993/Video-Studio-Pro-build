@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QPlainTextEdit  # noqa: E402
 
 import video_studio as vs  # noqa: E402
 import video_studio_subtitles as sub  # noqa: E402
+import video_studio_entitlements as entitlements  # noqa: E402
 
 
 class SubtitlesDialogTests(unittest.TestCase):
@@ -23,6 +25,11 @@ class SubtitlesDialogTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication(sys.argv)
 
     def setUp(self):
+        # These dialog workflow tests exercise the Pro editing path; the separate entitlement
+        # tests verify that Free users cannot select the bilingual/style controls.
+        self._feature_access = mock.patch.object(entitlements, "allowed_feature", return_value=True)
+        self._feature_access.start()
+        self.addCleanup(self._feature_access.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.controller = vs.StudioAppController(custom_data_dir=Path(self.tmp.name))
         self.controller.settings.data["lang"] = "ar"
