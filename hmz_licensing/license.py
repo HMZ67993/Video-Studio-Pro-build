@@ -113,6 +113,7 @@ _CLEARING_STATES = (
 class LicenseSnapshot:
     state: LicenseState
     product_code: str
+    license_id: str = ""          # stable UUID issued by the Worker, from the verified signed grant
     source: str = ""
     expires_at: Optional[int] = None
     verified_at: Optional[int] = None
@@ -580,7 +581,7 @@ def _snapshot_from_state(state: Dict[str, Any]) -> LicenseSnapshot:
     else:
         state_name = LicenseState.LICENSED
     return LicenseSnapshot(
-        state=state_name, product_code=profile.product_code,
+        state=state_name, product_code=profile.product_code, license_id=license_id,
         source=str(grant.get("license_source") or state.get("source") or ""),
         expires_at=expires or None,
         verified_at=verified_at or None,
