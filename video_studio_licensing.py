@@ -110,6 +110,7 @@ def configure(data_dir: Path, log_exception=None, transport=None, clock=None) ->
     storage_root = Path(data_dir)
     if settings["channel"] == "preview":
         storage_root = storage_root / "preview"
+    storage_root.mkdir(parents=True, exist_ok=True)
     _data_dir = storage_root
     lic.configure(AppProfile(
         product_code=PRODUCT_CODE, app_name=APP_NAME, app_version=APP_VERSION,
@@ -140,7 +141,8 @@ def data_dir() -> Optional[Path]:
 
 def license_id() -> str:
     try:
-        return str(lic.status().license_id or "")
+        snapshot = lic.status()
+        return str(snapshot.license_id or "") if snapshot.is_pro else ""
     except Exception:
         return ""
 
