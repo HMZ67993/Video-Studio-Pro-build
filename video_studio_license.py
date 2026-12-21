@@ -86,27 +86,27 @@ class LicenseManager:
     def activate_key(self, raw_key: str) -> str:
         result = status_for(app.activate(raw_key))
         if result == "ok":
-            app.refresh_feature_entitlements()
+            app.refresh_feature_entitlements(timeout=45.0)
         return result
 
     def reverify_current_license(self) -> str:
         result = status_for(app.reverify())
-        app.refresh_feature_entitlements()
+        app.refresh_feature_entitlements(timeout=45.0)
         return result
 
     def deactivate_current_device(self) -> str:
         result = status_for(app.deactivate_device())
-        app.refresh_feature_entitlements()
+        app.refresh_feature_entitlements(timeout=45.0)
         return result
 
     # ---- server-owned data ------------------------------------------------
-    def fetch_server_metadata(self, timeout: float = 8.0) -> Dict[str, Any]:
+    def fetch_server_metadata(self, timeout: float = 45.0) -> Dict[str, Any]:
         """Payment options, the support link and the update check, for a worker thread.
 
         One request per thing, and each failure is reported rather than raised: the dialog has a
         loading state and must be able to leave it with a reason.
         """
-        feature_entitlements_state = app.refresh_feature_entitlements()
+        feature_entitlements_state = app.refresh_feature_entitlements(timeout=timeout)
         options = app.payment_options()
         app.refresh_support_url()
         app.refresh_update_interval()

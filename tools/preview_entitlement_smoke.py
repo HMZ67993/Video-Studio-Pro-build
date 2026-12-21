@@ -44,7 +44,7 @@ def main() -> int:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=25) as response:
+        with urllib.request.urlopen(request, timeout=60) as response:
             if response.status != 200:
                 raise SystemExit(f"Preview entitlement endpoint returned HTTP {response.status}.")
             payload = json.loads(response.read().decode("utf-8"))

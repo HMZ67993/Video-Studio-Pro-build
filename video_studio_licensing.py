@@ -161,7 +161,7 @@ def entitlement_public_key() -> str:
         return ""
 
 
-def refresh_feature_entitlements(timeout: float = 8.0) -> str:
+def refresh_feature_entitlements(timeout: float = 45.0) -> str:
     """Fetch and verify the signed per-device feature map from the selected channel."""
     import time
     from hmz_licensing import license as license_core
