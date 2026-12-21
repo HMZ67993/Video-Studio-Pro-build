@@ -16,13 +16,6 @@ on:
           - test
           - store
         default: test
-      build_channel:
-        description: "Build trust channel: production or isolated Preview Worker"
-        type: choice
-        options:
-          - production
-          - preview
-        default: production
   push:
     branches:
       - main
@@ -42,7 +35,8 @@ jobs:
       # A push always builds the test package. Only a deliberate dispatch can ask for a Store
       # release, because that one needs identity values that only exist once Partner Center has them.
       MSIX_MODE: ${{ github.event.inputs.msix_mode || 'test' }}
-      BUILD_CHANNEL: ${{ github.event.inputs.build_channel || (startsWith(github.ref, 'refs/heads/preview/') && 'preview' || 'production') }}
+      # The branch determines the trust channel; a manual dispatch cannot override Preview isolation.
+      BUILD_CHANNEL: ${{ startsWith(github.ref, 'refs/heads/preview/') && 'preview' || 'production' }}
     steps:
       - uses: actions/checkout@v4
 
