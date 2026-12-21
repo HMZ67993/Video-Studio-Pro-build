@@ -1,0 +1,77 @@
+# -*- coding: utf-8 -*-
+"""Live, read-only-policy smoke test for the isolated Preview entitlement endpoint."""
+from __future__ import annotations
+
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+import video_studio_build_info as build
+import video_studio_entitlement_document as document
+import video_studio_feature_registry as registry
+from video_studio_i18n import APP_VERSION
+
+
+def main() -> int:
+    origin = "https://hmz-license-server-preview.hmz-bytes.workers.dev"
+    if build.RELEASE_CHANNEL != "preview" or build.API_BASE.rstrip("/") != origin:
+        raise SystemExit("Refusing a non-Preview build in the Preview Worker smoke test.")
+    if build.ENTITLEMENT_KEY_CHANNEL != "preview" or build.LICENSE_KEY_CHANNEL != "preview":
+        raise SystemExit("Preview build contains a mixed trust channel.")
+    if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", APP_VERSION):
+        raise SystemExit("APP_VERSION is not a valid semantic version.")
+
+    device_id = "preview-smoke-" + uuid.uuid4().hex
+    body = {"product_code": "VSP", "device_id": device_id, "app_version": APP_VERSION}
+    request = urllib.request.Request(
+        origin + "/api/v1/features/entitlements",
+        data=json.dumps(body, separators=(",", ":")).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=25) as response:
+            if response.status != 200:
+                raise SystemExit(f"Preview entitlement endpoint returned HTTP {response.status}.")
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            data = json.loads(exc.read().decode("utf-8"))
+            detail = str(data.get("code") or data.get("error") or "")
+        except Exception:
+            pass
+        raise SystemExit(f"Preview entitlement endpoint returned HTTP {exc.code} ({detail}).")
+    except Exception as exc:
+        raise SystemExit(f"Preview entitlement endpoint could not be reached ({type(exc).__name__}).")
+
+    now = int(time.time())
+    evaluation = document.evaluate(
+        payload, public_key_b64=build.ENTITLEMENT_PUBLIC_KEY_B64, product_code="VSP",
+        license_id="", device_id=device_id, known_features=registry.ALL_IDS, now=now,
+    )
+    if not evaluation.usable or evaluation.document is None:
+        raise SystemExit(f"Preview signature/document validation failed: {evaluation.state.value}: {evaluation.detail}")
+    doc = evaluation.document
+    if doc.body.get("plan_code") != "free" or doc.body.get("license_id") is not None:
+        raise SystemExit("Free smoke test returned an unexpected plan or license identity.")
+    if set(doc.features) != set(registry.ALL_IDS):
+        raise SystemExit("Preview Worker feature map does not match the 78-ID application registry.")
+    missing = sorted(feature for feature in registry.REQUIRED_FREE_FEATURE_IDS
+                     if doc.features.get(feature) is not True)
+    if missing:
+        raise SystemExit("Preview Worker disabled required Free features: " + ", ".join(missing))
+    disabled_ops = sorted(feature for feature in registry.OPERATIONAL_IDS
+                          if doc.features.get(feature) is not True)
+    if disabled_ops:
+        raise SystemExit("Preview Worker disabled operational capabilities: " + ", ".join(disabled_ops))
+    print(f"Preview entitlement E2E PASS: signed Free document, sequence={doc.sequence}, "
+          f"{len(doc.features)} features, {len(registry.REQUIRED_FREE_FEATURE_IDS)} required Free enabled.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
