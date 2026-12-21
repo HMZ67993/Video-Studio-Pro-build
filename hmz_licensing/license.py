@@ -113,7 +113,6 @@ _CLEARING_STATES = (
 class LicenseSnapshot:
     state: LicenseState
     product_code: str
-    license_id: str = ""          # stable UUID issued by the Worker, from the verified signed grant
     source: str = ""
     expires_at: Optional[int] = None
     verified_at: Optional[int] = None
@@ -125,6 +124,8 @@ class LicenseSnapshot:
     grace_days_left: Optional[int] = None
     last_error_code: str = ""
     tampered: bool = False
+    # Appended to preserve the positional constructor contract used by other suite apps.
+    license_id: str = ""
 
     @property
     def is_pro(self) -> bool:
