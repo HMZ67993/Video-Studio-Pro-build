@@ -2,12 +2,9 @@
 """Live, read-only-policy smoke test for the isolated Preview entitlement endpoint."""
 from __future__ import annotations
 
-import json
 import re
 import sys
 import time
-import urllib.error
-import urllib.request
 import uuid
 from pathlib import Path
 
@@ -17,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 import video_studio_build_info as build
 import video_studio_entitlement_document as document
 import video_studio_feature_registry as registry
+from hmz_licensing.http import HttpsTransport, TransportError
 from video_studio_i18n import APP_VERSION
 from video_studio_licensing import APP_NAME
 
@@ -33,27 +31,16 @@ def main() -> int:
     device_id = "preview-smoke-" + uuid.uuid4().hex
     body = {"product_code": "VSP", "device_id": device_id, "app_version": APP_VERSION}
     slug = "".join(ch for ch in APP_NAME if ch.isalnum() or ch in "-_")
-    request = urllib.request.Request(
-        origin + "/api/v1/features/entitlements",
-        data=json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
-        headers={
-            "Accept": "application/json", "Content-Type": "application/json; charset=utf-8",
-            "User-Agent": f"HMZ-{slug}/{APP_VERSION}", "Origin": origin,
-            "Cache-Control": "no-cache", "Pragma": "no-cache",
-        },
-        method="POST",
-    )
+    transport = HttpsTransport(origin, f"HMZ-{slug}/{APP_VERSION}")
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            if response.status != 200:
-                raise SystemExit(f"Preview entitlement endpoint returned HTTP {response.status}.")
-            payload = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        raw = exc.read(2048).decode("utf-8", "replace").replace("\\n", " ")[:350]
-        ray = str(exc.headers.get("CF-Ray", ""))
-        raise SystemExit(f"Preview entitlement endpoint returned HTTP {exc.code}, ray={ray}, body={raw!r}.")
-    except Exception as exc:
-        raise SystemExit(f"Preview entitlement request failed: {type(exc).__name__}: {exc}.")
+        response = transport.request("POST", origin + "/api/v1/features/entitlements", body, 60.0)
+    except TransportError as exc:
+        raise SystemExit(f"Preview entitlement transport failed: {exc.code} ({exc.detail}).")
+    if response.status != 200:
+        code = str(response.body.get("code") or response.body.get("error") or "")
+        message = str(response.body.get("message") or "")
+        raise SystemExit(f"Preview entitlement endpoint returned HTTP {response.status} ({code}): {message}")
+    payload = response.body
 
     now = int(time.time())
     evaluation = document.evaluate(
