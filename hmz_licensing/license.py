@@ -706,6 +706,23 @@ def _request_body(serial: str, operation: str) -> Dict[str, Any]:
     return body
 
 
+def feature_entitlement_request_body() -> Dict[str, Any]:
+    """Build the Worker request without exposing a serial to the UI or logs.
+
+    Free devices identify themselves by product + device. Pro devices additionally send the
+    serial in this in-memory HTTPS request so the Worker can resolve the issued license UUID.
+    """
+    profile = _p()
+    with _lock:
+        state = _read_state()
+        serial = state.get("serial") if isinstance(state.get("serial"), str) else ""
+        snapshot = _snapshot_from_state(state)
+        if snapshot.is_pro and serial:
+            return _request_body(serial, "check")
+        return {"product_code": profile.product_code, "device_id": device_id(),
+                "app_version": profile.app_version}
+
+
 def _state_from_response(response: Response) -> Tuple[LicenseState, str, Optional[Dict[str, Any]], str]:
     """(state, code, grant, signature) from a server answer."""
     body = response.body or {}
