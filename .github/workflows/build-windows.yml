@@ -134,6 +134,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Preview trust stamping failed." }
           python -c "import video_studio_build_info as b; assert b.RELEASE_CHANNEL == 'preview' and b.API_BASE.endswith('hmz-license-server-preview.hmz-bytes.workers.dev') and b.ENTITLEMENT_KEY_CHANNEL == 'preview' and b.LICENSE_KEY_CHANNEL == 'preview' and len(b.ENTITLEMENT_PUBLIC_KEY_B64) > 0; print('Preview trust channel verified.')"
 
+      - name: Live Preview Worker entitlement and signature smoke test
+        if: env.BUILD_CHANNEL == 'preview'
+        shell: pwsh
+        run: |
+          python tools/preview_entitlement_smoke.py
+          if ($LASTEXITCODE -ne 0) { throw "Preview Worker entitlement end-to-end smoke test failed." }
+
       - name: Cache Nuitka downloads
         uses: actions/cache@v4
         with:
