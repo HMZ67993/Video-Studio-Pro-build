@@ -1,48 +1,19 @@
 # -*- coding: utf-8 -*-
-"""The one place in this program that decides what a free copy may do.
-
-Every gate in the application asks this module, and this module asks the licence layer. Nothing
-else compares a plan, checks a counter, or decides that a feature is Pro: one function decides, so a
-gate cannot drift from the price list, and a test can prove that every gate agrees.
-
-The split he set on 19 December 2026:
-
-  Free, and deliberately usable: the whole editor with no limits, export at 1080p with no counter
-  and no watermark, the basic audio controls (level, fades, speed), plain text with three fonts, and
-  a basic sticker set.
-
-  Pro: 4K and NVENC, the eight AI tools, the audio curve, the speed curve, ducking, the equaliser,
-  the subtitle editor (which is how a cue reaches the picture), templates and the social presets,
-  custom fonts with shadow and outline, the full sticker library and adding your own images.
-  (There is no gradient control in this build, so there is no gradient gate either: a gate
-  nothing enforces would be a promise the program does not keep.)
-
-Two rules that are not obvious from that list, and that the interface depends on:
-
-  * A locked feature is shown, not hidden. Free must not feel like a crippled demo: the control is
-    there, it says what unlocks it, and pressing it explains rather than doing nothing.
-  * Nothing already built becomes locked. The gates are at the moment a Pro feature is chosen or
-    changed, never at render or export time, so a project that already carries a curve, a custom
-    font or a template still opens, previews and exports. A free export of a 4K project is made at
-    1080p with a notice, not refused.
-"""
-
+"""Single authorization point for local and server-signed VSP feature entitlements."""
 from __future__ import annotations
 
+import hashlib
+import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-FREE = "free"
-PRO = "pro"
+import video_studio_entitlement_document as entitlement_document
+import video_studio_entitlement_state as entitlement_state
+import video_studio_feature_registry as registry
 
-# The three fonts a free copy may use. Chosen because they cover Arabic and Latin between them and
-# are the ones the templates and the default text style already name, so a free user's captions look
-# like the product rather than like a fallback.
+FREE, PRO = "free", "pro"
 FREE_FONTS: Tuple[str, ...] = ("Segoe UI", "Tahoma", "Arial")
-
-# The basic sticker set: the shapes that ship as the default row. Everything else, and any image the
-# user adds, is Pro. Kept as a prefix so adding a sticker to the basic set is one line in the
-# sticker module, not a change here.
 FREE_STICKER_PREFIXES: Tuple[str, ...] = ("basic_",)
 
 
@@ -55,11 +26,10 @@ class Gate:
     reason_en: str
 
 
-def _gate(key: str, name_ar: str, name_en: str, reason_ar: str, reason_en: str) -> Tuple[str, Gate]:
+def _gate(key, name_ar, name_en, reason_ar, reason_en):
     return key, Gate(key, name_ar, name_en, reason_ar, reason_en)
 
 
-# Every Pro feature, in the order the report and the interface list them.
 GATES: Dict[str, Gate] = dict([
     _gate("export_4k", "تصدير 4K", "4K export",
           "التصدير بدقة 4K متاح في Pro. التصدير بدقة 1080p مجاني وبلا حدود.",
@@ -77,46 +47,45 @@ GATES: Dict[str, Gate] = dict([
           "منحنى السرعة المتغيرة متاح في Pro. السرعة الثابتة مجانية.",
           "The speed ramp is part of Pro. A constant speed change is free."),
     _gate("ducking", "خفض الموسيقى تلقائياً", "Auto ducking",
-          "خفض الموسيقى تلقائياً متاح في Pro.",
-          "Automatic ducking is part of Pro."),
+          "خفض الموسيقى تلقائياً متاح في Pro.", "Automatic ducking is part of Pro."),
     _gate("eq", "معادل الصوت", "The equaliser",
-          "معادل الصوت متاح في Pro.",
-          "The equaliser is part of Pro."),
+          "معادل الصوت متاح في Pro.", "The equaliser is part of Pro."),
     _gate("subtitles", "محرر الترجمة", "The subtitle editor",
-          "محرر الترجمة متاح في Pro.",
-          "The subtitle editor is part of Pro."),
-    _gate("templates", "القوالب", "Templates",
-          "القوالب متاحة في Pro.",
-          "Templates are part of Pro."),
+          "محرر الترجمة متاح في Pro.", "The subtitle editor is part of Pro."),
+    _gate("templates", "القوالب", "Templates", "القوالب متاحة في Pro.", "Templates are part of Pro."),
     _gate("social_presets", "إعدادات النشر الاجتماعي", "The social export presets",
-          "إعدادات النشر الاجتماعي متاحة في Pro.",
-          "The social export presets are part of Pro."),
+          "إعدادات النشر الاجتماعي متاحة في Pro.", "Social export presets are part of Pro."),
     _gate("custom_fonts", "الخطوط المخصصة", "Custom fonts",
           "ثلاثة خطوط مجانية. بقية الخطوط متاحة في Pro.",
           "Three fonts are free. The rest of the font list is part of Pro."),
-    _gate("text_shadow", "ظل النص", "Text shadow",
-          "ظل النص متاح في Pro.",
-          "Text shadow is part of Pro."),
+    _gate("text_shadow", "ظل النص", "Text shadow", "ظل النص متاح في Pro.", "Text shadow is part of Pro."),
     _gate("text_outline", "حدود النص", "Text outline",
-          "حدود النص متاحة في Pro.",
-          "Text outline is part of Pro."),
+          "حدود النص متاحة في Pro.", "Text outline is part of Pro."),
     _gate("sticker_library", "مكتبة الملصقات الكاملة", "The full sticker library",
           "المكتبة الكاملة للملصقات متاحة في Pro. المجموعة الأساسية مجانية.",
           "The full sticker library is part of Pro. The basic set is free."),
     _gate("sticker_own_image", "إضافة صورك كملصقات", "Adding your own sticker images",
-          "إضافة صورك كملصقات متاحة في Pro.",
-          "Adding your own images as stickers is part of Pro."),
+          "إضافة صورك كملصقات متاحة في Pro.", "Adding your own images as stickers is part of Pro."),
 ])
 
+REGISTRY_TO_GATE = {
+    "clip_speed_curve": "speed_curve", "audio_volume_curve": "audio_curve",
+    "audio_equalizer": "eq", "audio_ducking": "ducking", "templates_library": "templates",
+    "social_export_presets": "social_presets", "sticker_own_images": "sticker_own_image",
+    "subtitles_editor": "subtitles", "subtitle_styles": "subtitles", "subtitles_bilingual": "subtitles",
+    "ai_auto_cutout": "ai_tools", "ai_auto_reframe": "ai_tools", "ai_beat_detection": "ai_tools",
+    "ai_motion_tracking": "ai_tools", "ai_noise_reduction": "ai_tools", "ai_scene_split": "ai_tools",
+    "ai_silence_remover": "ai_tools", "ai_whisper_captions": "ai_tools",
+}
 
-# ------------------------------------------------------------------ the decision
+
+def gate_key(feature_id: str) -> str:
+    return REGISTRY_TO_GATE.get(feature_id, feature_id)
+
+
 def plan() -> str:
-    """The plan in force right now: "pro" or "free". The only plan decision in the program."""
     try:
         from video_studio_licensing import is_pro
-    except Exception:
-        return FREE
-    try:
         return PRO if is_pro() else FREE
     except Exception:
         return FREE
@@ -126,35 +95,340 @@ def is_pro() -> bool:
     return plan() == PRO
 
 
+def _app_dir() -> Optional[Path]:
+    try:
+        import video_studio_licensing as licensing
+        return licensing.data_dir()
+    except Exception:
+        return None
+
+
+def _state():
+    directory = _app_dir()
+    if directory is None:
+        return {"_status": "unavailable", "mode": "transitional", "mode_version": 0,
+                "accepted": {}, "overrides": {}, "override_documents": {}, "document": None}
+    state = entitlement_state.load(directory)
+    if state.get("_status") == "absent":
+        try:
+            import os
+            if not os.access(str(directory), os.W_OK):
+                state = dict(state, _status="unavailable")
+        except Exception:
+            state = dict(state, _status="unavailable")
+    return state
+
+
+def _identity():
+    try:
+        import video_studio_licensing as licensing
+        return licensing.PRODUCT_CODE, licensing.license_id(), licensing.device_id()
+    except Exception:
+        return "", "", ""
+
+
+def entitlement_mode() -> str:
+    state = _state()
+    if state.get("_status") in ("corrupt", "unavailable"):
+        return entitlement_state.MANDATORY
+    return entitlement_state.mode(state)
+
+
+def set_entitlement_mode(mode: str, version: int) -> None:
+    directory = _app_dir()
+    if directory is None or mode not in (entitlement_state.TRANSITIONAL, entitlement_state.MANDATORY):
+        return
+    state = entitlement_state.load(directory)
+    if state.get("_status") in ("corrupt", "unavailable"):
+        return
+    current = int(state.get("mode_version") or 0)
+    if int(version) < current:
+        return
+    if entitlement_state.mode(state) == entitlement_state.MANDATORY and mode == entitlement_state.TRANSITIONAL and int(version) <= current:
+        return
+    state["mode"], state["mode_version"] = mode, int(version)
+    entitlement_state.save(directory, state)
+
+
+def set_override(feature_id: str, allowed: Optional[bool]) -> None:
+    """A local device may add a deny, but a local file can never grant a feature."""
+    directory = _app_dir()
+    if directory is None or feature_id not in registry.ALL_IDS and feature_id not in GATES:
+        return
+    state = entitlement_state.load(directory)
+    if state.get("_status") in ("corrupt", "unavailable"):
+        return
+    product, licence, device = _identity()
+    key = entitlement_state.override_key(product, licence, device, feature_id)
+    values = dict(state.get("overrides") or {})
+    if allowed is None:
+        values.pop(key, None)
+    elif allowed is False:
+        values[key] = False
+    else:
+        _log("ignored local allow override; grants require a signed document")
+        return
+    state["overrides"] = values
+    entitlement_state.save(directory, state)
+
+
+def accept_document(payload, *, public_key_b64: str, now: int = 0):
+    product, licence, device = _identity()
+    state = _state()
+    binding = entitlement_state.binding_key(product, licence, device)
+    sequences = dict(state.get("sequence_by_binding") or {})
+    last_sequence = int(sequences.get(binding) or 0)
+    evaluation = entitlement_document.evaluate(
+        payload, public_key_b64=public_key_b64, product_code=product, license_id=licence,
+        device_id=device, known_features=registry.ALL_IDS, last_sequence=last_sequence,
+        last_digest=str((state.get("digest_by_binding") or {}).get(binding) or ""), now=now)
+    if evaluation.usable and evaluation.document is not None:
+        doc = evaluation.document
+        plan_code = str(doc.body.get("plan_code") or "")
+        if plan_code == "pro" and (not licence or not is_pro()):
+            return entitlement_document.Evaluation(entitlement_document.DocumentState.MISMATCH,
+                                                   doc, "no valid Pro licence")
+        if plan_code == "free" and (licence or is_pro()):
+            return entitlement_document.Evaluation(entitlement_document.DocumentState.MISMATCH,
+                                                   doc, "plan does not match current licence")
+        if not plan_code and (not licence or not is_pro()):
+            return entitlement_document.Evaluation(entitlement_document.DocumentState.MISMATCH,
+                                                   doc, "legacy document needs a valid Pro licence")
+        directory = _app_dir()
+        if directory is None:
+            return entitlement_document.Evaluation(entitlement_document.DocumentState.MISMATCH,
+                                                   doc, "no writable data directory")
+        state["document"] = dict(doc.body, signature=doc.signature)
+        state["signature"], state["last_sequence"], state["last_digest"] = doc.signature, doc.sequence, doc.digest()
+        sequences[binding] = doc.sequence
+        digests = dict(state.get("digest_by_binding") or {})
+        digests[binding] = doc.digest()
+        state["sequence_by_binding"], state["digest_by_binding"] = sequences, digests
+        accepted = dict(state.get("accepted") or {})
+        accepted[binding] = True
+        state["accepted"] = accepted
+        state["last_seen_wall"] = max(int(state.get("last_seen_wall") or 0), int(now or 0))
+        if not entitlement_state.save(directory, state):
+            return entitlement_document.Evaluation(entitlement_document.DocumentState.MISMATCH,
+                                                   doc, "entitlement state could not be persisted")
+    return evaluation
+
+
+def clock_floor(now: int = 0) -> int:
+    return max(int(now or 0), int(_state().get("last_seen_wall") or 0))
+
+
+def document_state(now: int = 0) -> str:
+    state = _state()
+    if state.get("_status") == "corrupt":
+        return entitlement_document.DocumentState.CORRUPT.value
+    payload = state.get("document")
+    if not isinstance(payload, dict):
+        return entitlement_document.DocumentState.ABSENT.value
+    product, licence, device = _identity()
+    result = entitlement_document.evaluate(
+        payload, public_key_b64=_public_key(), product_code=product, license_id=licence,
+        device_id=device, known_features=registry.ALL_IDS, now=clock_floor(now or int(time.time())))
+    return result.state.value
+
+
+def _public_key() -> str:
+    try:
+        import video_studio_licensing as licensing
+        return str(licensing.entitlement_public_key() or "")
+    except Exception:
+        return ""
+
+
+def _document_features() -> Dict[str, bool]:
+    payload = _state().get("document")
+    if not isinstance(payload, dict):
+        return {}
+    document, _ = entitlement_document.parse(payload, registry.ALL_IDS)
+    return dict(document.features) if document is not None else {}
+
+
+def _log(note: str) -> None:
+    try:
+        import logging
+        logging.getLogger("hmz.vsp.entitlements").warning("%s", note)
+    except Exception:
+        pass
+
+
+OVERRIDE_PREFIX = "HMZ-VSP-OVERRIDE-V1"
+
+
+def accept_override_document(payload, *, public_key_b64: str, now: int = 0) -> str:
+    if not isinstance(payload, dict) or not public_key_b64:
+        return "absent"
+    product, licence, device = _identity()
+    body = dict(payload)
+    signature = body.pop("signature", None)
+    if body.get("product_code") != product or body.get("license_id") != licence or body.get("device_id") != device:
+        return "mismatch"
+    from hmz_licensing.license import canonical_json, verify_signature
+    if not isinstance(signature, str) or not verify_signature(public_key_b64, OVERRIDE_PREFIX, body, signature):
+        return "bad_signature"
+    issued, expires, sequence = body.get("issued_at"), body.get("expires_at"), body.get("sequence")
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in (issued, expires, sequence)) or issued >= expires:
+        return "malformed"
+    if now and clock_floor(now) >= expires:
+        return "expired"
+    grants, denials = body.get("grants") or {}, body.get("denials") or {}
+    if not isinstance(grants, dict) or not isinstance(denials, dict):
+        return "malformed"
+    directory = _app_dir()
+    if directory is None:
+        return "no_data_dir"
+    import hashlib
+    raw = canonical_json(body)
+    digest = hashlib.sha256(raw if isinstance(raw, bytes) else raw.encode("utf-8")).hexdigest()
+    state = entitlement_state.load(directory)
+    if state.get("_status") in ("corrupt", "unavailable"):
+        return "state_corrupt"
+    last = int(state.get("override_sequence") or 0)
+    if sequence < last or (sequence == last and state.get("override_digest") != digest):
+        return "stale_sequence"
+    values, docs = dict(state.get("overrides") or {}), dict(state.get("override_documents") or {})
+    for feature_id, enabled in grants.items():
+        if feature_id in registry.ALL_IDS and enabled is True:
+            values[entitlement_state.override_key(product, licence, device, feature_id)] = True
+            docs[feature_id] = dict(body, signature=signature)
+    for feature_id, enabled in denials.items():
+        if feature_id in registry.ALL_IDS and enabled is True:
+            values[entitlement_state.override_key(product, licence, device, feature_id)] = False
+            docs[feature_id] = dict(body, signature=signature)
+    state.update(overrides=values, override_documents=docs, override_digest=digest, override_sequence=sequence)
+    return "valid" if entitlement_state.save(directory, state) else "store_failed"
+
+
 def allowed(key: str) -> bool:
-    """May this Pro feature be used now? An unknown key is a programming fault, not a free pass."""
-    if key not in GATES:
+    key = gate_key(key)
+    if key not in GATES and key not in registry.ALL_IDS:
         raise KeyError(f"unknown entitlement gate {key!r}")
-    return is_pro()
+    return allowed_feature(key)
+
+
+def allowed_feature(feature_id: str, now: int = 0) -> bool:
+    return feature_decision(feature_id, now=now)[0]
+
+
+def feature_decision(feature_id: str, now: int = 0):
+    if feature_id not in GATES and feature_id not in registry.ALL_IDS:
+        raise KeyError(f"unknown entitlement gate {feature_id!r}")
+    if registry.is_operational(feature_id):
+        return True, "operational"
+    key = gate_key(feature_id)
+    state = _state()
+    if state.get("_status") in ("corrupt", "unavailable"):
+        return False, "entitlement_state_" + str(state.get("_status"))
+    product, licence, device = _identity()
+    payload = state.get("document")
+    parsed, _ = entitlement_document.parse(payload, registry.ALL_IDS) if isinstance(payload, dict) else (None, "")
+    stored = bool(parsed and parsed.product_code == product and parsed.license_id == licence
+                  and parsed.device_id == entitlement_document.device_fingerprint(device))
+    binding = entitlement_state.binding_key(product, licence, device)
+    expected = stored or entitlement_state.mode(state) == entitlement_state.MANDATORY or entitlement_state.ever_accepted(
+        state, product, licence, device)
+    if stored:
+        current = document_state(now or int(time.time()))
+        if current != entitlement_document.DocumentState.VALID.value:
+            return False, "entitlement_document_" + current
+        features = _document_features()
+        base = _document_grants(features, feature_id)
+        base_reason = "ok" if base else "not_in_document"
+    elif expected:
+        return False, "entitlement_document_missing"
+    else:
+        base = is_pro() if key in GATES else True
+        base_reason = "plan_only" if base else "licence"
+    override = _verified_override(state, feature_id, product, licence, device, clock_floor(now or int(time.time())))
+    if override is True:
+        return True, "override_grant"
+    if override is False:
+        return False, "override_denied"
+    return base, base_reason
+
+
+def _document_grants(features: Dict[str, bool], feature_id: str) -> bool:
+    if feature_id in registry.ALL_IDS:
+        return features.get(feature_id) is True
+    key = gate_key(feature_id)
+    names = {feature_id, key} | {rid for rid, mapped in REGISTRY_TO_GATE.items() if mapped == key}
+    return any(features.get(name) is True for name in names)
+
+
+def _verified_override(state, feature_id, product, licence, device, now):
+    local = entitlement_state.override(state, product, licence, device, feature_id)
+    if local is None:
+        local = entitlement_state.override(state, product, licence, device, gate_key(feature_id))
+    document = entitlement_state.override_document(state, feature_id) or entitlement_state.override_document(
+        state, gate_key(feature_id))
+    if isinstance(document, dict):
+        decision = _evaluate_override_document(document, feature_id, product, licence, device, now)
+        if decision is not None:
+            return decision
+        return False if local is False else None
+    return None if local is True else local
+
+
+def _evaluate_override_document(document, feature_id, product, licence, device, now):
+    body = dict(document)
+    signature = body.pop("signature", None)
+    key = _public_key()
+    if not isinstance(signature, str) or not key:
+        return None
+    if body.get("product_code") != product or body.get("license_id") != licence or body.get("device_id") != device:
+        return None
+    from hmz_licensing.license import verify_signature
+    if not verify_signature(key, OVERRIDE_PREFIX, body, signature):
+        return None
+    issued, expires = body.get("issued_at"), body.get("expires_at")
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in (issued, expires)) or issued >= expires or now >= expires:
+        return None
+    names = {feature_id, gate_key(feature_id)} | {
+        rid for rid, mapped in REGISTRY_TO_GATE.items() if mapped == gate_key(feature_id)}
+    grants, denials = body.get("grants") or {}, body.get("denials") or {}
+    if any(grants.get(name) is True for name in names):
+        return True
+    if any(denials.get(name) is True for name in names):
+        return False
+    return None
+
+
+def pro_content_decision(feature_ids, now: int = 0):
+    for feature_id in sorted(set(feature_ids or ())):
+        allowed, reason = feature_decision(feature_id, now=now)
+        if not allowed:
+            return False, reason
+    return True, ""
+
+
+def pro_capability_decision(now: int = 0):
+    return feature_decision("export_4k", now=now)
+
+
+def _blocked(feature_id: str) -> bool:
+    return False
 
 
 def reason(key: str, lang: str = "ar") -> str:
-    gate = GATES[key]
-    return gate.reason_ar if (lang or "ar").startswith("ar") else gate.reason_en
+    return GATES[gate_key(key)].reason_ar if (lang or "ar").startswith("ar") else GATES[gate_key(key)].reason_en
 
 
 def name(key: str, lang: str = "ar") -> str:
-    gate = GATES[key]
-    return gate.name_ar if (lang or "ar").startswith("ar") else gate.name_en
+    return GATES[gate_key(key)].name_ar if (lang or "ar").startswith("ar") else GATES[gate_key(key)].name_en
 
 
 def locked_keys() -> List[str]:
-    """Every gate this copy cannot use. Empty for Pro."""
-    return [] if is_pro() else list(GATES)
+    return [key for key in GATES if not allowed_feature(key)]
 
 
-# ------------------------------------------------------------------ fonts and stickers
 def font_allowed(family: str) -> bool:
-    """A free copy may use the three free fonts; every other family is Pro."""
-    if is_pro():
-        return True
-    wanted = (family or "").strip().lower()
-    return any(wanted == free.lower() for free in FREE_FONTS)
+    if not is_pro():
+        return any((family or "").strip().lower() == free.lower() for free in FREE_FONTS)
+    return allowed_feature("custom_fonts") or any((family or "").strip().lower() == free.lower() for free in FREE_FONTS)
 
 
 def free_fonts() -> Tuple[str, ...]:
@@ -162,10 +436,8 @@ def free_fonts() -> Tuple[str, ...]:
 
 
 def sticker_allowed(sticker_id: str) -> bool:
-    """The basic set is free; the rest of the library is Pro. Own images are a separate gate."""
-    if is_pro():
-        return True
-    return any(str(sticker_id).startswith(prefix) for prefix in FREE_STICKER_PREFIXES)
+    return is_pro() or allowed_feature("sticker_library") or any(
+        str(sticker_id).startswith(prefix) for prefix in FREE_STICKER_PREFIXES)
 
 
 def own_sticker_allowed() -> bool:
@@ -173,9 +445,24 @@ def own_sticker_allowed() -> bool:
 
 
 def export_height_allowed(height: int) -> bool:
-    """1080p and below are free; anything taller is 4K-class and Pro."""
-    return is_pro() or int(height) <= 1080
+    return int(height) <= 1080 or allowed("export_4k")
 
 
 def nvenc_allowed() -> bool:
     return allowed("export_nvenc")
+
+
+def eq_allowed() -> bool:
+    return allowed("eq")
+
+
+def ducking_allowed() -> bool:
+    return allowed("ducking")
+
+
+def text_outline_allowed() -> bool:
+    return allowed("text_outline")
+
+
+def text_shadow_allowed() -> bool:
+    return allowed("text_shadow")
