@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from hmz_licensing.http import HttpsTransport, TransportError
-from hmz_licensing.profile import DEFAULT_API_BASE as SERVER_BASE_URL
+from video_studio_licensing import server_api_base
 
 PRODUCT_CODE = "VSP"
 NetworkError = TransportError
@@ -28,8 +28,9 @@ def _server_json_request(path: str, timeout: float = 8.0) -> dict:
     """
     if not isinstance(path, str) or not path.startswith("/"):
         raise TransportError("off_path")
-    transport = HttpsTransport(SERVER_BASE_URL, "HMZVideoStudioPro/store")
-    response = transport.request("GET", SERVER_BASE_URL + path, None, timeout)
+    server_base = server_api_base()
+    transport = HttpsTransport(server_base, "HMZVideoStudioPro/store")
+    response = transport.request("GET", server_base + path, None, timeout)
     if response.status >= 400:
         raise TransportError(str(response.body.get("code") or f"HTTP_{response.status}"))
     return response.body
@@ -38,7 +39,7 @@ def _server_json_request(path: str, timeout: float = 8.0) -> dict:
 # product codes are discovery seeds; names, descriptions, prices and URLs are
 # always read from each returned server configuration.
 SUPPORTED_PRODUCT_CODES = ("VSP", "ITP", "OMNI", "PTP", "SCP", "SFH")
-DEFAULT_PRODUCTS_JSON_URL = SERVER_BASE_URL
+DEFAULT_PRODUCTS_JSON_URL = ""  # Legacy argument is ignored; origin is selected by the build channel.
 DEFAULT_GUMROAD_PROFILE_URL = ""
 CACHE_TTL_SECONDS = 3600
 MAX_CATALOG_BYTES = 5 * 1024 * 1024

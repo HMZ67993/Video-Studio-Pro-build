@@ -103,6 +103,11 @@ def _runtime_settings() -> Dict[str, str]:
     raise RuntimeError("Build channel is missing or unknown; refusing to choose a license server")
 
 
+def server_api_base() -> str:
+    """Return the API origin selected by this build's pinned trust channel."""
+    return _runtime_settings()["api_base"]
+
+
 def configure(data_dir: Path, log_exception=None, transport=None, clock=None) -> None:
     """Bind the selected trust channel before any licence call; Preview storage is isolated."""
     global _configured, _data_dir

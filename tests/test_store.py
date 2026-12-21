@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from hmz_licensing.http import TransportError as NetworkError
@@ -13,6 +14,7 @@ class ServerResponseError(NetworkError):
         super().__init__(code)
         self.code = code
         self.status = status
+import video_studio_store as store
 from video_studio_store import (
     SUPPORTED_PRODUCT_CODES,
     load_cached_products_catalog,
@@ -38,6 +40,19 @@ def _config(code="VSP", name="HMZ Video Studio Pro"):
             "manual_purchase_options": [{"price_amount": "999", "currency": "EGP"}],
         },
     }
+
+
+def test_server_catalog_uses_the_build_channel_api_origin():
+    preview_origin = "https://hmz-license-server-preview.hmz-bytes.workers.dev"
+    response = SimpleNamespace(status=200, body={"ok": True, "application": {}})
+    with patch("video_studio_store.server_api_base", return_value=preview_origin), patch(
+            "video_studio_store.HttpsTransport") as transport:
+        transport.return_value.request.return_value = response
+        result = store._server_json_request("/api/v1/apps/VSP/config.json")
+    transport.assert_called_once_with(preview_origin, "HMZVideoStudioPro/store")
+    transport.return_value.request.assert_called_once_with(
+        "GET", preview_origin + "/api/v1/apps/VSP/config.json", None, 8.0)
+    assert result == response.body
 
 
 def test_catalog_is_built_only_from_hmz_server_product_configs():
