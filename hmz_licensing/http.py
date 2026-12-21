@@ -57,6 +57,9 @@ class HttpsTransport(Transport):
         data = None
         headers = {
             "Accept": "application/json",
+            # Desktop clients are not subject to browser CORS, but a same-origin value keeps
+            # edge security rules and Worker origin checks deterministic.
+            "Origin": self.origin,
             "User-Agent": self.user_agent,
             "Cache-Control": "no-cache",
             "Pragma": "no-cache",
