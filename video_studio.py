@@ -330,15 +330,17 @@ def format_timecode_ltr(seconds: float, fps: int = 30) -> str:
 def handle_remove_integrations(custom_dir: Optional[Path] = None) -> int:
     """Called by Inno Setup uninstaller (`--remove-integrations`) to clean temporary cache files."""
     app_dir = get_app_data_dir(custom_dir)
-    for temp_path in (
-        app_dir / "products_cache.json",
-        app_dir / "preview" / "products_cache.json",
-        app_dir / "single_instance.lock",
-    ):
-        try:
-            temp_path.unlink(missing_ok=True)
-        except Exception:
-            pass
+    # Remove only this build channel's catalog cache; a Production uninstall must not
+    # delete the Preview cache (and vice versa).
+    try:
+        from video_studio_store import _get_cache_path
+        _get_cache_path(app_dir).unlink(missing_ok=True)
+    except Exception:
+        pass
+    try:
+        (app_dir / "single_instance.lock").unlink(missing_ok=True)
+    except Exception:
+        pass
     return 0
 
 
