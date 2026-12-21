@@ -426,9 +426,10 @@ def locked_keys() -> List[str]:
 
 
 def font_allowed(family: str) -> bool:
-    if not is_pro():
-        return any((family or "").strip().lower() == free.lower() for free in FREE_FONTS)
-    return allowed_feature("custom_fonts") or any((family or "").strip().lower() == free.lower() for free in FREE_FONTS)
+    wanted = (family or "").strip().lower()
+    if any(wanted == free.lower() for free in FREE_FONTS):
+        return True
+    return allowed_feature("custom_fonts")
 
 
 def free_fonts() -> Tuple[str, ...]:
@@ -436,8 +437,9 @@ def free_fonts() -> Tuple[str, ...]:
 
 
 def sticker_allowed(sticker_id: str) -> bool:
-    return is_pro() or allowed_feature("sticker_library") or any(
-        str(sticker_id).startswith(prefix) for prefix in FREE_STICKER_PREFIXES)
+    if any(str(sticker_id).startswith(prefix) for prefix in FREE_STICKER_PREFIXES):
+        return True
+    return allowed_feature("sticker_library")
 
 
 def own_sticker_allowed() -> bool:
