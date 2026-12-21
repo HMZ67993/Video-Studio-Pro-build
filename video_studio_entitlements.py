@@ -178,6 +178,14 @@ def accept_document(payload, *, public_key_b64: str, now: int = 0):
     binding = entitlement_state.binding_key(product, licence, device)
     sequences = dict(state.get("sequence_by_binding") or {})
     last_sequence = int(sequences.get(binding) or 0)
+    # Migrate the previous single high-water mark only when its document is bound to this exact
+    # product, active licence and device. Another licence must never block a new binding.
+    if not last_sequence and isinstance(state.get("document"), dict):
+        previous, _problem = entitlement_document.parse(state["document"], registry.ALL_IDS)
+        if (previous is not None and previous.product_code == product
+                and previous.license_id == licence
+                and previous.device_id == entitlement_document.device_fingerprint(device)):
+            last_sequence = int(state.get("last_sequence") or 0)
     evaluation = entitlement_document.evaluate(
         payload, public_key_b64=public_key_b64, product_code=product, license_id=licence,
         device_id=device, known_features=registry.ALL_IDS, last_sequence=last_sequence,
@@ -320,6 +328,8 @@ def feature_decision(feature_id: str, now: int = 0):
     if registry.is_operational(feature_id):
         return True, "operational"
     key = gate_key(feature_id)
+    if _blocked(key):
+        return False, "blocked"
     state = _state()
     if state.get("_status") in ("corrupt", "unavailable"):
         return False, "entitlement_state_" + str(state.get("_status"))
