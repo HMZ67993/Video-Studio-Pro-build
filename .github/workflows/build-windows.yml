@@ -113,21 +113,26 @@ jobs:
       - name: Stamp isolated Preview trust configuration
         if: env.BUILD_CHANNEL == 'preview'
         shell: pwsh
-        env:
-          VSP_PREVIEW_PUBLIC_KEY_B64: ${{ vars.VSP_PREVIEW_PUBLIC_KEY_B64 }}
         run: |
           if (-not $env:GITHUB_REF.StartsWith("refs/heads/preview/")) {
             throw "Preview trust stamping is allowed only from a preview/* branch."
           }
-          if (-not $env:VSP_PREVIEW_PUBLIC_KEY_B64) {
-            throw "VSP_PREVIEW_PUBLIC_KEY_B64 repository variable is missing."
+          $origin = "https://hmz-license-server-preview.hmz-bytes.workers.dev"
+          $health = Invoke-RestMethod -Uri "$origin/health" -TimeoutSec 20
+          if ($health.ok -ne $true -or $health.database -ne "connected") {
+            throw "Preview Worker health/database check failed."
           }
+          $keyResponse = Invoke-RestMethod -Uri "$origin/api/v1/public-key" -TimeoutSec 20
+          if ($keyResponse.ok -ne $true -or $keyResponse.algorithm -ne "Ed25519" -or -not $keyResponse.public_key_b64) {
+            throw "Preview Worker did not return a usable Ed25519 public key."
+          }
+          $previewKey = [string]$keyResponse.public_key_b64
           python tools/stamp_release.py --from-git --channel preview `
-            --api-base "https://hmz-license-server-preview.hmz-bytes.workers.dev" `
-            --license-key-b64 $env:VSP_PREVIEW_PUBLIC_KEY_B64 `
-            --entitlement-key-b64 $env:VSP_PREVIEW_PUBLIC_KEY_B64
+            --api-base $origin `
+            --license-key-b64 $previewKey `
+            --entitlement-key-b64 $previewKey
           if ($LASTEXITCODE -ne 0) { throw "Preview trust stamping failed." }
-          python -c "import video_studio_build_info as b; assert b.RELEASE_CHANNEL == 'preview' and b.API_BASE.endswith('hmz-license-server-preview.hmz-bytes.workers.dev') and b.ENTITLEMENT_KEY_CHANNEL == 'preview' and b.LICENSE_KEY_CHANNEL == 'preview'; print('Preview trust channel verified.')"
+          python -c "import video_studio_build_info as b; assert b.RELEASE_CHANNEL == 'preview' and b.API_BASE.endswith('hmz-license-server-preview.hmz-bytes.workers.dev') and b.ENTITLEMENT_KEY_CHANNEL == 'preview' and b.LICENSE_KEY_CHANNEL == 'preview' and len(b.ENTITLEMENT_PUBLIC_KEY_B64) > 0; print('Preview trust channel verified.')"
 
       - name: Cache Nuitka downloads
         uses: actions/cache@v4
