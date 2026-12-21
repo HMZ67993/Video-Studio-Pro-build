@@ -84,13 +84,20 @@ class LicenseManager:
 
     # ---- network ----------------------------------------------------------
     def activate_key(self, raw_key: str) -> str:
-        return status_for(app.activate(raw_key))
+        result = status_for(app.activate(raw_key))
+        if result == "ok":
+            app.refresh_feature_entitlements()
+        return result
 
     def reverify_current_license(self) -> str:
-        return status_for(app.reverify())
+        result = status_for(app.reverify())
+        app.refresh_feature_entitlements()
+        return result
 
     def deactivate_current_device(self) -> str:
-        return status_for(app.deactivate_device())
+        result = status_for(app.deactivate_device())
+        app.refresh_feature_entitlements()
+        return result
 
     # ---- server-owned data ------------------------------------------------
     def fetch_server_metadata(self, timeout: float = 8.0) -> Dict[str, Any]:
@@ -99,6 +106,7 @@ class LicenseManager:
         One request per thing, and each failure is reported rather than raised: the dialog has a
         loading state and must be able to leave it with a reason.
         """
+        feature_entitlements_state = app.refresh_feature_entitlements()
         options = app.payment_options()
         app.refresh_support_url()
         app.refresh_update_interval()
@@ -113,6 +121,7 @@ class LicenseManager:
             "update_state": check.state.value,
             "update_version": check.version,
             "update_error": check.error_code,
+            "feature_entitlements_state": feature_entitlements_state,
         }
 
     def apply_server_metadata(self, data: Any) -> None:
