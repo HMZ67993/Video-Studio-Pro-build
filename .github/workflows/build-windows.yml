@@ -40,6 +40,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Enforce non-submittable identity on Preview
+        if: env.BUILD_CHANNEL == 'preview'
+        shell: pwsh
+        run: |
+          if ($env:MSIX_MODE -ne 'test') {
+            throw "Preview builds must use the non-submittable test MSIX identity. Store identity is forbidden on Preview."
+          }
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
