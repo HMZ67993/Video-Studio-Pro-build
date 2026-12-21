@@ -63,8 +63,8 @@ def mark_locked_families(combo: QComboBox, lang: str) -> int:
     with a symbol in it. The real family is stored on every row here, mark or no mark, and
     `family_name()` is how the rest of the code asks for it.
     """
-    if ent.is_pro():
-        return 0
+    # Do not shortcut on the local Pro licence: the signed server document may independently
+    # deny custom fonts for a particular binding, even when the licence itself is Pro.
     model = combo.model()
     marked = 0
     for row in range(combo.count()):
