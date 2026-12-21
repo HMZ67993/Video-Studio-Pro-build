@@ -330,9 +330,13 @@ def format_timecode_ltr(seconds: float, fps: int = 30) -> str:
 def handle_remove_integrations(custom_dir: Optional[Path] = None) -> int:
     """Called by Inno Setup uninstaller (`--remove-integrations`) to clean temporary cache files."""
     app_dir = get_app_data_dir(custom_dir)
-    for temp_name in ("products_cache.json", "single_instance.lock"):
+    for temp_path in (
+        app_dir / "products_cache.json",
+        app_dir / "preview" / "products_cache.json",
+        app_dir / "single_instance.lock",
+    ):
         try:
-            (app_dir / temp_name).unlink(missing_ok=True)
+            temp_path.unlink(missing_ok=True)
         except Exception:
             pass
     return 0

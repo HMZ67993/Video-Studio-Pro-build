@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from hmz_licensing.http import HttpsTransport, TransportError
-from video_studio_licensing import server_api_base
+from video_studio_licensing import PREVIEW_API_BASE, server_api_base
 
 PRODUCT_CODE = "VSP"
 NetworkError = TransportError
@@ -52,6 +52,9 @@ def _get_cache_path(custom_dir: Optional[Path] = None) -> Path:
     else:
         appdata = os.environ.get("APPDATA") or str(Path.home() / ".config")
         base = Path(appdata) / "HMZVideoStudioPro"
+    # The Preview catalog must not reuse a Production cache from the shared app-data root.
+    if server_api_base() == PREVIEW_API_BASE and base.name.casefold() != "preview":
+        base = base / "preview"
     base.mkdir(parents=True, exist_ok=True)
     return base / "products_cache.json"
 

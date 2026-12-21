@@ -42,6 +42,14 @@ def _config(code="VSP", name="HMZ Video Studio Pro"):
     }
 
 
+def test_preview_catalog_cache_is_separate_from_production(tmp_path):
+    preview_origin = "https://hmz-license-server-preview.hmz-bytes.workers.dev"
+    with patch("video_studio_store.server_api_base", return_value=preview_origin), patch(
+            "video_studio_store.PREVIEW_API_BASE", preview_origin):
+        path = store._get_cache_path(tmp_path)
+    assert path == tmp_path / "preview" / "products_cache.json"
+
+
 def test_server_catalog_uses_the_build_channel_api_origin():
     preview_origin = "https://hmz-license-server-preview.hmz-bytes.workers.dev"
     response = SimpleNamespace(status=200, body={"ok": True, "application": {}})
