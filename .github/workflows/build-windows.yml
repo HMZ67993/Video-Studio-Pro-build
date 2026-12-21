@@ -16,10 +16,18 @@ on:
           - test
           - store
         default: test
+      build_channel:
+        description: "Build trust channel: production or isolated Preview Worker"
+        type: choice
+        options:
+          - production
+          - preview
+        default: production
   push:
     branches:
       - main
-      - "release/**"      # the branch we actually ship from: it was never built before this line
+      - "release/**"
+      - "preview/**"      # the branch we actually ship from: it was never built before this line
     tags:
       - "v*"
 
@@ -34,6 +42,7 @@ jobs:
       # A push always builds the test package. Only a deliberate dispatch can ask for a Store
       # release, because that one needs identity values that only exist once Partner Center has them.
       MSIX_MODE: ${{ github.event.inputs.msix_mode || 'test' }}
+      BUILD_CHANNEL: ${{ github.event.inputs.build_channel || (startsWith(github.ref, 'refs/heads/preview/') && 'preview' || 'production') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -100,6 +109,25 @@ jobs:
           $f = python tools/print_version.py --four
           "version=$v" >> $env:GITHUB_OUTPUT
           "file_version=$f" >> $env:GITHUB_OUTPUT
+
+      - name: Stamp isolated Preview trust configuration
+        if: env.BUILD_CHANNEL == 'preview'
+        shell: pwsh
+        env:
+          VSP_PREVIEW_PUBLIC_KEY_B64: ${{ vars.VSP_PREVIEW_PUBLIC_KEY_B64 }}
+        run: |
+          if (-not $env:GITHUB_REF.StartsWith("refs/heads/preview/")) {
+            throw "Preview trust stamping is allowed only from a preview/* branch."
+          }
+          if (-not $env:VSP_PREVIEW_PUBLIC_KEY_B64) {
+            throw "VSP_PREVIEW_PUBLIC_KEY_B64 repository variable is missing."
+          }
+          python tools/stamp_release.py --from-git --channel preview `
+            --api-base "https://hmz-license-server-preview.hmz-bytes.workers.dev" `
+            --license-key-b64 $env:VSP_PREVIEW_PUBLIC_KEY_B64 `
+            --entitlement-key-b64 $env:VSP_PREVIEW_PUBLIC_KEY_B64
+          if ($LASTEXITCODE -ne 0) { throw "Preview trust stamping failed." }
+          python -c "import video_studio_build_info as b; assert b.RELEASE_CHANNEL == 'preview' and b.API_BASE.endswith('hmz-license-server-preview.hmz-bytes.workers.dev') and b.ENTITLEMENT_KEY_CHANNEL == 'preview' and b.LICENSE_KEY_CHANNEL == 'preview'; print('Preview trust channel verified.')"
 
       - name: Cache Nuitka downloads
         uses: actions/cache@v4
@@ -387,7 +415,7 @@ jobs:
         # an installed app on a machine that has never seen this repository. This step is what puts
         # it there, and it fails the job if either upload fails, because a build that ships a
         # downloader pointing at a file nobody published is worse than a red build.
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && env.BUILD_CHANNEL != 'preview'
         shell: pwsh
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
