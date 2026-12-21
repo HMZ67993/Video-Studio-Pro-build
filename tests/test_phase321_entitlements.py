@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import time
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+import video_studio_entitlement_document as document
+import video_studio_entitlement_state as state
+import video_studio_entitlements as gates
+from hmz_licensing.license import canonical_json
+
+
+def signed_payload(private_key, device_id="preview-device", sequence=1, expires_at=2_000_000_000,
+                   features=None):
+    body = {
+        "product_code": "VSP",
+        "plan_code": "free",
+        "license_id": None,
+        "device_fingerprint": hashlib.sha256(device_id.encode()).hexdigest(),
+        "issued_at": 1_700_000_000,
+        "expires_at": expires_at,
+        "sequence": sequence,
+        "features": features or {"export_4k": True, "ai_auto_cutout": False},
+    }
+    signature = private_key.sign(
+        document.ENTITLEMENT_PREFIX.encode() + b"\n" + canonical_json(body))
+    return {"ok": True, "algorithm": "Ed25519", "entitlements": body,
+            "signature": base64.b64encode(signature).decode()}
+
+
+@pytest.fixture
+def signing():
+    private = Ed25519PrivateKey.generate()
+    public = private.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return private, base64.b64encode(public).decode()
+
+
+def test_signed_document_parses_and_verifies(signing):
+    private, public = signing
+    payload = signed_payload(private)
+    parsed, problem = document.parse(payload, {"export_4k", "ai_auto_cutout"})
+    assert problem == ""
+    assert parsed is not None
+    assert document.verify(parsed, public)
+    result = document.evaluate(payload, public_key_b64=public, product_code="VSP",
+                               license_id="", device_id="preview-device",
+                               known_features={"export_4k", "ai_auto_cutout"}, now=1_800_000_000)
+    assert result.usable
+    assert result.document.allows("export_4k")
+    assert not result.document.allows("ai_auto_cutout")
+
+
+def test_document_rejects_wrong_key_identity_expiry_and_sequence(signing):
+    private, public = signing
+    payload = signed_payload(private)
+    args = dict(product_code="VSP", license_id="", device_id="preview-device",
+                known_features={"export_4k", "ai_auto_cutout"}, now=1_800_000_000)
+    assert document.evaluate(payload, public_key_b64="", **args).state is document.DocumentState.BAD_SIGNATURE
+    assert document.evaluate(payload, public_key_b64=public, **{**args, "product_code": "OTHER"}).state is document.DocumentState.MISMATCH
+    assert document.evaluate(payload, public_key_b64=public, **{**args, "last_sequence": 1}).state is document.DocumentState.STALE_SEQUENCE
+    expired = signed_payload(private, expires_at=1_750_000_000)
+    assert document.evaluate(expired, public_key_b64=public, **args).state is document.DocumentState.EXPIRED
+
+
+def test_document_rejects_unknown_feature_and_tampering(signing):
+    private, public = signing
+    unknown = signed_payload(private, features={"not_registered": True})
+    parsed, _ = document.parse(unknown, {"export_4k"})
+    assert parsed is None
+    payload = signed_payload(private)
+    payload["entitlements"]["features"]["export_4k"] = False
+    result = document.evaluate(payload, public_key_b64=public, product_code="VSP",
+                               license_id="", device_id="preview-device",
+                               known_features={"export_4k", "ai_auto_cutout"}, now=1_800_000_000)
+    assert result.state is document.DocumentState.BAD_SIGNATURE
+
+
+def test_state_mirrors_and_refuses_corrupt_reinitialization(tmp_path):
+    assert state.load(tmp_path)["_status"] == "absent"
+    initial = {"mode": state.MANDATORY, "mode_version": 2, "accepted": {},
+               "overrides": {}, "override_documents": {}, "document": None}
+    assert state.save(tmp_path, initial)
+    loaded = state.load(tmp_path)
+    assert loaded["_status"] == "ok"
+    assert loaded["mode"] == state.MANDATORY
+    primary, mirror = state._paths(tmp_path)
+    assert primary.exists() and mirror.exists()
+    primary.write_text("{broken", encoding="utf-8")
+    mirror.unlink()
+    assert state.load(tmp_path)["_status"] == "corrupt"
+    assert not state.save(tmp_path, initial)
+
+
+def test_feature_decision_uses_signed_document_and_fails_closed(tmp_path, signing, monkeypatch):
+    private, public = signing
+    monkeypatch.setattr(gates, "_app_dir", lambda: tmp_path)
+    monkeypatch.setattr(gates, "_identity", lambda: ("VSP", "", "preview-device"))
+    monkeypatch.setattr(gates, "_public_key", lambda: public)
+    monkeypatch.setattr(gates, "is_pro", lambda: False)
+    payload = signed_payload(private, features={"export_4k": True, "ai_auto_cutout": False})
+    assert gates.accept_document(payload, public_key_b64=public, now=1_800_000_000).usable
+    assert gates.feature_decision("export_4k", now=1_800_000_000) == (True, "ok")
+    assert gates.feature_decision("ai_auto_cutout", now=1_800_000_000) == (False, "not_in_document")
+    assert gates.accept_document(payload, public_key_b64=public, now=1_800_000_001).state is document.DocumentState.STALE_SEQUENCE
