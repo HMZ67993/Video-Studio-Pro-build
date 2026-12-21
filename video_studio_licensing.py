@@ -29,7 +29,10 @@ API_BASE = "https://hmz-license-server.hmz-bytes.workers.dev"
 # One key for the whole suite: /api/v1/public-key carries no product in the path and returns the
 # same value for every app. Pinned here so a compromised DNS or proxy cannot swap the trust root.
 LICENSE_PUBLIC_KEY_B64 = "JUd8DgJ3XYMIaOn+cZbGv8RbP7l6uff2v8guyrjEJ48="
+ENTITLEMENT_PUBLIC_KEY_B64 = ""  # build-stamped trust root; empty means refuse signed documents
 UPDATE_PUBLIC_KEY_B64 = "JUd8DgJ3XYMIaOn+cZbGv8RbP7l6uff2v8guyrjEJ48="
+PREVIEW_API_BASE = "https://hmz-license-server-preview.hmz-bytes.workers.dev"
+PRODUCTION_API_BASE = API_BASE
 BUY_URL_FALLBACK = "https://hmzbytes.gumroad.com"
 
 FEATURES = {
@@ -42,26 +45,78 @@ FEATURES = {
 }
 
 _configured = False
+_data_dir: Optional[Path] = None
+
+
+def _build_info():
+    try:
+        import video_studio_build_info as info
+        return info
+    except Exception:
+        return None
+
+
+def _key_problem(value: str) -> bool:
+    import base64
+    import binascii
+    try:
+        return len(base64.b64decode(value, validate=True)) != 32
+    except (binascii.Error, ValueError, TypeError):
+        return True
+
+
+def _runtime_settings() -> Dict[str, str]:
+    info = _build_info()
+    if info is None:
+        return {"channel": "production", "api_base": PRODUCTION_API_BASE,
+                "license_key": LICENSE_PUBLIC_KEY_B64, "entitlement_key": "",
+                "update_key": UPDATE_PUBLIC_KEY_B64}
+    channel = str(getattr(info, "RELEASE_CHANNEL", "") or "")
+    entitlement_channel = str(getattr(info, "ENTITLEMENT_KEY_CHANNEL", "") or "")
+    license_channel = str(getattr(info, "LICENSE_KEY_CHANNEL", "") or entitlement_channel)
+    api_base = str(getattr(info, "API_BASE", "") or "").rstrip("/")
+    license_key = str(getattr(info, "LICENSE_PUBLIC_KEY_B64", "") or "")
+    entitlement_key = str(getattr(info, "ENTITLEMENT_PUBLIC_KEY_B64", "") or "")
+    update_key = str(getattr(info, "UPDATE_PUBLIC_KEY_B64", "") or "")
+    if channel == "preview":
+        if (api_base != PREVIEW_API_BASE or entitlement_channel != "preview"
+                or license_channel != "preview" or _key_problem(license_key)
+                or _key_problem(entitlement_key) or license_key != entitlement_key):
+            raise RuntimeError("Preview build configuration is incomplete or mixes trust channels")
+        return {"channel": channel, "api_base": api_base, "license_key": license_key,
+                "entitlement_key": entitlement_key, "update_key": update_key}
+    if channel == "production":
+        if api_base and api_base != PRODUCTION_API_BASE:
+            raise RuntimeError("Production build cannot use a non-production API origin")
+        if entitlement_channel and entitlement_channel != "production":
+            raise RuntimeError("Production build cannot trust a Preview entitlement key")
+        if license_channel and license_channel != "production":
+            raise RuntimeError("Production build cannot trust a Preview license key")
+        if license_key and license_key != LICENSE_PUBLIC_KEY_B64:
+            raise RuntimeError("Production license key differs from its pinned trust root")
+        if entitlement_key and entitlement_key != LICENSE_PUBLIC_KEY_B64:
+            raise RuntimeError("Production entitlement key differs from its pinned trust root")
+        return {"channel": channel, "api_base": PRODUCTION_API_BASE,
+                "license_key": LICENSE_PUBLIC_KEY_B64,
+                "entitlement_key": entitlement_key if not _key_problem(entitlement_key) else "",
+                "update_key": update_key if not _key_problem(update_key) else UPDATE_PUBLIC_KEY_B64}
+    raise RuntimeError("Build channel is missing or unknown; refusing to choose a license server")
 
 
 def configure(data_dir: Path, log_exception=None, transport=None, clock=None) -> None:
-    """Bind the package once, at startup, before any licence call.
-
-    `transport` and `clock` exist so tests (and the suite's other apps) can supply a fake network
-    and a fixed clock. Production passes neither and the package builds its own pinned transport.
-    """
-    global _configured
+    """Bind the selected trust channel before any licence call; Preview storage is isolated."""
+    global _configured, _data_dir
+    settings = _runtime_settings()
+    storage_root = Path(data_dir)
+    if settings["channel"] == "preview":
+        storage_root = storage_root / "preview"
+    _data_dir = storage_root
     lic.configure(AppProfile(
-        product_code=PRODUCT_CODE,
-        app_name=APP_NAME,
-        app_version=APP_VERSION,
-        data_dir=str(Path(data_dir) / "licence"),
-        api_base=API_BASE,
-        license_public_key_b64=LICENSE_PUBLIC_KEY_B64,
-        update_public_key_b64=UPDATE_PUBLIC_KEY_B64,
-        buy_url_fallback=BUY_URL_FALLBACK,
-        entitlements=dict(FEATURES),
-        log_exception=log_exception or _log,
+        product_code=PRODUCT_CODE, app_name=APP_NAME, app_version=APP_VERSION,
+        data_dir=str(storage_root / "licence"), api_base=settings["api_base"],
+        license_public_key_b64=settings["license_key"],
+        update_public_key_b64=settings["update_key"], buy_url_fallback=BUY_URL_FALLBACK,
+        entitlements=dict(FEATURES), log_exception=log_exception or _log,
     ), transport=transport, clock=clock)
     _configured = True
 
@@ -77,6 +132,54 @@ def _log(exc: BaseException, note: str = "") -> None:  # pragma: no cover - repl
 
 def is_configured() -> bool:
     return _configured
+
+
+def data_dir() -> Optional[Path]:
+    return _data_dir
+
+
+def license_id() -> str:
+    try:
+        return str(lic.status().license_id or "")
+    except Exception:
+        return ""
+
+
+def device_id() -> str:
+    try:
+        return str(lic.device_id() or "")
+    except Exception:
+        return ""
+
+
+def entitlement_public_key() -> str:
+    try:
+        return _runtime_settings()["entitlement_key"]
+    except Exception:
+        return ""
+
+
+def refresh_feature_entitlements(timeout: float = 8.0) -> str:
+    """Fetch and verify the signed per-device feature map from the selected channel."""
+    import time
+    from hmz_licensing import license as license_core
+    from hmz_licensing.http import TransportError
+    from video_studio_entitlements import accept_document
+    try:
+        profile = license_core._p()
+        body = license_core.feature_entitlement_request_body()
+        response = license_core._t().request(
+            "POST", profile.origin + "/api/v1/features/entitlements", body, timeout)
+        if response.status >= 400 or not isinstance(response.body, dict) or response.body.get("ok") is not True:
+            return str((response.body or {}).get("code") or f"http_{response.status}")
+        evaluation = accept_document(response.body, public_key_b64=entitlement_public_key(),
+                                     now=int(time.time()))
+        return evaluation.state.value
+    except TransportError as exc:
+        return exc.code
+    except Exception as exc:
+        _log(exc, "feature entitlement refresh")
+        return "refresh_error"
 
 
 # ------------------------------------------------------------------ licence
