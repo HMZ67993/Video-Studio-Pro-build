@@ -8,12 +8,14 @@ reported, not ignored.
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import video_studio_audio_templates as audio_tpl  # noqa: E402
 import video_studio_core as core  # noqa: E402
+import video_studio_entitlements as entitlements  # noqa: E402
 
 
 def _clip(name, clip_type="audio", duration=5.0):
@@ -51,6 +53,12 @@ class ApplyTests(unittest.TestCase):
         self.voice_track = self.project.add_track("audio", "Voice 1")
         self.voice = _clip("talk")
         self.voice_track.clips.append(self.voice)
+        self._eq = mock.patch.object(entitlements, "eq_allowed", return_value=True)
+        self._ducking = mock.patch.object(entitlements, "ducking_allowed", return_value=True)
+        self._eq.start()
+        self._ducking.start()
+        self.addCleanup(self._eq.stop)
+        self.addCleanup(self._ducking.stop)
 
     def test_levels_fades_and_ducking_are_applied_to_the_right_roles(self):
         result = audio_tpl.apply_template("voice_over_music", self.project)
@@ -62,6 +70,18 @@ class ApplyTests(unittest.TestCase):
         self.assertTrue(self.project.auto_ducking)
         self.assertEqual(self.project.ducking_amount_db, 12.0)
         self.assertEqual(result.warnings, [])
+
+    def test_free_template_keeps_levels_but_skips_pro_eq_and_ducking(self):
+        with mock.patch.object(entitlements, "eq_allowed", return_value=False), mock.patch.object(
+                entitlements, "ducking_allowed", return_value=False):
+            result = audio_tpl.apply_template("voice_over_music", self.project)
+        self.assertEqual(self.music.volume_db, -18.0)
+        self.assertEqual(self.voice.volume_db, 0.0)
+        self.assertEqual(self.voice.eq_preset, "flat")
+        self.assertFalse(self.project.auto_ducking)
+        self.assertTrue(any("EQ" in warning for warning in result.warnings))
+        self.assertTrue(any("ducking" in warning.lower() for warning in result.warnings))
+
 
     def test_a_role_with_no_clips_is_reported_not_ignored(self):
         self.voice_track.clips.clear()

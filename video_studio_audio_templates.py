@@ -15,6 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+import video_studio_entitlements as entitlements
+
 VOICE = "voice"
 MUSIC = "music"
 
@@ -120,6 +122,9 @@ def apply_template(template_id: str, project, assignments: Optional[Dict[str, Se
     if template is None:
         raise KeyError(f"unknown audio template: {template_id}")
     result = AudioTemplateResult(template=template)
+    eq_enabled = entitlements.eq_allowed()
+    ducking_enabled = entitlements.ducking_allowed()
+    eq_warning_added = False
 
     for role in template.roles():
         clips = list(assignments[role]) if assignments and role in assignments else by_role(project, role)
@@ -137,14 +142,21 @@ def apply_template(template_id: str, project, assignments: Optional[Dict[str, Se
             if role in template.fade_out:
                 clip.fade_out = float(template.fade_out[role])
             preset = template.eq.get(role)
-            if preset and getattr(clip, "eq_preset", "flat") != preset:
+            if preset and not eq_enabled:
+                if not eq_warning_added:
+                    result.warnings.append("EQ preset skipped: the equaliser is a Pro feature.")
+                    eq_warning_added = True
+            elif preset and getattr(clip, "eq_preset", "flat") != preset:
                 clip.eq_preset = preset
                 result.changed.append(f"{getattr(clip, 'name', 'clip')}: EQ {preset}")
 
     if template.ducking_db > 0.0:
-        project.auto_ducking = True
-        project.ducking_amount_db = float(template.ducking_db)
-        result.changed.append(f"ducking {template.ducking_db:.0f} dB")
+        if ducking_enabled:
+            project.auto_ducking = True
+            project.ducking_amount_db = float(template.ducking_db)
+            result.changed.append(f"ducking {template.ducking_db:.0f} dB")
+        else:
+            result.warnings.append("Automatic ducking skipped: it is a Pro feature.")
     return result
 
 
