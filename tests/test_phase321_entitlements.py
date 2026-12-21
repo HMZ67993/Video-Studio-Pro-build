@@ -112,6 +112,25 @@ def test_state_mirrors_and_refuses_corrupt_reinitialization(tmp_path):
     assert not state.save(tmp_path, initial)
 
 
+def test_legacy_high_water_mark_migrates_only_for_same_binding(tmp_path, signing, monkeypatch):
+    private, public = signing
+    device_id = "preview-device"
+    payload = signed_payload(private, device_id=device_id, sequence=4)
+    legacy_state = {
+        "mode": state.TRANSITIONAL, "mode_version": 0, "accepted": {},
+        "overrides": {}, "override_documents": {}, "sequence_by_binding": {},
+        "digest_by_binding": {}, "last_sequence": 4,
+        "document": dict(payload["entitlements"], signature=payload["signature"]),
+    }
+    assert state.save(tmp_path, legacy_state)
+    monkeypatch.setattr(gates, "_app_dir", lambda: tmp_path)
+    monkeypatch.setattr(gates, "_identity", lambda: ("VSP", "", device_id))
+    monkeypatch.setattr(gates, "_public_key", lambda: public)
+    monkeypatch.setattr(gates, "is_pro", lambda: False)
+    result = gates.accept_document(payload, public_key_b64=public, now=1_800_000_000)
+    assert result.state is document.DocumentState.STALE_SEQUENCE
+
+
 def test_feature_decision_uses_signed_document_and_fails_closed(tmp_path, signing, monkeypatch):
     private, public = signing
     monkeypatch.setattr(gates, "_app_dir", lambda: tmp_path)
