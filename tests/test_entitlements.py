@@ -26,9 +26,16 @@ import video_studio_entitlements as ent  # noqa: E402
 FFMPEG = shutil.which("ffmpeg") or "/opt/instinct/media/bin/ffmpeg"
 
 
+from contextlib import contextmanager
+
+
+@contextmanager
 def as_plan(plan):
-    """Run the body as a copy of that plan, whatever this machine's licence says."""
-    return mock.patch.object(ent, "plan", lambda: plan)
+    """Run as a configured fresh install so transitional plan-only behaviour is realistic."""
+    with tempfile.TemporaryDirectory() as directory:
+        with mock.patch.object(ent, "plan", lambda: plan), mock.patch.object(
+                ent, "_app_dir", lambda: Path(directory)):
+            yield
 
 
 class GateTests(unittest.TestCase):

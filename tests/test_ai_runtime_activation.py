@@ -289,19 +289,16 @@ def test_the_workflow_publishes_to_hugging_face_and_proves_it_is_public():
     assert "tag_name: ai-runtime" not in workflow
 
 
-def test_the_publish_step_only_runs_for_a_release_tag_or_a_manual_dispatch():
-    """A push to main or a release branch builds, but it must not republish the runtime.
-
-    This is what he was told, so it is pinned here: widening the guard would start pushing the
-    runtime on every commit, which is traffic on his account for a file that did not change.
-    """
+def test_the_publish_step_skips_isolated_preview_builds():
+    """Preview CI must never publish or overwrite the customer AI runtime bundle."""
     root = Path(__file__).parents[1]
     workflow = (root / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
     lines = workflow.splitlines()
     step = next(i for i, line in enumerate(lines) if "Publish the AI runtime bundle" in line)
     guard = next(line.strip() for line in lines[step:step + 12] if line.strip().startswith("if:"))
     assert guard == (
-        "if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'"
+        "if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') "
+        "&& env.BUILD_CHANNEL != 'preview'"
     )
 
 
