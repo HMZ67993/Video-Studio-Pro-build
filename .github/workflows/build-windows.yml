@@ -173,6 +173,10 @@ jobs:
             --include-module=video_studio_home `
             --include-module=video_studio_recent `
             --include-module=video_studio_ai_runtime `
+            --include-module=video_studio_build_info `
+            --include-module=video_studio_entitlement_document `
+            --include-module=video_studio_entitlement_state `
+            --include-module=video_studio_feature_registry `
             --include-package=asyncio `
             --include-module=ctypes.wintypes `
             --include-package=arabic_reshaper `
