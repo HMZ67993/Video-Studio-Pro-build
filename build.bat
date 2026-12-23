@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions DisableDelayedExpansion
+setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul
 cd /d "%~dp0"
 title HMZ Video Studio Pro - Local Windows Build
@@ -176,12 +176,12 @@ echo Version: %APP_VER%  File version: %FILE_VER%
 rem Trust configuration is mandatory and explicit. Never infer Production from a missing file.
 if /i "%BUILD_CHANNEL%"=="preview" (
     set "PREVIEW_API=https://hmz-license-server-preview.hmz-bytes.workers.dev"
-    for /f "delims=" %%k in ('powershell -NoProfile -Command "(Invoke-RestMethod -Uri '%PREVIEW_API%/api/v1/public-key' -TimeoutSec 20).public_key_b64"') do set "PREVIEW_KEY=%%k"
+    for /f "delims=" %%k in ('powershell -NoProfile -Command "(Invoke-RestMethod -Uri '!PREVIEW_API!/api/v1/public-key' -TimeoutSec 20).public_key_b64"') do set "PREVIEW_KEY=%%k"
     if not defined PREVIEW_KEY (
         echo [ERROR] Could not obtain the Preview public key from the Preview Worker.
         goto :failed
     )
-    "%PY%" tools\stamp_release.py --from-git --channel preview --api-base "%PREVIEW_API%" --license-key-b64 "%PREVIEW_KEY%" --entitlement-key-b64 "%PREVIEW_KEY%"
+    "%PY%" tools\stamp_release.py --from-git --channel preview --api-base "!PREVIEW_API!" --license-key-b64 "!PREVIEW_KEY!" --entitlement-key-b64 "!PREVIEW_KEY!"
 ) else (
     "%PY%" tools\stamp_release.py --from-git --channel production
 )
