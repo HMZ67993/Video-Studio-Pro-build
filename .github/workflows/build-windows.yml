@@ -397,27 +397,74 @@ jobs:
           "$src  HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip" | Out-File -Encoding ascii dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
           Get-Content dist/SHA256.txt
 
-      - uses: actions/upload-artifact@v4
+      # Each deliverable is a separate artifact. Downloading the app no longer pulls
+      # the optional AI runtime, source archives, or the MSIX package with it.
+      - name: Upload Windows app package
+        id: upload_app
+        uses: actions/upload-artifact@v4
         with:
-          name: HMZVideoStudioPro-${{ steps.ver.outputs.version }}-windows
+          name: HMZVideoStudioPro-${{ steps.ver.outputs.version }}-windows-app
           path: |
             dist/HMZVideoStudioPro_Windows_x64.zip
             dist/HMZVideoStudioPro_Windows_x64.sha256
-            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip
-            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
-            dist/HMZVideoStudioPro_Application_Source.zip
-            dist/SHIPMENT_MANIFEST.md
-            dist/HMZVideoStudioPro_*.msix
-            dist/HMZVideoStudioPro_MSIX.sha256
-            dist/HMZ_AI_Runtime_Windows_Py312.zip
-            dist/HMZ_AI_Runtime_Windows_Py312.sha256
             dist/SHA256.txt
+            dist/SHIPMENT_MANIFEST.md
             dist/FFMPEG_VERSION.txt
             dist/FFMPEG_BUILDCONF.txt
             THIRD_PARTY_NOTICES.md
             EULA.md
             LICENSES/*
           if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload optional AI runtime
+        id: upload_ai_runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: HMZVideoStudioPro-${{ steps.ver.outputs.version }}-ai-runtime
+          path: |
+            dist/HMZ_AI_Runtime_Windows_Py312.zip
+            dist/HMZ_AI_Runtime_Windows_Py312.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload corresponding source archives
+        id: upload_sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: HMZVideoStudioPro-${{ steps.ver.outputs.version }}-source-and-compliance
+          path: |
+            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip
+            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
+            dist/HMZVideoStudioPro_Application_Source.zip
+            RELINK.md
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload MSIX package separately
+        id: upload_msix
+        uses: actions/upload-artifact@v4
+        with:
+          name: HMZVideoStudioPro-${{ steps.ver.outputs.version }}-msix-${{ env.MSIX_MODE }}
+          path: |
+            dist/HMZVideoStudioPro_*.msix
+            dist/HMZVideoStudioPro_MSIX.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Add artifact download links to the run summary
+        shell: pwsh
+        run: |
+          @"
+          ## Download options
+
+          - **Windows app (main download):** ${{ steps.upload_app.outputs.artifact-url }}
+          - **Optional AI runtime:** ${{ steps.upload_ai_runtime.outputs.artifact-url }}
+          - **Source and compliance archives:** ${{ steps.upload_sources.outputs.artifact-url }}
+          - **MSIX package (${{ env.MSIX_MODE }}):** ${{ steps.upload_msix.outputs.artifact-url }}
+
+          Download only the package you need. The Windows app artifact does not include the optional AI runtime or source archives.
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
       - name: Attach to GitHub Release (tag builds only)
         if: startsWith(github.ref, 'refs/tags/v')
