@@ -131,3 +131,5 @@ def test_local_build_script_requires_an_explicit_trust_channel():
     assert 'A preview/* branch cannot build against Production' in script
     assert "tools\\stamp_release.py --from-git --channel preview" in script
     assert "tools\\stamp_release.py --from-git --channel production" in script
+    gitignore = (Path(__file__).resolve().parents[1] / ".gitignore").read_text(encoding="utf-8")
+    assert "video_studio_build_info.py" in gitignore
