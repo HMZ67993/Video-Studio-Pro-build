@@ -35,10 +35,9 @@ def _server_json_request(path: str, timeout: float = 8.0) -> dict:
         raise TransportError(str(response.body.get("code") or f"HTTP_{response.status}"))
     return response.body
 
-# The deployed server currently exposes per-product public configuration. These
-# product codes are discovery seeds; names, descriptions, prices and URLs are
-# always read from each returned server configuration.
-SUPPORTED_PRODUCT_CODES = ("VSP", "ITP", "OMNI", "PTP", "SCP", "SFH")
+# Product discovery is intentionally server-owned. This client contains no list of
+# product codes and makes one catalog request; adding/removing a product requires no app update.
+CATALOG_ENDPOINT = "/api/v1/catalog"
 DEFAULT_PRODUCTS_JSON_URL = ""  # Legacy argument is ignored; origin is selected by the build channel.
 DEFAULT_GUMROAD_PROFILE_URL = ""
 CACHE_TTL_SECONDS = 3600
@@ -132,6 +131,28 @@ def _product_from_config(config: Dict[str, Any]) -> Optional[Dict[str, str]]:
     }
 
 
+
+def _product_from_catalog_item(item: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """Normalize one server-owned catalog item; no local product allowlist is used."""
+    if not isinstance(item, dict) or item.get("enabled", True) is False:
+        return None
+    code = str(item.get("product_code") or "").strip().upper()
+    name = _clean_text(item.get("name") or item.get("product_name"), 120)
+    if not code or not name:
+        return None
+    desc_ar, desc_en = _split_bilingual_description(item.get("description"))
+    price = _clean_text(item.get("display_price") or item.get("price"), 120)
+    url = item.get("purchase_url") or item.get("homepage_url") or ""
+    if not isinstance(url, str) or not url.startswith("https://"):
+        url = ""
+    return {"id": str(item.get("id") or code.lower()), "product_code": code,
+            "name_ar": _clean_text(item.get("name_ar") or name, 120),
+            "name_en": _clean_text(item.get("name_en") or name, 120),
+            "desc_ar": _clean_text(item.get("description_ar") or desc_ar),
+            "desc_en": _clean_text(item.get("description_en") or desc_en),
+            "price": price, "url": url}
+
+
 def load_cached_products_catalog(custom_cache_dir: Optional[Path] = None) -> Tuple[List[Dict[str, str]], bool]:
     """Return the last complete server snapshot; an empty list can be a valid server answer."""
     try:
@@ -165,7 +186,7 @@ def load_products_catalog(
     custom_cache_dir: Optional[Path] = None,
     timeout: float = 4.0,
 ) -> Tuple[List[Dict[str, str]], bool]:
-    """Fetch product configurations from the HMZ License Server.
+    """Fetch the complete server-owned product catalog in one request.
 
     `products_url` and `gumroad_url` remain accepted for compatibility with older
     callers, but are intentionally ignored: remote data may come only from the
@@ -192,18 +213,19 @@ def load_products_catalog(
 
     products: List[Dict[str, str]] = []
     had_transport_failure = False
-    for code in SUPPORTED_PRODUCT_CODES:
-        try:
-            config = _server_json_request(f"/api/v1/apps/{code}/config.json", timeout=timeout)
-            item = _product_from_config(config)
-            if item:
-                products.append(item)
-        except TransportError as exc:
-            # A product that is unknown/disabled on the server is intentionally omitted; any other
-            # failure means the catalog is incomplete and must not overwrite the cache.
-            code = str(getattr(exc, "code", "") or "")
-            if code not in ("UNKNOWN_PRODUCT", "NOT_FOUND"):
-                had_transport_failure = True
+    try:
+        payload = _server_json_request(CATALOG_ENDPOINT, timeout=timeout)
+        catalog = payload.get("catalog") if isinstance(payload, dict) else None
+        rows = catalog.get("products") if isinstance(catalog, dict) else None
+        if payload.get("ok") is not True or not isinstance(rows, list):
+            raise TransportError("invalid_catalog_response")
+        normalized = [_product_from_catalog_item(row) for row in rows]
+        # A malformed row makes the response incomplete; never replace a good cache with it.
+        if any(row is None for row in normalized):
+            raise TransportError("invalid_catalog_item")
+        products = [row for row in normalized if row is not None]
+    except TransportError:
+        had_transport_failure = True
 
     if not had_transport_failure:
         _write_cache(cache_file, products)
