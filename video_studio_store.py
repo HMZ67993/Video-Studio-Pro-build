@@ -215,9 +215,11 @@ def load_products_catalog(
     had_transport_failure = False
     try:
         payload = _server_json_request(CATALOG_ENDPOINT, timeout=timeout)
-        catalog = payload.get("catalog") if isinstance(payload, dict) else None
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            raise TransportError("invalid_catalog_response")
+        catalog = payload.get("catalog")
         rows = catalog.get("products") if isinstance(catalog, dict) else None
-        if payload.get("ok") is not True or not isinstance(rows, list):
+        if not isinstance(rows, list):
             raise TransportError("invalid_catalog_response")
         normalized = [_product_from_catalog_item(row) for row in rows]
         # A malformed row makes the response incomplete; never replace a good cache with it.
