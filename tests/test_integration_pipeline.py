@@ -926,8 +926,29 @@ class StabilityGroupTests(unittest.TestCase):
     @needs_heavy
     def test_work_survives_the_app_being_killed(self):
         """A killed session must leave a recovery copy the next launch offers."""
+        # The child process cannot inherit conftest's in-memory licensing patch.
+        # Give it an explicit, isolated Production test profile so the fail-closed
+        # build-channel guard remains enabled without requiring a stamped checkout.
+        build_info_dir = self.root / "child_build_info"
+        build_info_dir.mkdir()
+        import video_studio_licensing as licensing
+        build_info = (
+            "RELEASE_CHANNEL = 'production'\n"
+            "API_BASE = %r\n"
+            "LICENSE_PUBLIC_KEY_B64 = %r\n"
+            "ENTITLEMENT_PUBLIC_KEY_B64 = %r\n"
+            "UPDATE_PUBLIC_KEY_B64 = %r\n"
+            "LICENSE_KEY_CHANNEL = 'production'\n"
+            "ENTITLEMENT_KEY_CHANNEL = 'production'\n"
+        ) % (
+            licensing.PRODUCTION_API_BASE,
+            licensing.LICENSE_PUBLIC_KEY_B64,
+            licensing.LICENSE_PUBLIC_KEY_B64,
+            licensing.UPDATE_PUBLIC_KEY_B64,
+        )
+        (build_info_dir / "video_studio_build_info.py").write_text(build_info, encoding="utf-8")
         script = (
-            "import sys; sys.path.insert(0, r'%s')\n"
+            "import sys; sys.path.insert(0, r'%s'); sys.path.insert(1, r'%s')\n"
             "from pathlib import Path\n"
             "import video_studio as vs\n"
             "c = vs.StudioAppController(custom_data_dir=Path(r'%s'))\n"
@@ -935,7 +956,7 @@ class StabilityGroupTests(unittest.TestCase):
             "c.project.tracks[0].clips.append(__import__('video_studio_core').TimelineClip(name='kept'))\n"
             "c.autosave_if_dirty()\n"
             "import os; os._exit(9)\n"
-        ) % (ROOT, self.root)
+        ) % (build_info_dir, ROOT, self.root)
         env = dict(os.environ)
         env["QT_QPA_PLATFORM"] = "offscreen"
         proc = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env)
