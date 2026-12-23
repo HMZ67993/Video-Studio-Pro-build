@@ -60,7 +60,7 @@ from video_studio_update import is_newer_version
 from video_studio_plugins import AIPluginRegistry
 from video_studio_recent import RecentProjects
 from video_studio_store import (
-    DEFAULT_PRODUCTS_JSON_URL, load_cached_products_catalog, load_products_catalog,
+    DEFAULT_PRODUCTS_JSON_URL, get_catalog_status, load_cached_products_catalog, load_products_catalog,
 )
 from video_studio_theme import ACCENT_COLORS, apply_theme_to_app, get_effective_palette
 
@@ -1336,10 +1336,10 @@ if HAS_QT:
             layout = QVBoxLayout(self)
             top_row = QHBoxLayout()
             self.lbl_note = QLabel("")
-            btn_refresh = QPushButton(tr("store_refresh_btn", lang))
-            btn_refresh.clicked.connect(lambda: self._populate(force=True))
+            self.btn_refresh = QPushButton(tr("store_refresh_btn", lang))
+            self.btn_refresh.clicked.connect(lambda: self._populate(force=True))
             top_row.addWidget(self.lbl_note, 1)
-            top_row.addWidget(btn_refresh)
+            top_row.addWidget(self.btn_refresh)
             layout.addLayout(top_row)
 
             self.list_widget = QListWidget()
@@ -1375,7 +1375,8 @@ if HAS_QT:
                 self._render_products(cached)
             if self._catalog_worker is not None and self._catalog_worker.isRunning():
                 return
-            self.lbl_note.setText("جارٍ تحديث قائمة المنتجات…" if lang == "ar" else "Updating product catalog…")
+            self.btn_refresh.setEnabled(False)
+            self.lbl_note.setText(tr("store_refreshing", lang))
             self._catalog_worker = ProductCatalogWorkerThread(
                 self.controller.settings.data.get("products_url", DEFAULT_PRODUCTS_JSON_URL),
                 self.controller.custom_data_dir, force,
@@ -1388,16 +1389,33 @@ if HAS_QT:
         def _on_catalog_loaded(self, products: Any, is_live: bool, error: str) -> None:
             if products:
                 self._render_products(list(products))
+            lang = self.controller.lang
+            status = get_catalog_status()
+            source = status.get("source")
+            saved_at = float(status.get("updated_at") or 0.0)
+            date_text = (
+                datetime.datetime.fromtimestamp(saved_at).strftime("%Y-%m-%d %H:%M")
+                if saved_at else "—"
+            )
+
             if error:
-                self.lbl_note.setText(tr("store_offline_note", self.controller.lang))
-            elif not self.products:
-                self.lbl_note.setText(tr("store_empty_note", self.controller.lang))
+                key = "store_cached_incomplete" if self.products else "store_unavailable_note"
+                self.lbl_note.setText(tr(key, lang, date=date_text, count=len(self.products)))
+            elif source == "server" and is_live:
+                key = "store_live_note" if self.products else "store_server_empty"
+                self.lbl_note.setText(tr(key, lang, count=len(self.products)))
+            elif source == "cache" and self.products:
+                key = "store_cached_incomplete" if status.get("error") else "store_cached_note"
+                self.lbl_note.setText(tr(key, lang, date=date_text, count=len(self.products)))
+            elif source == "partial" and self.products:
+                self.lbl_note.setText(tr("store_partial_note", lang, count=len(self.products)))
             else:
-                self.lbl_note.setText("" if is_live else tr("store_offline_note", self.controller.lang))
+                self.lbl_note.setText(tr("store_unavailable_note", lang))
 
         def _on_catalog_thread_finished(self) -> None:
             worker = self._catalog_worker
             self._catalog_worker = None
+            self.btn_refresh.setEnabled(True)
             if worker is not None:
                 worker.deleteLater()
 
