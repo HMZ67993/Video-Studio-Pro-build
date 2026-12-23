@@ -20,3 +20,6 @@ tools/keys/
 tools/output/
 tools/state.json
 venv/
+
+# Generated per-build trust channel metadata; never commit a stamped Preview/Production file.
+video_studio_build_info.py
