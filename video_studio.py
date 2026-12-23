@@ -922,6 +922,11 @@ if HAS_QT:
             self.setWindowTitle(tr("pay_dialog_title", lang))
             self.resize(520, 380)
             layout = QVBoxLayout(self)
+            self._payment_cache_path = get_app_data_dir(controller.custom_data_dir) / "manual_payment_cache.json"
+            self.lbl_source_status = QLabel()
+            self.lbl_source_status.setWordWrap(True)
+            self.lbl_source_status.setObjectName("PaymentSourceStatus")
+            layout.addWidget(self.lbl_source_status)
             self._payment_area = QVBoxLayout()
             layout.addLayout(self._payment_area, 1)
             btn_close = QPushButton(tr("btn_close", lang))
@@ -931,12 +936,66 @@ if HAS_QT:
             cache_dir = get_app_data_dir(controller.custom_data_dir)
             payment = controller.license_mgr.get_cached_payment_info()
             if payment:
+                # This is a verified answer already fetched from the server in this app session.
+                self._save_payment_cache(payment, time.time())
                 self._show_payment_info(payment)
+                self._set_payment_source_status("server", time.time())
             else:
-                self._show_payment_loading()
+                payment, saved_at = self._load_payment_cache()
+                if payment:
+                    self._show_payment_info(payment)
+                    self._set_payment_source_status("cache", saved_at)
+                else:
+                    self._show_payment_loading()
+                    self._set_payment_source_status("loading")
             # Always refresh from the server when the dialog is opened; the
-            # last server response is displayed only as an offline fallback.
+            # last successful server response is retained as an offline fallback.
             self._start_payment_refresh(cache_dir)
+
+        def _load_payment_cache(self) -> tuple[Optional[Dict[str, Any]], float]:
+            try:
+                saved = json.loads(self._payment_cache_path.read_text(encoding="utf-8"))
+                payload = saved.get("payload") if isinstance(saved, dict) else None
+                if (saved.get("source") == "hmz-license-server" and isinstance(payload, dict)
+                        and payload.get("ok") is True):
+                    return payload, float(saved.get("saved_at") or 0.0)
+            except Exception:
+                pass
+            return None, 0.0
+
+        def _save_payment_cache(self, payload: Dict[str, Any], saved_at: float) -> None:
+            if not isinstance(payload, dict) or payload.get("ok") is not True:
+                return
+            target = self._payment_cache_path
+            temp = target.with_suffix(target.suffix + ".tmp")
+            try:
+                temp.write_text(json.dumps({
+                    "source": "hmz-license-server",
+                    "saved_at": float(saved_at or time.time()),
+                    "payload": payload,
+                }, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(temp, target)
+            except Exception:
+                pass
+            finally:
+                try:
+                    temp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+        def _set_payment_source_status(self, source: str, timestamp: float = 0.0) -> None:
+            lang = self.controller.lang
+            date_text = (
+                datetime.datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M")
+                if timestamp else "—"
+            )
+            key = {
+                "loading": "pay_source_loading",
+                "server": "pay_source_live",
+                "cache": "pay_source_cached",
+                "unavailable": "pay_source_unavailable",
+            }.get(source, "pay_source_unavailable")
+            self.lbl_source_status.setText(tr(key, lang, date=date_text))
 
         def _clear_payment_area(self) -> None:
             while self._payment_area.count():
@@ -947,6 +1006,7 @@ if HAS_QT:
 
         def _show_payment_loading(self) -> None:
             self._clear_payment_area()
+            self._set_payment_source_status("loading")
             text = "جاري جلب بيانات الدفع وخيارات الشراء من سيرفر HMZ-Bytes..." if self.controller.lang == "ar" else "Loading payment methods and purchase options from the HMZ-Bytes server..."
             label = QLabel(text)
             label.setWordWrap(True)
@@ -1074,11 +1134,28 @@ if HAS_QT:
         def _on_payment_update_fetched(self, data: Any) -> None:
             if isinstance(data, dict):
                 self.controller.license_mgr.apply_server_metadata(data)
-            payment = self.controller.license_mgr.get_cached_payment_info()
+            if isinstance(data, dict) and data.get("payment_fetch_ok") is True:
+                payment = self.controller.license_mgr.get_cached_payment_info()
+                if payment is None:
+                    payment = {
+                        "ok": True, "payment_info": {},
+                        "payment_methods": [], "manual_purchase_options": [],
+                    }
+                fetched_at = float(data.get("payment_fetched_at") or time.time())
+                self._save_payment_cache(payment, fetched_at)
+                self._show_payment_info(payment)
+                self._set_payment_source_status("server", fetched_at)
+                return
+
+            # A failed request must never overwrite a working snapshot. The saved timestamp
+            # is retained so the user can tell that the visible account details may be stale.
+            payment, saved_at = self._load_payment_cache()
             if payment:
                 self._show_payment_info(payment)
+                self._set_payment_source_status("cache", saved_at)
             else:
                 self._show_payment_error()
+                self._set_payment_source_status("unavailable")
 
         def _open_whatsapp(self, phone: str) -> None:
             clean_phone = "".join(ch for ch in phone if ch.isdigit())
