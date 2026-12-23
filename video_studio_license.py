@@ -156,7 +156,11 @@ class LicenseManager:
     def get_cached_payment_info(self) -> Optional[Dict[str, Any]]:
         """The last server answer in the Qt dialog's expected shape; never makes a request."""
         payload = _payment_display_payload()
-        if not (payload["payment_info"] or payload["payment_methods"] or payload["manual_purchase_options"]):
+        # Even a Gumroad-only catalogue is a successful server response; keep the cached getter's
+        # historical contract while allowing the manual dialog to explain that no transfer method
+        # is currently published.
+        if not (payload["payment_info"] or payload["payment_methods"] or payload["manual_purchase_options"]
+                or app.cached_payment_options()):
             return None
         return {"ok": True, **payload}
 

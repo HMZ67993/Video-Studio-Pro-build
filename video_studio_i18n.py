@@ -313,6 +313,7 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "pay_instapay": ("عنوان InstaPay:", "InstaPay Address:"),
     "pay_wallet": ("المحفظة الإلكترونية:", "Mobile Wallet:"),
     "pay_whatsapp_btn": ("إرسال إيصال الدفع ورقم الجهاز عبر واتساب", "Send Payment Receipt & Machine ID via WhatsApp"),
+    "pay_manual_unavailable": ("لا توجد وسيلة دفع يدوي منشورة لهذا التطبيق حاليًا. استخدم رابط الشراء الإلكتروني إن كان متاحًا.", "No manual payment method is currently published for this application. Use the online purchase option if available."),
     "store_dialog_title": ("المزيد من تطبيقاتنا — HMZ-Bytes", "More of Our Apps — HMZ-Bytes"),
     "store_refresh_btn": ("تحديث القائمة", "Refresh List"),
     "store_open_btn": ("فتح صفحة التطبيق", "Open Product Page"),

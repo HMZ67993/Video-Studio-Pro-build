@@ -156,7 +156,7 @@ def lines() -> List[str]:
         elif entry["origin"] == "not_loaded":
             body = f"{entry['module']}: not loaded in this process (optional Qt module; informational)"
         elif entry["origin"] == "unverified":
-            body = f"{entry['module']}: required loaded library could not be verified ({entry['note']})"
+            body = f"{entry['module']}: loaded library unverified ({entry['note']})"
         else:
             body = f"{entry['module']}: not determinable ({entry['note']})"
         out.append(f"[{_RUN_ID}] {body}")

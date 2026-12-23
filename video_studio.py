@@ -1028,7 +1028,12 @@ if HAS_QT:
                 self._payment_area.addWidget(btn_wa)
 
             if not legacy and not methods and not plans:
-                self._show_payment_error()
+                note = QLabel(tr("pay_manual_unavailable", lang) if payload.get("ok") is True else "")
+                if payload.get("ok") is True:
+                    note.setWordWrap(True)
+                    self._payment_area.addWidget(note)
+                else:
+                    self._show_payment_error()
 
         def _show_payment_error(self) -> None:
             self._clear_payment_area()
