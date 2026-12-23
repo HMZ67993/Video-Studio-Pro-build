@@ -150,3 +150,9 @@ def test_pro_only_features_are_not_required_free():
     assert "sticker_own_images" not in registry.REQUIRED_FREE_FEATURE_IDS
     assert "export_nvenc" in registry.ALL_IDS
     assert "sticker_own_images" in registry.ALL_IDS
+
+
+def test_pro_only_registry_features_are_never_required_free():
+    pro_only = ["export_4k","export_nvenc","ai_auto_cutout","ai_auto_reframe","ai_beat_detection","ai_motion_tracking","ai_noise_reduction","ai_scene_split","ai_silence_remover","ai_whisper_captions","audio_volume_curve","clip_speed_curve","audio_ducking","audio_equalizer","subtitle_styles","subtitles_bilingual","templates_library","social_export_presets","custom_fonts","text_shadow","text_outline","sticker_library","sticker_own_images"]
+    assert set(pro_only).issubset(registry.ALL_IDS)
+    assert not (set(pro_only) & set(registry.REQUIRED_FREE_FEATURE_IDS))
