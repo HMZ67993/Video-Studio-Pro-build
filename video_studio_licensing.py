@@ -262,7 +262,9 @@ def payment_options(include_manual: Optional[bool] = None) -> List[Any]:
     """Refresh from the server (blocking: worker thread only) and update the in-memory cache."""
     global _payment_cache
     options = list(lic.purchase_options(include_manual=include_manual))   # one request
-    if options:
+    # Replace the previous list only after a successful config read. An empty list can be a
+    # deliberate server decision (all purchase options unpublished), not a reason to keep stale ones.
+    if lic.payment_fetch_status().get("ok"):
         _payment_cache = options
     return options
 
