@@ -2225,9 +2225,9 @@ if HAS_QT:
             layout.addWidget(versions)
             # The files actually loaded, with their hashes: the check a buyer makes after swapping
             # in their own build, and the reason this window is worth opening.
-            provenance = QLabel("\n".join(qtinfo.lines()))
-            provenance.setWordWrap(True)
-            provenance.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            provenance = _make_notices_view("\n".join(qtinfo.lines()), self)
+            provenance.setMinimumHeight(92)
+            provenance.setMaximumHeight(156)
             provenance.setObjectName("QtProvenanceLabel")
             layout.addWidget(provenance)
             try:
