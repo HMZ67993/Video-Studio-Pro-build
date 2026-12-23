@@ -3823,7 +3823,7 @@ async function consumeFeature(env,req){
 }
 
 async function publicProductCatalog(env, req) {
-  if (!await rateLimit(env, req, "app_catalog", 30)) return fail("RATE_LIMITED");
+  if (!await rateLimit(env, req, "app_catalog", 15)) return fail("RATE_LIMITED");
   const rows = await env.DB.prepare(
     "SELECT product_code FROM products WHERE enabled=1 ORDER BY product_name COLLATE NOCASE, product_code"
   ).all();
@@ -3833,11 +3833,11 @@ async function publicProductCatalog(env, req) {
     if (!CODE_RE.test(code)) continue;
     const response = await publicAppConfig(env, req, code);
     if (response.status === 429) return fail("RATE_LIMITED", 429);
-    if (!response.ok) continue;
+    if (!response.ok) return fail("CATALOG_INCOMPLETE", 503);
     let config;
-    try { config = await response.json(); } catch { continue; }
+    try { config = await response.json(); } catch { return fail("CATALOG_INCOMPLETE", 503); }
     const app = config.application;
-    if (!config.ok || !app || app.enabled !== true || app.product_code !== code) continue;
+    if (!config.ok || !app || app.enabled !== true || app.product_code !== code) return fail("CATALOG_INCOMPLETE", 503);
     const gumroad = Array.isArray(config.payments?.gumroad_purchase_options)
       ? config.payments.gumroad_purchase_options : [];
     const purchase = gumroad.find((item) => item && typeof item.checkout_url === "string" &&
