@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import video_studio_entitlement_document as document
 import video_studio_entitlement_state as state
 import video_studio_entitlements as gates
+import video_studio_feature_registry as registry
 from hmz_licensing.license import canonical_json
 
 
@@ -142,3 +143,10 @@ def test_feature_decision_uses_signed_document_and_fails_closed(tmp_path, signin
     assert gates.feature_decision("export_4k", now=1_800_000_000) == (True, "ok")
     assert gates.feature_decision("ai_auto_cutout", now=1_800_000_000) == (False, "not_in_document")
     assert gates.accept_document(payload, public_key_b64=public, now=1_800_000_001).state is document.DocumentState.STALE_SEQUENCE
+
+
+def test_pro_only_features_are_not_required_free():
+    assert "export_nvenc" not in registry.REQUIRED_FREE_FEATURE_IDS
+    assert "sticker_own_images" not in registry.REQUIRED_FREE_FEATURE_IDS
+    assert "export_nvenc" in registry.ALL_IDS
+    assert "sticker_own_images" in registry.ALL_IDS
