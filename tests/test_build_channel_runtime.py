@@ -144,6 +144,6 @@ def test_workflow_rejects_preview_tags_and_never_publishes_runtime_on_manual_dis
     assert "git branch -r --contains $env:GITHUB_SHA" in workflow
     assert "origin/release/" in workflow
     publish_line = next(line.strip() for line in workflow.splitlines()
-                        if "if: startsWith(github.ref, 'refs/tags/v')" in line)
-    assert publish_line == "if: startsWith(github.ref, 'refs/tags/v') && env.BUILD_CHANNEL != 'preview'"
+                        if "if: false  # AI runtime publishing is disabled until explicitly approved." in line)
+    assert publish_line == "if: false  # AI runtime publishing is disabled until explicitly approved. && env.BUILD_CHANNEL != 'preview'"
     assert "workflow_dispatch" not in publish_line
