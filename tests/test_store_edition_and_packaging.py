@@ -693,9 +693,16 @@ class QtProvenanceTests(unittest.TestCase):
         qtinfo.sys.platform = "win32"
         qtinfo._loaded_on_windows = lambda name: (None, f"{name}.dll is not loaded in this process")
         try:
-            for line in qtinfo.lines():
+            lines = qtinfo.lines()
+            required_lines = [line for line in lines if "Qt6Core:" in line or "Qt6Widgets:" in line]
+            optional_lines = [line for line in lines if "Qt6Multimedia:" in line]
+            self.assertEqual(len(required_lines), 2)
+            for line in required_lines:
                 self.assertIn("loaded library unverified", line)
                 self.assertNotIn("sha256=", line, "a disk hash must never stand in for the loaded module")
+            self.assertEqual(len(optional_lines), 1)
+            self.assertIn("optional Qt module; informational", optional_lines[0])
+            self.assertNotIn("sha256=", optional_lines[0])
         finally:
             qtinfo.sys.platform = original_platform
             qtinfo._loaded_on_windows = original_lookup
