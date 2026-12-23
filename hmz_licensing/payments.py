@@ -11,6 +11,7 @@ verifies manual serials that were issued before: hiding how to buy is not reject
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import time
 from typing import Any, Dict, List, Optional
 
 from . import appconfig
@@ -21,11 +22,18 @@ from .license import _p, _t
 
 # Complete public payment section from the last successful app-config read.
 _payment_data_cache: Dict[str, Any] = {}
+_payment_fetch_ok = False
+_payment_fetched_at = 0.0
 
 
 def payment_data() -> Dict[str, Any]:
     """Return the last successful server payment section without a network request."""
     return dict(_payment_data_cache)
+
+
+def payment_fetch_status() -> Dict[str, Any]:
+    """Report whether the most recent payment-config request actually reached the server."""
+    return {"ok": bool(_payment_fetch_ok), "updated_at": float(_payment_fetched_at)}
 
 
 @dataclass(frozen=True)
@@ -79,11 +87,14 @@ def purchase_options(include_manual: Optional[bool] = None, timeout: float = 8.0
     is_store = dist is Distribution.STORE or dist == "store"
     if include_manual is None:
         include_manual = not is_store
+    global _payment_data_cache, _payment_fetch_ok, _payment_fetched_at
     try:
         config = appconfig.fetch(_t(), _p().origin, _p().product_code, timeout)
     except (appconfig.ConfigError, TransportError):
+        _payment_fetch_ok = False
         return []
-    global _payment_data_cache
+    _payment_fetch_ok = True
+    _payment_fetched_at = time.time()
     payments = config.raw.get("payments") if isinstance(config.raw, dict) else {}
     _payment_data_cache = dict(payments) if isinstance(payments, dict) else {}
 
