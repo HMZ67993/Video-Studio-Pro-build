@@ -24,12 +24,21 @@ Windows 10/11 (64-bit). للتطوير: Python 3.12 (3.10–3.12 موصى بها
 
 ## 3. تشغيل نسخة التطوير
 
-```bat
+ملف إعداد قناة الثقة `video_studio_build_info.py` يُولَّد محليًا ولا يُحفَظ في Git. التطبيق يرفض التشغيل إذا غاب الملف؛ لا يفترض Production تلقائيًا.
+
+لتشغيل نسخة Preview من هذا الفرع على Windows PowerShell:
+
+```powershell
+$origin = "https://hmz-license-server-preview.hmz-bytes.workers.dev"
+$key = (Invoke-RestMethod -Uri "$origin/api/v1/public-key" -TimeoutSec 20).public_key_b64
+python tools/stamp_release.py --from-git --channel preview --api-base $origin --license-key-b64 $key --entitlement-key-b64 $key
 python -m pip install -r requirements.txt
 python video_studio.py
 ```
 
-الاختبارات: `python -m pytest -q tests` (تعمل بـ `QT_QPA_PLATFORM=offscreen`).
+لا تستخدم أمر Production من فرع Preview. عند التطوير من فرع إصدار Production فقط، يُنشأ الإعداد المثبت صراحةً بالأمر `python tools/stamp_release.py --from-git --channel production`.
+
+الاختبارات: `python -m pytest -q tests` (تعمل بـ `QT_QPA_PLATFORM=offscreen`). بيئة الاختبار تضبط قناة اختبار صريحة ولا تعتمد على الإعداد الافتراضي للتطبيق.
 
 ## 4. هيكل الملفات
 
@@ -119,7 +128,7 @@ Pro يفتح: تصدير 4K وNVENC، وأدوات الذكاء الاصطناع
 build.bat
 ```
 
-ينفّذ: فحص Python والمترجم ← تثبيت المتطلبات الأساسية فقط ← pytest ← Nuitka `--onefile` ← توقيع اختياري ← SHA-256 ← **تشغيل EXE بـ `--selftest`**. يبقى EXE خفيفاً ولا يضمّن مكتبات AI. حزمة AI المنفصلة تُبنى في GitHub Actions وتُنشر في مستودع Hugging Face عام (`hmzbytes/hmz-video-studio-pro-ai-runtime`)، ثم ينزّلها التطبيق تلقائياً عند أول طلب لميزة Whisper أو عزل الشخص. الناتج المحلي: المجلد `dist\HMZVideoStudioPro\` (هو المنتج) ومعه `dist\HMZVideoStudioPro_Windows_x64.zip` و`dist\HMZVideoStudioPro_Windows_x64.sha256` و`dist\SHA256.txt`. البناء بملف واحد (`build.bat onefile`) يُخرج `dist\HMZVideoStudioPro.exe` ولا يُوزَّع. ضع `icon.ico` بجانب `build.bat` (اختياري). للبناء المحلي الذي تريد أن ينزّل AI تلقائياً، عرّف متغير البيئة `HMZ_AI_REPOSITORY=OWNER/REPOSITORY` قبل تشغيل `build.bat`؛ البناء من GitHub Actions يضبطه تلقائياً.
+ينفّذ: فحص Python والمترجم ← تثبيت المتطلبات الأساسية فقط ← pytest ← Nuitka `--onefile` ← توقيع اختياري ← SHA-256 ← **تشغيل EXE بـ `--selftest`**. يبقى EXE خفيفاً ولا يضمّن مكتبات AI. حزمة AI المنفصلة تُبنى في GitHub Actions وتُنشر في مستودع Hugging Face عام (`hmzbytes/hmz-video-studio-pro-ai-runtime`)، ثم ينزّلها التطبيق تلقائياً عند أول طلب لميزة Whisper أو عزل الشخص. الناتج المحلي: المجلد `dist\HMZVideoStudioPro\` (هو المنتج) ومعه `dist\HMZVideoStudioPro_Windows_x64.zip` و`dist\HMZVideoStudioPro_Windows_x64.sha256` و`dist\SHA256.txt`. البناء بملف واحد (`build.bat onefile preview` أو `build.bat onefile production`) يُخرج `dist\HMZVideoStudioPro.exe` ولا يُوزَّع. ضع `icon.ico` بجانب `build.bat` (اختياري). للبناء المحلي الذي تريد أن ينزّل AI تلقائياً، عرّف متغير البيئة `HMZ_AI_REPOSITORY=OWNER/REPOSITORY` قبل تشغيل `build.bat`؛ البناء من GitHub Actions يضبطه تلقائياً.
 
 > **محرك AI عند الطلب:** البناء الافتراضي ينتج EXE صغيراً. GitHub Actions ينشئ أيضاً `HMZ_AI_Runtime_Windows_Py312.zip` كحزمة مستقلة وينشرها مع SHA-256 في مستودع Hugging Face عام. عند ضغط المستخدم على تثبيت Whisper أو عزل الشخص، ينزّل التطبيق الحزمة ويتحقق من SHA-256 ويفكّها داخل `%APPDATA%\HMZVideoStudioPro\ai_runtime` ثم يحمّل النموذج المطلوب. لا يحتاج العميل Python أو pip. يجب أن يكون مستودع Hugging Face عاماً حتى يستطيع التطبيق تنزيل الحزمة دون تسجيل دخول؛ والرابط الذي يستخدمه التطبيق هو `https://huggingface.co/hmzbytes/hmz-video-studio-pro-ai-runtime/resolve/main/HMZ_AI_Runtime_Windows_Py312.zip`.
 
