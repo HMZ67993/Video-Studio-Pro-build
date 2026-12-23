@@ -69,7 +69,6 @@ FEATURES: Tuple[Feature, ...] = (
     Feature("stabilization", "Video stabilization", "تثبيت الفيديو", "video_effects"),
     Feature("sticker_library", "Sticker library", "مكتبة الملصقات", "stickers"),
     Feature("sticker_own_images", "Your own sticker images", "صورك كملصقات", "stickers"),
-    Feature( "Your own sticker images", "صورك كملصقات", "stickers"),
     Feature("subtitle_styles", "Subtitle styles", "أنماط الترجمة", "subtitles"),
     Feature("subtitles_arabic_layout", "Arabic subtitle layout", "تنسيق الترجمة العربية", "subtitles"),
     Feature("subtitles_bilingual", "Bilingual subtitles", "ترجمة ثنائية اللغة", "subtitles"),
