@@ -132,6 +132,7 @@ class LicenseManager:
         """
         feature_entitlements_state = app.refresh_feature_entitlements(timeout=timeout)
         options = app.payment_options()
+        payment_fetch = _lic.payment_fetch_status()
         payment_payload = _payment_display_payload()
         app.refresh_support_url()
         app.refresh_update_interval()
@@ -141,6 +142,8 @@ class LicenseManager:
             **payment_payload,
             "support_url": app.support_url(),
             "payment_ok": bool(options),
+            "payment_fetch_ok": bool(payment_fetch.get("ok")),
+            "payment_fetched_at": float(payment_fetch.get("updated_at") or 0.0),
             "update_checked": True,
             "update_manifest": check.manifest,
             "update_state": check.state.value,
@@ -159,8 +162,11 @@ class LicenseManager:
         # Even a Gumroad-only catalogue is a successful server response; keep the cached getter's
         # historical contract while allowing the manual dialog to explain that no transfer method
         # is currently published.
-        if not (payload["payment_info"] or payload["payment_methods"] or payload["manual_purchase_options"]
-                or app.cached_payment_options()):
+        # A successful server response may intentionally publish no manual option. That empty
+        # answer is still meaningful and must replace an older cached payment configuration.
+        if not (_lic.payment_fetch_status().get("ok")
+                or payload["payment_info"] or payload["payment_methods"]
+                or payload["manual_purchase_options"] or app.cached_payment_options()):
             return None
         return {"ok": True, **payload}
 
