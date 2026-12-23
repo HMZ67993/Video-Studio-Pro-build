@@ -1,4 +1,4 @@
-﻿@echo off
+@echo off
 setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul
 cd /d "%~dp0"
@@ -20,6 +20,11 @@ rem replaceable, which is what the LGPL asks for and what a single self-extracti
 rem Pass "onefile" as the first argument to build the old single-file EXE for local testing.
 set "BUILD_KIND=%~1"
 if "%BUILD_KIND%"=="" set "BUILD_KIND=standalone"
+set "BUILD_CHANNEL=%~2"
+if /i not "%BUILD_CHANNEL%"=="preview" if /i not "%BUILD_CHANNEL%"=="production" (
+    echo [ERROR] Choose an explicit trust channel: build.bat [standalone^|onefile] [preview^|production]
+    goto :failed
+)
 
 echo ============================================================
 echo  HMZ Video Studio Pro - LOCAL BUILD
@@ -168,6 +173,27 @@ if errorlevel 1 (
     goto :failed
 )
 echo Version: %APP_VER%  File version: %FILE_VER%
+rem Trust configuration is mandatory and explicit. Never infer Production from a missing file.
+if /i "%BUILD_CHANNEL%"=="preview" (
+    set "PREVIEW_API=https://hmz-license-server-preview.hmz-bytes.workers.dev"
+    for /f "delims=" %%k in ('powershell -NoProfile -Command "(Invoke-RestMethod -Uri '%PREVIEW_API%/api/v1/public-key' -TimeoutSec 20).public_key_b64"') do set "PREVIEW_KEY=%%k"
+    if not defined PREVIEW_KEY (
+        echo [ERROR] Could not obtain the Preview public key from the Preview Worker.
+        goto :failed
+    )
+    "%PY%" tools\stamp_release.py --from-git --channel preview --api-base "%PREVIEW_API%" --license-key-b64 "%PREVIEW_KEY%" --entitlement-key-b64 "%PREVIEW_KEY%"
+) else (
+    "%PY%" tools\stamp_release.py --from-git --channel production
+)
+if errorlevel 1 (
+    echo [ERROR] Could not stamp the requested trust channel.
+    goto :failed
+)
+"%PY%" -c "import video_studio_build_info as b,sys; expected='%BUILD_CHANNEL%'; assert b.RELEASE_CHANNEL == expected, (b.RELEASE_CHANNEL, expected); print('Trust channel verified:', b.RELEASE_CHANNEL, '| API:', b.API_BASE)"
+if errorlevel 1 (
+    echo [ERROR] Generated build trust configuration does not match the requested channel.
+    goto :failed
+)
 
 rem ------------------------------------------------------------
 rem 7) Unit tests before compilation.
