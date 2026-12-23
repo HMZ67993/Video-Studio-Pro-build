@@ -15,22 +15,26 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 # Unit tests run without a generated build-info module. Give the test process an explicit,
-# pinned Production profile at collection time (before unittest setUpClass hooks run). Individual
-# channel tests monkeypatch this function to exercise Preview and missing-metadata cases.
+# pinned Production profile at collection time (before unittest setUpClass hooks run). Read the
+# public-key constants dynamically so individual tests can replace them with throwaway test keys.
 from types import SimpleNamespace
 import video_studio_licensing as licensing
 
-_test_key = licensing.LICENSE_PUBLIC_KEY_B64
-_test_metadata = SimpleNamespace(
-    RELEASE_CHANNEL="production",
-    API_BASE=licensing.PRODUCTION_API_BASE,
-    LICENSE_PUBLIC_KEY_B64=_test_key,
-    ENTITLEMENT_PUBLIC_KEY_B64=_test_key,
-    UPDATE_PUBLIC_KEY_B64=licensing.UPDATE_PUBLIC_KEY_B64,
-    LICENSE_KEY_CHANNEL="production",
-    ENTITLEMENT_KEY_CHANNEL="production",
-)
-licensing._build_info = lambda: _test_metadata
+
+def _test_build_info():
+    key = licensing.LICENSE_PUBLIC_KEY_B64
+    return SimpleNamespace(
+        RELEASE_CHANNEL="production",
+        API_BASE=licensing.PRODUCTION_API_BASE,
+        LICENSE_PUBLIC_KEY_B64=key,
+        ENTITLEMENT_PUBLIC_KEY_B64=key,
+        UPDATE_PUBLIC_KEY_B64=licensing.UPDATE_PUBLIC_KEY_B64,
+        LICENSE_KEY_CHANNEL="production",
+        ENTITLEMENT_KEY_CHANNEL="production",
+    )
+
+
+licensing._build_info = _test_build_info
 
 
 @pytest.fixture(autouse=True)
