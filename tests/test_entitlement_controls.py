@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
@@ -70,7 +71,12 @@ class ControlTestBase(unittest.TestCase):
         return host
 
     def as_plan(self, plan):
-        return mock.patch.object(ent, "plan", lambda: plan)
+        # This class verifies the local UI fallback independently of the server SDK cache.
+        # The SDK path is covered by tests/test_vsp_sdk_integration.py.
+        stack = ExitStack()
+        stack.enter_context(mock.patch.object(ent, "plan", lambda: plan))
+        stack.enter_context(mock.patch("video_studio_licensing.feature_entitlement_allows", return_value=None))
+        return stack
 
     def add_text_clip(self, family="Tahoma"):
         track = next(t for t in self.controller.project.tracks if t.track_type == "text")
