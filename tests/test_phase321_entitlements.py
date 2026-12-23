@@ -26,7 +26,7 @@ def signed_payload(private_key, device_id="preview-device", sequence=1, expires_
         "issued_at": 1_700_000_000,
         "expires_at": expires_at,
         "sequence": sequence,
-        "features": features or {"export_4k": True, "ai_auto_cutout": False},
+        "features": features or {"export_video": True, "ai_auto_cutout": False},
     }
     signature = private_key.sign(
         document.ENTITLEMENT_PREFIX.encode() + b"\n" + canonical_json(body))
@@ -45,15 +45,15 @@ def signing():
 def test_signed_document_parses_and_verifies(signing):
     private, public = signing
     payload = signed_payload(private)
-    parsed, problem = document.parse(payload, {"export_4k", "ai_auto_cutout"})
+    parsed, problem = document.parse(payload, {"export_video", "ai_auto_cutout"})
     assert problem == ""
     assert parsed is not None
     assert document.verify(parsed, public)
     result = document.evaluate(payload, public_key_b64=public, product_code="VSP",
                                license_id="", device_id="preview-device",
-                               known_features={"export_4k", "ai_auto_cutout"}, now=1_800_000_000)
+                               known_features={"export_video", "ai_auto_cutout"}, now=1_800_000_000)
     assert result.usable
-    assert result.document.allows("export_4k")
+    assert result.document.allows("export_video")
     assert not result.document.allows("ai_auto_cutout")
 
 
@@ -72,10 +72,10 @@ def test_document_rejects_wrong_key_identity_expiry_and_sequence(signing):
 def test_document_rejects_unknown_feature_and_tampering(signing):
     private, public = signing
     unknown = signed_payload(private, features={"not_registered": True})
-    parsed, _ = document.parse(unknown, {"export_4k"})
+    parsed, _ = document.parse(unknown, {"export_video"})
     assert parsed is None
     payload = signed_payload(private)
-    payload["entitlements"]["features"]["export_4k"] = False
+    payload["entitlements"]["features"]["export_video"] = False
     result = document.evaluate(payload, public_key_b64=public, product_code="VSP",
                                license_id="", device_id="preview-device",
                                known_features={"export_4k", "ai_auto_cutout"}, now=1_800_000_000)
@@ -138,21 +138,50 @@ def test_feature_decision_uses_signed_document_and_fails_closed(tmp_path, signin
     monkeypatch.setattr(gates, "_identity", lambda: ("VSP", "", "preview-device"))
     monkeypatch.setattr(gates, "_public_key", lambda: public)
     monkeypatch.setattr(gates, "is_pro", lambda: False)
-    payload = signed_payload(private, features={"export_4k": True, "ai_auto_cutout": False})
+    payload = signed_payload(private, features={"export_video": True, "ai_auto_cutout": False})
     assert gates.accept_document(payload, public_key_b64=public, now=1_800_000_000).usable
-    assert gates.feature_decision("export_4k", now=1_800_000_000) == (True, "ok")
+    assert gates.feature_decision("export_video", now=1_800_000_000) == (True, "ok")
     assert gates.feature_decision("ai_auto_cutout", now=1_800_000_000) == (False, "not_in_document")
     assert gates.accept_document(payload, public_key_b64=public, now=1_800_000_001).state is document.DocumentState.STALE_SEQUENCE
 
 
 def test_pro_only_features_are_not_required_free():
-    assert "export_nvenc" not in registry.REQUIRED_FREE_FEATURE_IDS
-    assert "sticker_own_images" not in registry.REQUIRED_FREE_FEATURE_IDS
-    assert "export_nvenc" in registry.ALL_IDS
-    assert "sticker_own_images" in registry.ALL_IDS
+    assert not (registry.PRO_ONLY_FEATURE_IDS & registry.REQUIRED_FREE_FEATURE_IDS)
+    assert {"export_nvenc", "sticker_own_images"}.issubset(registry.PRO_ONLY_FEATURE_IDS)
+    assert registry.PRO_ONLY_FEATURE_IDS.issubset(registry.ALL_IDS)
 
 
 def test_pro_only_registry_features_are_never_required_free():
-    pro_only = ["export_4k","export_nvenc","ai_auto_cutout","ai_auto_reframe","ai_beat_detection","ai_motion_tracking","ai_noise_reduction","ai_scene_split","ai_silence_remover","ai_whisper_captions","audio_volume_curve","clip_speed_curve","audio_ducking","audio_equalizer","subtitle_styles","subtitles_bilingual","templates_library","social_export_presets","custom_fonts","text_shadow","text_outline","sticker_library","sticker_own_images"]
-    assert set(pro_only).issubset(registry.ALL_IDS)
-    assert not (set(pro_only) & set(registry.REQUIRED_FREE_FEATURE_IDS))
+    assert registry.PRO_ONLY_FEATURE_IDS.issubset(registry.ALL_IDS)
+    assert not (registry.PRO_ONLY_FEATURE_IDS & registry.REQUIRED_FREE_FEATURE_IDS)
+
+
+def test_free_signed_document_cannot_grant_pro_only_features_or_reuse_old_cached_grants(
+    tmp_path, signing, monkeypatch
+):
+    private, public = signing
+    monkeypatch.setattr(gates, "_app_dir", lambda: tmp_path)
+    monkeypatch.setattr(gates, "_identity", lambda: ("VSP", "", "preview-device"))
+    monkeypatch.setattr(gates, "_public_key", lambda: public)
+    monkeypatch.setattr(gates, "is_pro", lambda: False)
+    features = {feature_id: False for feature_id in registry.ALL_IDS}
+    features["export_video"] = True
+    features["export_nvenc"] = True
+    features["sticker_own_images"] = True
+    payload = signed_payload(private, features=features)
+
+    rejected = gates.accept_document(payload, public_key_b64=public, now=1_800_000_000)
+    assert rejected.state is document.DocumentState.MISMATCH
+    assert "Pro-only" in rejected.detail
+
+    # Simulate a validly signed but policy-unsafe document cached by an older app build.
+    cached = dict(payload["entitlements"], signature=payload["signature"])
+    assert state.save(tmp_path, {
+        "mode": state.TRANSITIONAL, "mode_version": 0, "accepted": {},
+        "overrides": {}, "override_documents": {}, "sequence_by_binding": {},
+        "digest_by_binding": {}, "document": cached,
+    })
+    assert gates.document_state(now=1_800_000_000) == document.DocumentState.MISMATCH.value
+    assert gates.feature_decision("export_nvenc", now=1_800_000_000) == (
+        False, "entitlement_document_mismatch"
+    )

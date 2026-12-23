@@ -95,6 +95,18 @@ REQUIRED_FREE_FEATURE_IDS: FrozenSet[str] = frozenset(["app_language","appearanc
 FEATURE_IDS: FrozenSet[str] = frozenset(f.feature_id for f in FEATURES if f.category != 'operational')
 OPERATIONAL_IDS: FrozenSet[str] = frozenset(f.feature_id for f in OPERATIONAL_CAPABILITIES)
 ALL_IDS: FrozenSet[str] = frozenset(f.feature_id for f in FEATURES)
+PRO_ONLY_FEATURE_IDS: FrozenSet[str] = frozenset({
+    "export_4k", "export_nvenc",
+    "ai_auto_cutout", "ai_auto_reframe", "ai_beat_detection", "ai_motion_tracking",
+    "ai_noise_reduction", "ai_scene_split", "ai_silence_remover", "ai_whisper_captions",
+    "audio_volume_curve", "clip_speed_curve", "audio_ducking", "audio_equalizer",
+    "subtitle_styles", "subtitles_bilingual", "templates_library", "social_export_presets",
+    "custom_fonts", "text_shadow", "text_outline", "sticker_library", "sticker_own_images",
+})
+if not PRO_ONLY_FEATURE_IDS.issubset(ALL_IDS):
+    raise RuntimeError("Pro-only feature registry contains an unknown feature id")
+if REQUIRED_FREE_FEATURE_IDS & PRO_ONLY_FEATURE_IDS:
+    raise RuntimeError("A Pro-only feature is marked as required Free")
 BY_ID: Dict[str, Feature] = {f.feature_id: f for f in FEATURES}
 
 def known(feature_id: str) -> bool:

@@ -62,7 +62,7 @@ def main() -> int:
                           if doc.features.get(feature) is not True)
     if disabled_ops:
         raise SystemExit("Preview Worker disabled operational capabilities: " + ", ".join(disabled_ops))
-    pro_only = ["export_4k","export_nvenc","ai_auto_cutout","ai_auto_reframe","ai_beat_detection","ai_motion_tracking","ai_noise_reduction","ai_scene_split","ai_silence_remover","ai_whisper_captions","audio_volume_curve","clip_speed_curve","audio_ducking","audio_equalizer","subtitle_styles","subtitles_bilingual","templates_library","social_export_presets","custom_fonts","text_shadow","text_outline","sticker_library","sticker_own_images"]
+    pro_only = sorted(registry.PRO_ONLY_FEATURE_IDS)
     enabled_pro = sorted(feature for feature in pro_only if doc.features.get(feature) is not False)
     if enabled_pro:
         raise SystemExit("Preview Worker enabled Pro-only Free features: " + ", ".join(enabled_pro))

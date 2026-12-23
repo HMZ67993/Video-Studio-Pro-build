@@ -179,6 +179,16 @@ def set_override(feature_id: str, allowed: Optional[bool]) -> None:
     entitlement_state.save(directory, state)
 
 
+def _free_document_has_pro_grants(doc) -> bool:
+    if doc is None:
+        return False
+    plan_code = str(doc.body.get("plan_code") or "")
+    # A legacy document without plan_code is Free when it has no active licence id.
+    if plan_code != FREE and doc.license_id:
+        return False
+    return any(doc.features.get(feature_id) is True for feature_id in registry.PRO_ONLY_FEATURE_IDS)
+
+
 def accept_document(payload, *, public_key_b64: str, now: int = 0):
     product, licence, device = _identity()
     state = _state()
@@ -209,6 +219,9 @@ def accept_document(payload, *, public_key_b64: str, now: int = 0):
         if not plan_code and (not licence or not is_pro()):
             return entitlement_document.Evaluation(entitlement_document.DocumentState.MISMATCH,
                                                    doc, "legacy document needs a valid Pro licence")
+        if _free_document_has_pro_grants(doc):
+            return entitlement_document.Evaluation(entitlement_document.DocumentState.MISMATCH,
+                                                   doc, "Free entitlement grants Pro-only features")
         directory = _app_dir()
         if directory is None:
             return entitlement_document.Evaluation(entitlement_document.DocumentState.MISMATCH,
@@ -244,6 +257,8 @@ def document_state(now: int = 0) -> str:
     result = entitlement_document.evaluate(
         payload, public_key_b64=_public_key(), product_code=product, license_id=licence,
         device_id=device, known_features=registry.ALL_IDS, now=clock_floor(now or int(time.time())))
+    if result.usable and _free_document_has_pro_grants(result.document):
+        return entitlement_document.DocumentState.MISMATCH.value
     return result.state.value
 
 
