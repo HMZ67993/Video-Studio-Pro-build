@@ -26,7 +26,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPlainTextEdit, QPushButton  # noqa: E402
 
 import video_studio as vs  # noqa: E402
 import video_studio_channel as channel  # noqa: E402
@@ -173,6 +173,10 @@ class NoticesTests(unittest.TestCase):
             dialog = vs.AboutDialog(controller)
             buttons = {b.objectName(): b for b in dialog.findChildren(QPushButton)}
             self.assertIn("NoticesButton", buttons)
+            provenance = dialog.findChild(QPlainTextEdit, "QtProvenanceLabel")
+            self.assertIsNotNone(provenance, "About diagnostics must use a wrapping text view, not a QLabel")
+            self.assertTrue(provenance.isReadOnly())
+            self.assertEqual(provenance.lineWrapMode(), QPlainTextEdit.LineWrapMode.WidgetWidth)
             # The text the button opens is the embedded one, so it works with no LICENSES folder.
             self.assertIn("GNU LESSER GENERAL PUBLIC LICENSE", notices.full_text())
             dialog.close()
