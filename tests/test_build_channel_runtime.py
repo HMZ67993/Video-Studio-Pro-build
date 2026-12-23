@@ -133,3 +133,17 @@ def test_local_build_script_requires_an_explicit_trust_channel():
     assert "tools\\stamp_release.py --from-git --channel production" in script
     gitignore = (Path(__file__).resolve().parents[1] / ".gitignore").read_text(encoding="utf-8")
     assert "video_studio_build_info.py" in gitignore
+
+
+def test_workflow_rejects_preview_tags_and_never_publishes_runtime_on_manual_dispatch():
+    from pathlib import Path
+
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
+    assert "fetch-depth: 0" in workflow
+    assert "Validate Production release tag ancestry" in workflow
+    assert "git branch -r --contains $env:GITHUB_SHA" in workflow
+    assert "origin/release/" in workflow
+    publish_line = next(line.strip() for line in workflow.splitlines()
+                        if "if: startsWith(github.ref, 'refs/tags/v')" in line)
+    assert publish_line == "if: startsWith(github.ref, 'refs/tags/v') && env.BUILD_CHANNEL != 'preview'"
+    assert "workflow_dispatch" not in publish_line
