@@ -45,6 +45,14 @@ CACHE_TTL_SECONDS = 3600
 MAX_CATALOG_BYTES = 5 * 1024 * 1024
 FALLBACK_PRODUCTS: List[Dict[str, str]] = []  # No client-authored product fallback.
 
+# Last outcome for the UI: a real server response is distinct from a disk-cache fallback.
+_LAST_CATALOG_STATUS: Dict[str, Any] = {"source": "unknown", "updated_at": 0.0, "error": ""}
+
+
+def get_catalog_status() -> Dict[str, Any]:
+    """Describe the most recent catalog load without exposing or changing catalog data."""
+    return dict(_LAST_CATALOG_STATUS)
+
 
 def _get_cache_path(custom_dir: Optional[Path] = None) -> Path:
     if custom_dir is not None:
@@ -125,11 +133,12 @@ def _product_from_config(config: Dict[str, Any]) -> Optional[Dict[str, str]]:
 
 
 def load_cached_products_catalog(custom_cache_dir: Optional[Path] = None) -> Tuple[List[Dict[str, str]], bool]:
-    """Return last-known entries fetched from HMZ's server; never synthesize products."""
+    """Return the last complete server snapshot; an empty list can be a valid server answer."""
     try:
         cached = json.loads(_get_cache_path(custom_cache_dir).read_text(encoding="utf-8"))
         items = cached.get("products", [])
-        if isinstance(items, list) and items and all(isinstance(x, dict) for x in items):
+        if (cached.get("source") == "hmz-license-server"
+                and isinstance(items, list) and all(isinstance(x, dict) for x in items)):
             return items, False
     except Exception:
         pass
@@ -162,15 +171,24 @@ def load_products_catalog(
     callers, but are intentionally ignored: remote data may come only from the
     configured HMZ License Server.
     """
+    global _LAST_CATALOG_STATUS
     cache_file = _get_cache_path(custom_cache_dir)
     cached, _ = load_cached_products_catalog(custom_cache_dir)
-    if not force_refresh and cached:
-        try:
-            saved = json.loads(cache_file.read_text(encoding="utf-8"))
-            if saved.get("source") == "hmz-license-server" and (time.time() - float(saved.get("timestamp", 0))) < CACHE_TTL_SECONDS:
-                return cached, False
-        except Exception:
-            pass
+    saved: Dict[str, Any] = {}
+    cache_exists = False
+    try:
+        value = json.loads(cache_file.read_text(encoding="utf-8"))
+        if (isinstance(value, dict) and value.get("source") == "hmz-license-server"
+                and isinstance(value.get("products"), list)
+                and all(isinstance(x, dict) for x in value.get("products", []))):
+            saved = value
+            cache_exists = True
+    except Exception:
+        pass
+    cached_at = float(saved.get("timestamp", 0) or 0) if cache_exists else 0.0
+    if not force_refresh and cache_exists and (time.time() - cached_at) < CACHE_TTL_SECONDS:
+        _LAST_CATALOG_STATUS = {"source": "cache", "updated_at": cached_at, "error": ""}
+        return cached, False
 
     products: List[Dict[str, str]] = []
     had_transport_failure = False
@@ -187,12 +205,24 @@ def load_products_catalog(
             if code not in ("UNKNOWN_PRODUCT", "NOT_FOUND"):
                 had_transport_failure = True
 
-    if products and not had_transport_failure:
+    if not had_transport_failure:
         _write_cache(cache_file, products)
+        _LAST_CATALOG_STATUS = {"source": "server", "updated_at": time.time(), "error": ""}
         return products, True
-    if products and not cached:
-        _write_cache(cache_file, products)
-        return products, True
-    if cached:
+
+    # Never replace a complete snapshot with a partial response. Tell the UI whether it
+    # is showing the previous disk copy, a partial first response, or no data at all.
+    if cache_exists:
+        _LAST_CATALOG_STATUS = {
+            "source": "cache", "updated_at": cached_at, "error": "server_incomplete",
+        }
         return cached, False
-    return products, bool(products)
+    if products:
+        _LAST_CATALOG_STATUS = {
+            "source": "partial", "updated_at": 0.0, "error": "server_incomplete",
+        }
+        return products, False
+    _LAST_CATALOG_STATUS = {
+        "source": "unavailable", "updated_at": 0.0, "error": "server_unavailable",
+    }
+    return [], False
