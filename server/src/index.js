@@ -3822,6 +3822,51 @@ async function consumeFeature(env,req){
   return J({ok:true,allowed:true,feature_id:featureId,used:bucket.used_count,limit:access.limit_count,period:access.period,reset_window:windowKey});
 }
 
+async function publicProductCatalog(env, req) {
+  if (!await rateLimit(env, req, "app_catalog", 30)) return fail("RATE_LIMITED");
+  const rows = await env.DB.prepare(
+    "SELECT product_code FROM products WHERE enabled=1 ORDER BY product_name COLLATE NOCASE, product_code"
+  ).all();
+  const products = [];
+  for (const row of rows.results || []) {
+    const code = String(row.product_code || "");
+    if (!CODE_RE.test(code)) continue;
+    const response = await publicAppConfig(env, req, code);
+    if (response.status === 429) return fail("RATE_LIMITED", 429);
+    if (!response.ok) continue;
+    let config;
+    try { config = await response.json(); } catch { continue; }
+    const app = config.application;
+    if (!config.ok || !app || app.enabled !== true || app.product_code !== code) continue;
+    const gumroad = Array.isArray(config.payments?.gumroad_purchase_options)
+      ? config.payments.gumroad_purchase_options : [];
+    const purchase = gumroad.find((item) => item && typeof item.checkout_url === "string" &&
+      item.checkout_url.startsWith("https://"));
+    products.push({
+      product_code: code,
+      name: String(app.name || ""),
+      description: String(app.description || ""),
+      homepage_url: typeof app.homepage_url === "string" ? app.homepage_url : null,
+      purchase_url: purchase?.checkout_url || app.homepage_url || null,
+      price_amount: purchase?.price_amount ?? null,
+      currency: purchase?.currency ?? null,
+      current_version: config.updates?.current_version || null
+    });
+  }
+  const payload = { ok: true, api_version: "v1", schema_version: 1, products };
+  const body = JSON.stringify(payload);
+  const etag = '"' + await sha256hex(body) + '"';
+  const headers = {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "public, max-age=300, stale-while-revalidate=900",
+    "etag": etag,
+    "vary": "Accept-Encoding",
+    ...SECURITY_HEADERS
+  };
+  if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+  return new Response(body, { status: 200, headers });
+}
+__name(publicProductCatalog, "publicProductCatalog");
 async function route(req, env) {
   const url = new URL(req.url), p = url.pathname, m = req.method;
   if (p === "/health" && m === "GET") {
@@ -3834,6 +3879,7 @@ async function route(req, env) {
   }
   if (p === "/") return J({ ok: true, service: "HMZ License Server", api_version: "v1" });
   if (p === "/api/v1/public-key" && m === "GET") return J({ ok: true, algorithm: "Ed25519", public_key_b64: await publicKeyB64(env) });
+  if (p === "/api/v1/catalog" && m === "GET") return publicProductCatalog(env, req);
   if(p==="/api/v1/features/entitlements"&&m==="POST")return signedFeatureEntitlements(env,req);
   if(p==="/api/v1/features/consume"&&m==="POST")return consumeFeature(env,req);
   let x;
@@ -3877,6 +3923,7 @@ function routeLabel(pathname) {
   if (p.startsWith("/api/v1/features/")) return "features";
   if (p.startsWith("/api/v1/updates/") || p.startsWith("/api/v2/updates/")) return "updates";
   if (p.startsWith("/api/v2/releases/")) return "release_download";
+  if (p === "/api/v1/catalog") return "app_catalog";
   if (p.startsWith("/api/v1/apps/") && p.endsWith("/config.json")) return "app_config";
   if (p.startsWith("/api/v1/payment-info/") || p.startsWith("/api/v1/purchase-catalog/")) return "payment_config";
   if (p === "/api/v1/payment-requests" || p.startsWith("/api/v1/payment-requests/")) return "payment_request";
@@ -3889,7 +3936,7 @@ var worker_default = {
     if (env.FEATURE_TEST_MODE === "true") {
       const testPath = new URL(req.url).pathname;
       const testMethod = String(req.method).toUpperCase();
-      let allowed = ["/", "/health", "/admin", "/admin/", "/api/v1/public-key", "/api/v1/features/entitlements", "/api/v1/features/consume"].includes(testPath);
+      let allowed = ["/", "/health", "/admin", "/admin/", "/api/v1/public-key", "/api/v1/catalog", "/api/v1/features/entitlements", "/api/v1/features/consume"].includes(testPath);
       if (testPath.startsWith("/api/v1/admin/")) {
         const adminPath = testPath.slice("/api/v1/admin".length);
         const getPaths = ["/me", "/stats", "/apps", "/features", "/features/usage"];
