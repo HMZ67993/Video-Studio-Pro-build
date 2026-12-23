@@ -90,6 +90,7 @@ try:
         QPen,
         QPixmap,
         QShortcut,
+        QTextOption,
     )
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
     from PySide6.QtWidgets import (
@@ -137,6 +138,17 @@ MEDIA_EXTS = (
     ".gif", ".srt", ".hvsp",
 )
 STICKER_MIME = "application/x-hmz-sticker"
+
+
+def _make_notices_view(body: str, parent: Optional[QWidget] = None) -> QPlainTextEdit:
+    """Read-only notices view that wraps long URLs and never needs horizontal scrolling."""
+    view = QPlainTextEdit(parent)
+    view.setReadOnly(True)
+    view.setPlainText(body)
+    view.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+    view.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    return view
 
 
 from video_studio_channel import STORE, install_channel, updates_managed_externally
@@ -1296,6 +1308,8 @@ if HAS_QT:
                 self._render_products(list(products))
             if error:
                 self.lbl_note.setText(tr("store_offline_note", self.controller.lang))
+            elif not self.products:
+                self.lbl_note.setText(tr("store_empty_note", self.controller.lang))
             else:
                 self.lbl_note.setText("" if is_live else tr("store_offline_note", self.controller.lang))
 
@@ -1636,7 +1650,7 @@ if HAS_QT:
             layout = QVBoxLayout(self)
             self.lst = QListWidget()
             self.lst.setObjectName("AudioTemplateList")
-            for item in audio_templates():
+            for item in audio_templates:
                 self.lst.addItem(item.name_ar if lang == "ar" else item.name_en)
             self.lst.currentRowChanged.connect(self._on_select)
             layout.addWidget(self.lst, 1)
@@ -1661,7 +1675,7 @@ if HAS_QT:
 
         def _selected(self):
             row = self.lst.currentRow()
-            items = audio_templates()
+            items = audio_templates
             return items[row] if 0 <= row < len(items) else None
 
         def _on_select(self, _row: int) -> None:
@@ -2076,7 +2090,7 @@ if HAS_QT:
             self.controller = controller
             lang = controller.lang
             self.setWindowTitle(tr("about_dialog_title", lang))
-            self.resize(460, 280)
+            self.resize(640, 520)
             layout = QVBoxLayout(self)
             layout.addWidget(QLabel(f"<h2>HMZ Video Studio Pro v{APP_VERSION}</h2>"))
             status_txt = (
@@ -2172,10 +2186,7 @@ if HAS_QT:
             dlg.setWindowTitle(tr("about_notices_btn", self.controller.lang))
             dlg.resize(760, 560)
             lay = QVBoxLayout(dlg)
-            view = QPlainTextEdit()
-            view.setReadOnly(True)
-            view.setPlainText(body)
-            view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            view = _make_notices_view(body, dlg)
             lay.addWidget(view, 1)
             close_btn = QPushButton(tr("btn_close", self.controller.lang))
             close_btn.clicked.connect(dlg.accept)
@@ -4123,6 +4134,15 @@ def run_selftest(out_path: Optional[str]) -> int:
             apply_theme_to_app(app, "dark", "cyan")
             win = VideoStudioMainWindow(controller)
             win.refresh_all()
+            audio_dialog = AudioTemplatesDialog(controller)
+            if audio_dialog.lst.count() != len(audio_templates) or audio_dialog._selected() is None:
+                raise RuntimeError("Audio template dialog failed to load its template list")
+            audio_dialog.close()
+            notice_view = _make_notices_view("Notice " + ("very-long-unbroken-url-" * 40))
+            if (notice_view.lineWrapMode() != QPlainTextEdit.LineWrapMode.WidgetWidth
+                    or notice_view.horizontalScrollBarPolicy() != Qt.ScrollBarPolicy.ScrollBarAlwaysOff):
+                raise RuntimeError("Third-party notices horizontal wrapping is disabled")
+            notice_view.close()
             win.close()
 
     for name, fn in (("modules", t_modules), ("ai-dependencies", t_ai_dependencies), ("render", t_render), ("text", t_text), ("i18n", t_i18n), ("stickers", t_stickers), ("dsp", t_dsp), ("multimedia", t_multimedia), ("ffmpeg", t_ffmpeg), ("guide", t_guide),

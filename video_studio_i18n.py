@@ -317,6 +317,7 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "store_refresh_btn": ("تحديث القائمة", "Refresh List"),
     "store_open_btn": ("فتح صفحة التطبيق", "Open Product Page"),
     "store_offline_note": ("يتم عرض النسخة المحفوظة محلياً", "Showing locally cached catalog"),
+    "store_empty_note": ("لا توجد تطبيقات أخرى منشورة على بيئة السيرفر الحالية.", "No other applications are published on the current server environment."),
     "about_dialog_title": ("عن البرنامج — HMZ Video Studio Pro", "About — HMZ Video Studio Pro"),
     "about_version": ("الإصدار:", "Version:"),
     "about_support_btn": ("التواصل مع الدعم الفني", "Contact Technical Support"),

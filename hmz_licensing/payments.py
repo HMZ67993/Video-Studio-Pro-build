@@ -11,12 +11,21 @@ verifies manual serials that were issued before: hiding how to buy is not reject
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from . import appconfig
 from .distribution import Distribution, detect
 from .http import TransportError
 from .license import _p, _t
+
+
+# Complete public payment section from the last successful app-config read.
+_payment_data_cache: Dict[str, Any] = {}
+
+
+def payment_data() -> Dict[str, Any]:
+    """Return the last successful server payment section without a network request."""
+    return dict(_payment_data_cache)
 
 
 @dataclass(frozen=True)
@@ -74,6 +83,10 @@ def purchase_options(include_manual: Optional[bool] = None, timeout: float = 8.0
         config = appconfig.fetch(_t(), _p().origin, _p().product_code, timeout)
     except (appconfig.ConfigError, TransportError):
         return []
+    global _payment_data_cache
+    payments = config.raw.get("payments") if isinstance(config.raw, dict) else {}
+    _payment_data_cache = dict(payments) if isinstance(payments, dict) else {}
+
     options: List[PurchaseOption] = []
     for raw in config.gumroad_options:
         url = raw.get("checkout_url")

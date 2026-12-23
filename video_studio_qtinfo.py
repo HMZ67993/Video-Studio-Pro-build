@@ -111,7 +111,12 @@ def module_report(name: str) -> Dict[str, str]:
     origin = "none"
     if sys.platform.startswith("win"):
         path, note = _loaded_on_windows(name)
-        origin = "loaded" if path is not None else "unverified"
+        if path is not None:
+            origin = "loaded"
+        elif name not in REQUIRED and "is not loaded in this process" in note:
+            origin = "not_loaded"
+        else:
+            origin = "unverified"
     else:
         path, note = _found_in_package(name)
         origin = "disk" if path is not None else "none"
@@ -148,8 +153,10 @@ def lines() -> List[str]:
                         f"(package on disk, not a loaded module: not evidence of what the process loaded)")
         elif entry["path"]:
             body = f"{entry['module']}: {entry['path']} (hash unavailable: {entry['note']})"
+        elif entry["origin"] == "not_loaded":
+            body = f"{entry['module']}: not loaded in this process (optional Qt module; informational)"
         elif entry["origin"] == "unverified":
-            body = f"{entry['module']}: loaded library unverified ({entry['note']})"
+            body = f"{entry['module']}: required loaded library could not be verified ({entry['note']})"
         else:
             body = f"{entry['module']}: not determinable ({entry['note']})"
         out.append(f"[{_RUN_ID}] {body}")

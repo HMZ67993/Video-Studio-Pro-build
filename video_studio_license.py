@@ -53,6 +53,30 @@ def status_for(snapshot: LicenseSnapshot) -> str:
     return _STATE_STATUS.get(snapshot.state, "invalid")
 
 
+def _payment_display_payload() -> Dict[str, Any]:
+    """Adapt the server payment document to the structure consumed by the Qt dialog.
+
+    The Store edition hides direct/manual payment information. Other editions show it only when
+    the server actually published a manual purchase option for this build.
+    """
+    raw = _lic.payment_data()
+    manual_visible = any(
+        getattr(option, "kind", "") == "manual"
+        for option in app.cached_payment_options()
+    )
+    if not manual_visible or not isinstance(raw, dict):
+        return {"payment_info": {}, "payment_methods": [], "manual_purchase_options": []}
+
+    legacy = raw.get("legacy")
+    methods = raw.get("methods")
+    plans = raw.get("manual_purchase_options")
+    return {
+        "payment_info": legacy if isinstance(legacy, dict) else {},
+        "payment_methods": methods if isinstance(methods, list) else [],
+        "manual_purchase_options": plans if isinstance(plans, list) else [],
+    }
+
+
 class LicenseManager:
     """The object the UI holds. Same method names the app already calls, new implementation."""
 
@@ -108,12 +132,13 @@ class LicenseManager:
         """
         feature_entitlements_state = app.refresh_feature_entitlements(timeout=timeout)
         options = app.payment_options()
+        payment_payload = _payment_display_payload()
         app.refresh_support_url()
         app.refresh_update_interval()
         check = app.check_updates()
         return {
             "purchase_catalog": {"ok": True, "options": app.cached_payment_options()},
-            "payment_info": {"ok": True, "options": app.cached_payment_options()},
+            **payment_payload,
             "support_url": app.support_url(),
             "payment_ok": bool(options),
             "update_checked": True,
@@ -129,9 +154,11 @@ class LicenseManager:
         return None
 
     def get_cached_payment_info(self) -> Optional[Dict[str, Any]]:
-        """The last server answer. Never makes a request: safe on the UI thread."""
-        options = app.cached_payment_options()
-        return {"ok": True, "options": options} if options else None
+        """The last server answer in the Qt dialog's expected shape; never makes a request."""
+        payload = _payment_display_payload()
+        if not (payload["payment_info"] or payload["payment_methods"] or payload["manual_purchase_options"]):
+            return None
+        return {"ok": True, **payload}
 
     def get_gumroad_checkout_url(self) -> str:
         """From the last server answer, so a button's enabled state never blocks the UI thread."""
