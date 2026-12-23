@@ -50,7 +50,7 @@ from .license import (
     start_background_refresh,
     status,
 )
-from .payments import PaymentMethod, PurchaseOption, payment_data, purchase_options, support_url
+from .payments import PaymentMethod, PurchaseOption, payment_data, payment_fetch_status, purchase_options, support_url
 from .pinned import PinnedError, PinnedSession
 from .profile import CAPPED, LOCKED, UNLIMITED, AppProfile, Entitlement
 from .updates import (UpdateCheck, UpdateInstallUnsupported, UpdateState,
@@ -69,7 +69,7 @@ __all__ = [
     "detect_distribution", "Distribution", "is_store", "store_update_page",
     "check_updates", "check_interval_hours", "download_update", "install_update", "update_percent",
     "UpdateState", "UpdateCheck", "UpdateInstallUnsupported",
-    "purchase_options", "payment_data", "PurchaseOption", "PaymentMethod",
+    "purchase_options", "payment_data", "payment_fetch_status", "PurchaseOption", "PaymentMethod",
     "AppConfig", "ConfigError", "Transport", "HttpsTransport", "Response", "TransportError",
     "PinnedSession", "PinnedError",
 ]
