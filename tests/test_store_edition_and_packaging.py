@@ -886,6 +886,12 @@ class PaymentCacheUiTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication(sys.argv)
 
     def test_manual_payment_dialog_saves_server_data_and_labels_offline_cache(self):
+        from hmz_licensing import payments as payment_state
+
+        # Keep this UI test independent of the order in which other payment tests run.
+        payment_state._payment_data_cache = {}
+        payment_state._payment_fetch_ok = False
+        payment_state._payment_fetched_at = 0.0
         tmp = tempfile.TemporaryDirectory()
         try:
             controller = vs.StudioAppController(custom_data_dir=Path(tmp.name))
