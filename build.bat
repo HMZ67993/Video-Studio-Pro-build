@@ -25,6 +25,15 @@ if /i not "%BUILD_CHANNEL%"=="preview" if /i not "%BUILD_CHANNEL%"=="production"
     echo [ERROR] Choose an explicit trust channel: build.bat [standalone^|onefile] [preview^|production]
     goto :failed
 )
+for /f "delims=" %%b in ('git branch --show-current 2^>nul') do set "GIT_BRANCH=%%b"
+if /i "%BUILD_CHANNEL%"=="preview" if /i not "%GIT_BRANCH:~0,8%"=="preview/" (
+    echo [ERROR] Preview builds are allowed only from a preview/* Git branch. Current branch: %GIT_BRANCH%
+    goto :failed
+)
+if /i "%BUILD_CHANNEL%"=="production" if /i "%GIT_BRANCH:~0,8%"=="preview/" (
+    echo [ERROR] A preview/* branch cannot build against Production. Choose the Preview channel.
+    goto :failed
+)
 
 echo ============================================================
 echo  HMZ Video Studio Pro - LOCAL BUILD
