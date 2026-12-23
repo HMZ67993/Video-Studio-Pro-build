@@ -61,7 +61,7 @@ def test_document_rejects_wrong_key_identity_expiry_and_sequence(signing):
     private, public = signing
     payload = signed_payload(private)
     args = dict(product_code="VSP", license_id="", device_id="preview-device",
-                known_features={"export_4k", "ai_auto_cutout"}, now=1_800_000_000)
+                known_features={"export_video", "ai_auto_cutout"}, now=1_800_000_000)
     assert document.evaluate(payload, public_key_b64="", **args).state is document.DocumentState.BAD_SIGNATURE
     assert document.evaluate(payload, public_key_b64=public, **{**args, "product_code": "OTHER"}).state is document.DocumentState.MISMATCH
     assert document.evaluate(payload, public_key_b64=public, **{**args, "last_sequence": 1}).state is document.DocumentState.STALE_SEQUENCE
@@ -78,7 +78,7 @@ def test_document_rejects_unknown_feature_and_tampering(signing):
     payload["entitlements"]["features"]["export_video"] = False
     result = document.evaluate(payload, public_key_b64=public, product_code="VSP",
                                license_id="", device_id="preview-device",
-                               known_features={"export_4k", "ai_auto_cutout"}, now=1_800_000_000)
+                               known_features={"export_video", "ai_auto_cutout"}, now=1_800_000_000)
     assert result.state is document.DocumentState.BAD_SIGNATURE
 
 
@@ -86,13 +86,13 @@ def test_document_rejects_unknown_plan_and_non_hex_device_fingerprint(signing):
     private, _public = signing
     bad_plan = signed_payload(private)
     bad_plan["entitlements"]["plan_code"] = "trial"
-    parsed, problem = document.parse(bad_plan, {"export_4k", "ai_auto_cutout"})
+    parsed, problem = document.parse(bad_plan, {"export_video", "ai_auto_cutout"})
     assert parsed is None
     assert "plan_code" in problem
 
     bad_fingerprint = signed_payload(private)
     bad_fingerprint["entitlements"]["device_fingerprint"] = "z" * 64
-    parsed, problem = document.parse(bad_fingerprint, {"export_4k", "ai_auto_cutout"})
+    parsed, problem = document.parse(bad_fingerprint, {"export_video", "ai_auto_cutout"})
     assert parsed is None
     assert "device_fingerprint" in problem
 
