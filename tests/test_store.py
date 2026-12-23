@@ -75,6 +75,7 @@ def test_catalog_is_built_only_from_hmz_server_product_configs():
             items, live = load_products_catalog(force_refresh=True, custom_cache_dir=Path(td))
 
         assert live is True
+        assert store.get_catalog_status()["source"] == "server"
         assert len(items) == 1
         assert items[0]["product_code"] == "VSP"
         assert items[0]["name_en"] == "HMZ Video Studio Pro"
@@ -100,6 +101,7 @@ def test_old_github_or_gumroad_urls_are_never_requested():
             )
         assert not live
         assert items == []
+        assert store.get_catalog_status()["source"] == "unavailable"
         assert request.call_count == len(SUPPORTED_PRODUCT_CODES)
 
 
@@ -115,7 +117,23 @@ def test_catalog_uses_only_server_cache_when_server_is_unavailable():
         with patch("video_studio_store._server_json_request", side_effect=NetworkError("offline")):
             cached, cached_live = load_products_catalog(force_refresh=True, custom_cache_dir=Path(td))
         assert cached_live is False
+        assert store.get_catalog_status()["source"] == "cache"
+        assert store.get_catalog_status()["updated_at"] > 0
         assert cached == first
         loaded, loaded_live = load_cached_products_catalog(Path(td))
         assert loaded_live is False
         assert loaded == first
+
+
+def test_a_server_confirmed_empty_catalog_is_cached_as_a_successful_response(tmp_path):
+    def missing_product(path, payload=None, timeout=4.0):
+        raise ServerResponseError("UNKNOWN_PRODUCT", 404)
+
+    with patch("video_studio_store._server_json_request", side_effect=missing_product):
+        items, live = load_products_catalog(force_refresh=True, custom_cache_dir=tmp_path)
+
+    assert items == []
+    assert live is True
+    assert store.get_catalog_status()["source"] == "server"
+    cached, _ = load_cached_products_catalog(tmp_path)
+    assert cached == []
