@@ -58,6 +58,10 @@ def manager(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "_payment_cache", [])
     monkeypatch.setattr(app, "_support_url_cache", "")
     monkeypatch.setattr(app, "_update_hours_cache", 0)
+    from hmz_licensing import payments as payment_state
+    payment_state._payment_data_cache = {}
+    payment_state._payment_fetch_ok = False
+    payment_state._payment_fetched_at = 0.0
     transport = Dead()
     mgr = adapter.LicenseManager(custom_storage_dir=tmp_path / "data",
                                  transport=transport, clock=time.time)

@@ -80,6 +80,13 @@ def mgr(tmp_path, monkeypatch):
     # The app pins the real signing key; these tests sign with a throwaway one, so the pin is
     # replaced for the duration of the test. Everything else (endpoints, policy) stays as shipped.
     monkeypatch.setattr(app, "LICENSE_PUBLIC_KEY_B64", PUBLIC)
+    monkeypatch.setattr(app, "_payment_cache", [])
+    monkeypatch.setattr(app, "_support_url_cache", "")
+    monkeypatch.setattr(app, "_update_hours_cache", 0)
+    from hmz_licensing import payments as payment_state
+    payment_state._payment_data_cache = {}
+    payment_state._payment_fetch_ok = False
+    payment_state._payment_fetched_at = 0.0
     transport = Fake(config=CONFIG)
     manager = adapter.LicenseManager(custom_storage_dir=tmp_path / "data",
                                      transport=transport, clock=time.time)
