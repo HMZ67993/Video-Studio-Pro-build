@@ -78,3 +78,53 @@ def test_production_build_remains_pinned_to_production(monkeypatch):
     assert settings["channel"] == "production"
     assert settings["api_base"] == licensing.PRODUCTION_API_BASE
     assert settings["license_key"] == licensing.LICENSE_PUBLIC_KEY_B64
+
+
+def test_stamp_release_production_uses_only_pinned_production_roots(tmp_path):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import stamp_release
+
+    target = tmp_path / "video_studio_build_info.py"
+    assert stamp_release.main([
+        "--date", "2026-12-23", "--channel", "production", "--output", str(target)
+    ]) == 0
+    text = target.read_text(encoding="utf-8")
+    assert f"API_BASE = {licensing.PRODUCTION_API_BASE!r}" in text
+    assert f"LICENSE_PUBLIC_KEY_B64 = {licensing.LICENSE_PUBLIC_KEY_B64!r}" in text
+    assert "RELEASE_CHANNEL = 'production'" in text
+    assert "ENTITLEMENT_KEY_CHANNEL = 'production'" in text
+
+
+def test_stamp_release_preview_refuses_production_origin(tmp_path):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import stamp_release
+
+    target = tmp_path / "video_studio_build_info.py"
+    key = "A" * 43 + "="
+    result = stamp_release.main([
+        "--date", "2026-12-23", "--channel", "preview",
+        "--api-base", licensing.PRODUCTION_API_BASE,
+        "--license-key-b64", key, "--entitlement-key-b64", key,
+        "--output", str(target),
+    ])
+    assert result == 3
+    assert not target.exists()
+
+
+def test_local_build_script_requires_an_explicit_trust_channel():
+    from pathlib import Path
+
+    script = (Path(__file__).resolve().parents[1] / "build.bat").read_text(
+        encoding="utf-8-sig", errors="replace"
+    )
+    assert 'set "BUILD_CHANNEL=%~2"' in script
+    assert 'not "%BUILD_CHANNEL%"=="preview"' in script
+    assert 'not "%BUILD_CHANNEL%"=="production"' in script
+    assert "tools\\stamp_release.py --from-git --channel preview" in script
+    assert "tools\\stamp_release.py --from-git --channel production" in script
