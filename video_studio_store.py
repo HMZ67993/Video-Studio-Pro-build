@@ -61,12 +61,12 @@ def _get_cache_path(custom_dir: Optional[Path] = None) -> Path:
 def _clean_text(value: Any, limit: int = 1000) -> str:
     if value is None:
         return ""
-    return " ".join(str(value).replace("\\r", "\\n").split())[:limit]
+    return " ".join(str(value).replace(chr(13), chr(10)).split())[:limit]
 
 
 def _split_bilingual_description(value: Any) -> Tuple[str, str]:
-    raw = str(value or "").replace("\\r\\n", "\\n").replace("\\r", "\\n").strip()
-    parts = [part.strip() for part in raw.split("\\n\\n") if part.strip()]
+    raw = str(value or "").replace(chr(13) + chr(10), chr(10)).replace(chr(13), chr(10)).strip()
+    parts = [part.strip() for part in raw.split(chr(10) + chr(10)) if part.strip()]
     if len(parts) >= 2:
         return _clean_text(parts[0]), _clean_text(" ".join(parts[1:]))
     text = _clean_text(raw)
