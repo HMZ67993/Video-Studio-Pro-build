@@ -140,7 +140,7 @@ MEDIA_EXTS = (
 STICKER_MIME = "application/x-hmz-sticker"
 
 
-def _make_notices_view(body: str, parent: Optional[QWidget] = None) -> QPlainTextEdit:
+def _make_notices_view(body: str, parent: Any = None) -> Any:
     """Read-only notices view that wraps long URLs and never needs horizontal scrolling."""
     view = QPlainTextEdit(parent)
     view.setReadOnly(True)
