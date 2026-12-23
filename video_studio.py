@@ -1404,7 +1404,7 @@ if HAS_QT:
             elif source == "server" and is_live:
                 key = "store_live_note" if self.products else "store_server_empty"
                 self.lbl_note.setText(tr(key, lang, count=len(self.products)))
-            elif source == "cache" and self.products:
+            elif source == "cache":
                 key = "store_cached_incomplete" if status.get("error") else "store_cached_note"
                 self.lbl_note.setText(tr(key, lang, date=date_text, count=len(self.products)))
             elif source == "partial" and self.products:
