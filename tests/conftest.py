@@ -15,6 +15,25 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 @pytest.fixture(autouse=True)
+def explicit_test_build_channel(monkeypatch):
+    """Tests use a deliberate pinned profile; source runs never infer Production implicitly."""
+    from types import SimpleNamespace
+    import video_studio_licensing as licensing
+
+    key = licensing.LICENSE_PUBLIC_KEY_B64
+    metadata = SimpleNamespace(
+        RELEASE_CHANNEL="production",
+        API_BASE=licensing.PRODUCTION_API_BASE,
+        LICENSE_PUBLIC_KEY_B64=key,
+        ENTITLEMENT_PUBLIC_KEY_B64=key,
+        UPDATE_PUBLIC_KEY_B64=licensing.UPDATE_PUBLIC_KEY_B64,
+        LICENSE_KEY_CHANNEL="production",
+        ENTITLEMENT_KEY_CHANNEL="production",
+    )
+    monkeypatch.setattr(licensing, "_build_info", lambda: metadata)
+
+
+@pytest.fixture(autouse=True)
 def no_modal_dialogs(monkeypatch):
     """Replace the blocking message boxes with a stub that returns at once."""
     try:
