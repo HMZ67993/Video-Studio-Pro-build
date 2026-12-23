@@ -159,14 +159,10 @@ class LicenseManager:
     def get_cached_payment_info(self) -> Optional[Dict[str, Any]]:
         """The last server answer in the Qt dialog's expected shape; never makes a request."""
         payload = _payment_display_payload()
-        # Even a Gumroad-only catalogue is a successful server response; keep the cached getter's
-        # historical contract while allowing the manual dialog to explain that no transfer method
-        # is currently published.
-        # A successful server response may intentionally publish no manual option. That empty
-        # answer is still meaningful and must replace an older cached payment configuration.
-        if not (_lic.payment_fetch_status().get("ok")
-                or payload["payment_info"] or payload["payment_methods"]
-                or payload["manual_purchase_options"] or app.cached_payment_options()):
+        # Only a successful request in this process is a fresh server answer. Persistent
+        # offline fallback is handled by ManualPaymentDialog, which can label it as cached.
+        # An intentionally empty server answer is still meaningful and replaces old details.
+        if not _lic.payment_fetch_status().get("ok"):
             return None
         return {"ok": True, **payload}
 
