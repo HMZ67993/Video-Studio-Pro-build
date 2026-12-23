@@ -333,6 +333,25 @@ def accept_override_document(payload, *, public_key_b64: str, now: int = 0) -> s
     return "valid" if entitlement_state.save(directory, state) else "store_failed"
 
 
+def _sdk_feature_decision(feature_id: str):
+    """Use the generic SDK snapshot when available; preserve legacy aliases during migration."""
+    try:
+        import video_studio_licensing as licensing
+        if feature_id in registry.ALL_IDS:
+            names = {feature_id}
+        else:
+            key = gate_key(feature_id)
+            names = {feature_id, key} | {
+                registry_id for registry_id, mapped in REGISTRY_TO_GATE.items() if mapped == key
+            }
+        values = [licensing.feature_entitlement_allows(name) for name in sorted(names)]
+    except Exception:
+        return None
+    if not any(value is not None for value in values):
+        return None
+    return any(value is True for value in values), "sdk"
+
+
 def allowed(key: str) -> bool:
     key = gate_key(key)
     if key not in GATES and key not in registry.ALL_IDS:
@@ -352,6 +371,19 @@ def feature_decision(feature_id: str, now: int = 0):
     key = gate_key(feature_id)
     if _blocked(key):
         return False, "blocked"
+    sdk_decision = _sdk_feature_decision(feature_id)
+    if sdk_decision is not None:
+        state = _state()
+        if state.get("_status") not in ("corrupt", "unavailable"):
+            product, licence, device = _identity()
+            override = _verified_override(
+                state, feature_id, product, licence, device,
+                clock_floor(now or int(time.time())))
+            if override is True:
+                return True, "override_grant"
+            if override is False:
+                return False, "override_denied"
+        return sdk_decision
     state = _state()
     if state.get("_status") in ("corrupt", "unavailable"):
         return False, "entitlement_state_" + str(state.get("_status"))

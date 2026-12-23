@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+import threading
 
 import hmz_licensing as lic
 from hmz_licensing import UNLIMITED, AppProfile, Entitlement
@@ -46,6 +47,10 @@ FEATURES = {
 
 _configured = False
 _data_dir: Optional[Path] = None
+_feature_sdk_client = None
+_feature_sdk_identity = None
+_feature_sdk_rejected = False
+_feature_sdk_lock = threading.RLock()
 
 
 def _build_info():
@@ -113,13 +118,17 @@ def server_api_base() -> str:
 
 def configure(data_dir: Path, log_exception=None, transport=None, clock=None) -> None:
     """Bind the selected trust channel before any licence call; Preview storage is isolated."""
-    global _configured, _data_dir
+    global _configured, _data_dir, _feature_sdk_client, _feature_sdk_identity, _feature_sdk_rejected
     settings = _runtime_settings()
     storage_root = Path(data_dir)
     if settings["channel"] == "preview":
         storage_root = storage_root / "preview"
     storage_root.mkdir(parents=True, exist_ok=True)
     _data_dir = storage_root
+    with _feature_sdk_lock:
+        _feature_sdk_client = None
+        _feature_sdk_identity = None
+        _feature_sdk_rejected = False
     lic.configure(AppProfile(
         product_code=PRODUCT_CODE, app_name=APP_NAME, app_version=APP_VERSION,
         data_dir=str(storage_root / "licence"), api_base=settings["api_base"],
@@ -169,24 +178,82 @@ def entitlement_public_key() -> str:
         return ""
 
 
-def refresh_feature_entitlements(timeout: float = 45.0) -> str:
-    """Fetch and verify the signed per-device feature map from the selected channel."""
-    import time
+def _feature_entitlements_client():
+    """Return the pinned SDK client for the current device and licence identity."""
+    global _feature_sdk_client, _feature_sdk_identity
+    from hmz_entitlements import HMZEntitlementsClient, JsonFileSnapshotStore
     from hmz_licensing import license as license_core
-    from hmz_licensing.http import TransportError
-    from video_studio_entitlements import accept_document
+
+    if not _configured or _data_dir is None:
+        raise RuntimeError("VSP licensing is not configured")
+    body = license_core.feature_entitlement_request_body()
+    serial = str(body.get("license_key") or "")
+    serial_type = str(body.get("license_type") or "") if serial else None
+    expected_id = license_id() if serial else None
+    base_url = server_api_base()
+    public_key = entitlement_public_key()
+    if not public_key:
+        raise RuntimeError("Pinned feature-entitlement trust key is unavailable")
+    device = device_id()
+    identity = (base_url, device, expected_id or "", serial, serial_type or "", APP_VERSION, public_key)
+    with _feature_sdk_lock:
+        if _feature_sdk_client is None or _feature_sdk_identity != identity:
+            _feature_sdk_client = HMZEntitlementsClient(
+                base_url=base_url,
+                product_code=PRODUCT_CODE,
+                device_id=device,
+                app_version=APP_VERSION,
+                public_key_b64=public_key,
+                license_key=serial or None,
+                license_type=serial_type,
+                expected_license_id=expected_id,
+                timeout=45.0,
+                cache_store=JsonFileSnapshotStore(_data_dir / "feature-entitlements-sdk-v1.json"),
+            )
+            _feature_sdk_client.load_cached()
+            _feature_sdk_identity = identity
+            global _feature_sdk_rejected
+            _feature_sdk_rejected = False
+        return _feature_sdk_client
+
+
+def feature_entitlement_allows(feature_id: str):
+    """Return True/False from the SDK snapshot, or None while no SDK snapshot exists."""
+    global _feature_sdk_rejected
+    from hmz_entitlements import EntitlementError
     try:
-        profile = license_core._p()
-        body = license_core.feature_entitlement_request_body()
-        response = license_core._t().request(
-            "POST", profile.origin + "/api/v1/features/entitlements", body, timeout)
-        if response.status >= 400 or not isinstance(response.body, dict) or response.body.get("ok") is not True:
-            return str((response.body or {}).get("code") or f"http_{response.status}")
-        evaluation = accept_document(response.body, public_key_b64=entitlement_public_key(),
-                                     now=int(time.time()))
-        return evaluation.state.value
-    except TransportError as exc:
-        return exc.code
+        client = _feature_entitlements_client()
+    except (EntitlementError, RuntimeError, ValueError):
+        return None
+    with _feature_sdk_lock:
+        if _feature_sdk_rejected:
+            return False
+        snapshot = client.snapshot
+    if snapshot is None:
+        return None
+    return client.allows(feature_id)
+
+
+def refresh_feature_entitlements(timeout: float = 45.0) -> str:
+    """Refresh signed feature policies through the vendored HMZ SDK."""
+    global _feature_sdk_rejected
+    from hmz_entitlements import EntitlementError, EntitlementTransportError
+    try:
+        client = _feature_entitlements_client()
+        client.timeout = float(timeout)
+        snapshot = client.refresh()
+        with _feature_sdk_lock:
+            _feature_sdk_rejected = False
+        return "offline_valid" if snapshot.is_cached else "valid"
+    except EntitlementTransportError:
+        return "network_error"
+    except EntitlementError:
+        # An explicit server denial or invalid signed response must not fall back to an older grant.
+        with _feature_sdk_lock:
+            _feature_sdk_rejected = True
+            if _feature_sdk_client is not None:
+                _feature_sdk_client.snapshot = None
+        return "invalid"
     except Exception as exc:
         _log(exc, "feature entitlement refresh")
         return "refresh_error"
