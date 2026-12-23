@@ -1,0 +1,8 @@
+# Copy to wrangler.toml only after confirming all bindings in Cloudflare.
+name = "hmz-license-server-recovered"
+main = "src/index.js"
+compatibility_date = "2026-12-23"
+
+# Bindings are intentionally omitted here. The recovered Worker depends on
+# production-specific D1, storage, queue, Access, and secret bindings.
+# Recreate them for an isolated test environment before running Wrangler.
