@@ -162,9 +162,14 @@ class LicenseManager:
         # Only a successful request in this process is a fresh server answer. Persistent
         # offline fallback is handled by ManualPaymentDialog, which can label it as cached.
         # An intentionally empty server answer is still meaningful and replaces old details.
-        if not _lic.payment_fetch_status().get("ok"):
+        fetch_status = _lic.payment_fetch_status()
+        if not fetch_status.get("ok"):
             return None
-        return {"ok": True, **payload}
+        return {
+            "ok": True,
+            "server_fetched_at": float(fetch_status.get("updated_at") or 0.0),
+            **payload,
+        }
 
     def get_gumroad_checkout_url(self) -> str:
         """From the last server answer, so a button's enabled state never blocks the UI thread."""
