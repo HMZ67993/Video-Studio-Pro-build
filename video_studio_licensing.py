@@ -68,9 +68,12 @@ def _key_problem(value: str) -> bool:
 def _runtime_settings() -> Dict[str, str]:
     info = _build_info()
     if info is None:
-        return {"channel": "production", "api_base": PRODUCTION_API_BASE,
-                "license_key": LICENSE_PUBLIC_KEY_B64, "entitlement_key": "",
-                "update_key": UPDATE_PUBLIC_KEY_B64}
+        # Never infer Production when build-time trust metadata is absent. Running source from
+        # a Preview checkout must not silently contact the live licensing service. Generate this
+        # file with tools/stamp_release.py for the intended channel before starting the app.
+        raise RuntimeError(
+            "Build channel metadata is missing; stamp video_studio_build_info.py before startup"
+        )
     channel = str(getattr(info, "RELEASE_CHANNEL", "") or "")
     entitlement_channel = str(getattr(info, "ENTITLEMENT_KEY_CHANNEL", "") or "")
     license_channel = str(getattr(info, "LICENSE_KEY_CHANNEL", "") or entitlement_channel)
