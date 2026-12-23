@@ -145,5 +145,5 @@ def test_workflow_rejects_preview_tags_and_never_publishes_runtime_on_manual_dis
     assert "origin/release/" in workflow
     publish_line = next(line.strip() for line in workflow.splitlines()
                         if "AI runtime publishing is disabled" in line)
-    assert publish_line == "if: false  # AI runtime publishing is disabled until explicitly approved."
+    assert publish_line == "if: ${{ false }}  # AI runtime publishing is disabled until explicitly approved."
     assert "workflow_dispatch" not in publish_line
