@@ -126,5 +126,8 @@ def test_local_build_script_requires_an_explicit_trust_channel():
     assert 'set "BUILD_CHANNEL=%~2"' in script
     assert 'not "%BUILD_CHANNEL%"=="preview"' in script
     assert 'not "%BUILD_CHANNEL%"=="production"' in script
+    assert 'set "GIT_BRANCH=%%b"' in script
+    assert 'not "%GIT_BRANCH:~0,8%"=="preview/"' in script
+    assert 'A preview/* branch cannot build against Production' in script
     assert "tools\\stamp_release.py --from-git --channel preview" in script
     assert "tools\\stamp_release.py --from-git --channel production" in script
