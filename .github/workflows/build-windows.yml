@@ -136,6 +136,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Preview trust stamping failed." }
           python -c "import video_studio_build_info as b; assert b.RELEASE_CHANNEL == 'preview' and b.API_BASE.endswith('hmz-license-server-preview.hmz-bytes.workers.dev') and b.ENTITLEMENT_KEY_CHANNEL == 'preview' and b.LICENSE_KEY_CHANNEL == 'preview' and len(b.ENTITLEMENT_PUBLIC_KEY_B64) > 0; print('Preview trust channel verified.')"
 
+      - name: Stamp pinned Production trust configuration
+        if: env.BUILD_CHANNEL == 'production'
+        shell: pwsh
+        run: |
+          # Production builds must receive explicit pinned metadata too; missing metadata is now
+          # a hard startup error rather than silently selecting Production at runtime.
+          python tools/stamp_release.py --from-git --channel production
+          if ($LASTEXITCODE -ne 0) { throw "Production trust stamping failed." }
+          python -c "import video_studio_build_info as b; assert b.RELEASE_CHANNEL == 'production' and b.API_BASE == 'https://hmz-license-server.hmz-bytes.workers.dev' and b.ENTITLEMENT_KEY_CHANNEL == 'production' and b.LICENSE_KEY_CHANNEL == 'production'; print('Pinned Production trust channel verified.')"
+
       - name: Live Preview Worker entitlement and signature smoke test
         if: env.BUILD_CHANNEL == 'preview'
         shell: pwsh
