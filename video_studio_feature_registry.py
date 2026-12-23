@@ -44,7 +44,7 @@ FEATURES: Tuple[Feature, ...] = (
     Feature("detach_audio", "Detach audio from video", "فصل الصوت عن الفيديو", "audio"),
     Feature("export_4k", "4K export", "تصدير 4K", "export_render"),
     Feature("export_audio_mix", "Audio mix on export", "مزج الصوت عند التصدير", "audio"),
-    Feature( "NVENC hardware encoding", "ترميز NVENC", "export_render"),
+    Feature("export_nvenc", "NVENC hardware encoding", "ترميز NVENC", "export_render"),
     Feature("export_quality_presets", "Quality presets", "إعدادات الجودة", "export_render"),
     Feature("export_video", "Export video", "تصدير الفيديو", "export_render"),
     Feature("export_wav_audio", "Export audio as WAV", "تصدير الصوت WAV", "audio"),
@@ -68,6 +68,7 @@ FEATURES: Tuple[Feature, ...] = (
     Feature("social_export_presets", "Social export presets", "إعدادات النشر الاجتماعي", "export_render"),
     Feature("stabilization", "Video stabilization", "تثبيت الفيديو", "video_effects"),
     Feature("sticker_library", "Sticker library", "مكتبة الملصقات", "stickers"),
+    Feature("sticker_own_images", "Your own sticker images", "صورك كملصقات", "stickers"),
     Feature( "Your own sticker images", "صورك كملصقات", "stickers"),
     Feature("subtitle_styles", "Subtitle styles", "أنماط الترجمة", "subtitles"),
     Feature("subtitles_arabic_layout", "Arabic subtitle layout", "تنسيق الترجمة العربية", "subtitles"),
@@ -91,7 +92,7 @@ FEATURES: Tuple[Feature, ...] = (
     Feature("undo_redo", "Undo and redo", "تراجع وإعادة", "editing_timeline"),
 )
 OPERATIONAL_CAPABILITIES: Tuple[Feature, ...] = tuple(f for f in FEATURES if f.category == 'operational')
-REQUIRED_FREE_FEATURE_IDS: FrozenSet[str] = frozenset(["app_language","appearance_themes","audio_level_fades","audio_preview","audio_recording","audio_templates","chroma_key","clip_duplicate","clip_freeze_frame","clip_move","clip_paste","clip_speed_change","clip_split","clip_trim","color_grade","cube_lut","detach_audio","export_audio_mix","export_nvenc","export_quality_presets","export_video","export_wav_audio","in_app_guide","keyframes","mask_effect","media_bin_restore","media_import","media_thumbnails","preview_canvas_transform","preview_playback","project_new","project_open_save","project_recent_files","proxy_media","ripple_delete","stabilization","sticker_own_images","subtitles_arabic_layout","subtitles_editor","subtitles_srt_io","text_animations","text_box","text_clips","text_glow","text_presets","text_reflection","timeline_markers","timeline_multi_track","timeline_range_remove","timeline_snapping","transition_ab","undo_redo"])
+REQUIRED_FREE_FEATURE_IDS: FrozenSet[str] = frozenset(["app_language","appearance_themes","audio_level_fades","audio_preview","audio_recording","audio_templates","chroma_key","clip_duplicate","clip_freeze_frame","clip_move","clip_paste","clip_speed_change","clip_split","clip_trim","color_grade","cube_lut","detach_audio","export_audio_mix","export_quality_presets","export_video","export_wav_audio","in_app_guide","keyframes","mask_effect","media_bin_restore","media_import","media_thumbnails","preview_canvas_transform","preview_playback","project_new","project_open_save","project_recent_files","proxy_media","ripple_delete","stabilization","subtitles_arabic_layout","subtitles_editor","subtitles_srt_io","text_animations","text_box","text_clips","text_glow","text_presets","text_reflection","timeline_markers","timeline_multi_track","timeline_range_remove","timeline_snapping","transition_ab","undo_redo"])
 FEATURE_IDS: FrozenSet[str] = frozenset(f.feature_id for f in FEATURES if f.category != 'operational')
 OPERATIONAL_IDS: FrozenSet[str] = frozenset(f.feature_id for f in OPERATIONAL_CAPABILITIES)
 ALL_IDS: FrozenSet[str] = frozenset(f.feature_id for f in FEATURES)
