@@ -13,6 +13,7 @@
 - `POST /api/v1/licenses/activate`
 - `POST /api/v1/licenses/check`
 - `POST /api/v1/licenses/deactivate-device`
+- `GET /api/v1/catalog` (added in this reconstruction branch; dynamically lists enabled products using D1 and each product's public config)
 - `GET /api/v1/apps/{CODE}/config.json`
 - `GET /api/v1/payment-info/{CODE}.json`
 - `GET /api/v1/purchase-catalog/{CODE}.json`
@@ -26,7 +27,7 @@
 - Admin API/UI routes
 
 ## Confirmed missing capability
-There is no `GET /api/v1/catalog` route in the recovered router. Existing clients that call it cannot rely on the recovered production Worker. A catalog endpoint must be designed and tested before migrating clients to it.
+There was no `GET /api/v1/catalog` route in the recovered v48 router. This reconstruction branch now adds it: it queries enabled product codes from D1, composes each public per-product config, and returns a compact catalog with HTTPS purchase/homepage URLs and ETag caching. This change is only in the GitHub recovery branch; Production has not been changed. The endpoint still needs isolated-environment integration tests and load/rate-limit validation before deployment.
 
 ## Production D1 audit (read-only snapshot)
 Database: production D1 (ID intentionally not repeated in this source project).
