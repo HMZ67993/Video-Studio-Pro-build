@@ -39,6 +39,20 @@ jobs:
       BUILD_CHANNEL: ${{ startsWith(github.ref, 'refs/heads/preview/') && 'preview' || 'production' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate Production release tag ancestry
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          # Tags have no branch identity. A tag on Preview must never silently select Production.
+          $releaseRefs = @(git branch -r --contains $env:GITHUB_SHA | Where-Object { $_ -match '^\s*origin/release/' })
+          if ($LASTEXITCODE -ne 0) { throw "Could not inspect release branch ancestry." }
+          if ($releaseRefs.Count -eq 0) {
+            throw "Production release tags must point to commits reachable from release/**. Preview commits cannot be tagged for Production."
+          }
+          $releaseRefs | ForEach-Object { Write-Host "Validated Production tag ancestry: $_" }
 
       - name: Enforce non-submittable identity on Preview
         if: env.BUILD_CHANNEL == 'preview'
@@ -443,7 +457,7 @@ jobs:
         # an installed app on a machine that has never seen this repository. This step is what puts
         # it there, and it fails the job if either upload fails, because a build that ships a
         # downloader pointing at a file nobody published is worse than a red build.
-        if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && env.BUILD_CHANNEL != 'preview'
+        if: startsWith(github.ref, 'refs/tags/v') && env.BUILD_CHANNEL != 'preview'
         shell: pwsh
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
