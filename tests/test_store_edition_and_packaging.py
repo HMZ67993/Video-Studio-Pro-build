@@ -877,3 +877,31 @@ class QtProvenanceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class PaymentCacheUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def test_manual_payment_dialog_saves_server_data_and_labels_offline_cache(self):
+        tmp = tempfile.TemporaryDirectory()
+        try:
+            controller = vs.StudioAppController(custom_data_dir=Path(tmp.name))
+            with patch.object(vs, "NetworkCheckWorkerThread", _StubWorker):
+                first = vs.ManualPaymentDialog(controller)
+                first._on_payment_update_fetched({
+                    "payment_fetch_ok": True,
+                    "payment_fetched_at": 1234567890,
+                })
+                first.close()
+
+                second = vs.ManualPaymentDialog(controller)
+                self.assertIn("آخر بيانات دفع محفوظة", second.lbl_source_status.text())
+                payload, saved_at = second._load_payment_cache()
+                self.assertIsNotNone(payload)
+                self.assertEqual(saved_at, 1234567890)
+                second.close()
+        finally:
+            tmp.cleanup()
