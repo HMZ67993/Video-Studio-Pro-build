@@ -20,7 +20,7 @@
 
 ## 2. متطلبات التشغيل
 
-Windows 10/11 (64-bit). للتطوير: Python 3.12 (3.10–3.12 موصى بها). **FFmpeg مضمَّن في المجلد الذي يُوزَّع**: `ffmpeg\` بجانب EXE وفيه `ffmpeg.exe` و`ffprobe.exe` ومكتباته DLL من بناء **LGPL v3 مشترك** (بدون `--enable-gpl`، وإلا لما جاز توزيعه داخل منتج مغلق)، ومعه `LICENSE.txt` للبناء و`LICENSES\GPL-3.0.txt` و`LICENSES\FFMPEG-LGPL-3.0.txt`. البحث عن FFmpeg يبدأ بمسار المستخدم إن اختاره، ثم `%APPDATA%\HMZVideoStudioPro\ffmpeg`، ثم `ffmpeg\` بجانب EXE، ثم PATH. في بناء الملف الواحد (`build.bat onefile`) لا يُضمَّن FFmpeg، فيُنبَّه المستخدم عند أول تشغيل إن لم يوجد ويُعرض عليه «تثبيت الآن» (تنزيل من gyan.dev مع التحقق من SHA-256 إلى `%APPDATA%\HMZVideoStudioPro\ffmpeg`)، ويُسأل مجدداً عند تصدير ملف فيه صوت، وإلا يُصدَّر الفيديو بلا صوت مع إبلاغه. FFmpeg مطلوب لدمج الصوت ومعاينته وتصدير WAV وأدوات الإيقاع والضوضاء والترجمة وإنشاء Proxy.
+Windows 10/11 (64-bit). للتطوير: Python 3.12 (3.10–3.12 موصى بها). **FFmpeg مضمَّن في المجلد الذي يُوزَّع**: `ffmpeg\` بجانب EXE وفيه `ffmpeg.exe` و`ffprobe.exe` ومكتباته DLL من بناء **LGPL v3 مشترك** (بدون `--enable-gpl`، وإلا لما جاز توزيعه داخل منتج مغلق)، ومعه `LICENSE.txt` للبناء و`LICENSES\GPL-3.0.txt` و`LICENSES\FFMPEG-LGPL-3.0.txt`. البحث عن FFmpeg يبدأ بمسار المستخدم إن اختاره، ثم `%APPDATA%\HMZVideoStudioPro\ffmpeg`، ثم `ffmpeg\` بجانب EXE، ثم PATH. في بناء الملف الواحد (`build.bat onefile preview` أو `build.bat onefile production`) لا يُضمَّن FFmpeg، فيُنبَّه المستخدم عند أول تشغيل إن لم يوجد ويُعرض عليه «تثبيت الآن» (تنزيل من gyan.dev مع التحقق من SHA-256 إلى `%APPDATA%\HMZVideoStudioPro\ffmpeg`)، ويُسأل مجدداً عند تصدير ملف فيه صوت، وإلا يُصدَّر الفيديو بلا صوت مع إبلاغه. FFmpeg مطلوب لدمج الصوت ومعاينته وتصدير WAV وأدوات الإيقاع والضوضاء والترجمة وإنشاء Proxy.
 
 ## 3. تشغيل نسخة التطوير
 
@@ -125,20 +125,22 @@ Pro يفتح: تصدير 4K وNVENC، وأدوات الذكاء الاصطناع
 **محلياً على Windows:** ثبّت Python 3.12 (64-bit) وVisual Studio Build Tools (Desktop development with C++) — أو دع Nuitka ينزّل MinGW عند أول بناء — ثم:
 
 ```bat
-build.bat
+build.bat standalone preview
 ```
 
-ينفّذ: فحص Python والمترجم ← تثبيت المتطلبات الأساسية فقط ← pytest ← Nuitka `--onefile` ← توقيع اختياري ← SHA-256 ← **تشغيل EXE بـ `--selftest`**. يبقى EXE خفيفاً ولا يضمّن مكتبات AI. حزمة AI المنفصلة تُبنى في GitHub Actions وتُنشر في مستودع Hugging Face عام (`hmzbytes/hmz-video-studio-pro-ai-runtime`)، ثم ينزّلها التطبيق تلقائياً عند أول طلب لميزة Whisper أو عزل الشخص. الناتج المحلي: المجلد `dist\HMZVideoStudioPro\` (هو المنتج) ومعه `dist\HMZVideoStudioPro_Windows_x64.zip` و`dist\HMZVideoStudioPro_Windows_x64.sha256` و`dist\SHA256.txt`. البناء بملف واحد (`build.bat onefile preview` أو `build.bat onefile production`) يُخرج `dist\HMZVideoStudioPro.exe` ولا يُوزَّع. ضع `icon.ico` بجانب `build.bat` (اختياري). للبناء المحلي الذي تريد أن ينزّل AI تلقائياً، عرّف متغير البيئة `HMZ_AI_REPOSITORY=OWNER/REPOSITORY` قبل تشغيل `build.bat`؛ البناء من GitHub Actions يضبطه تلقائياً.
+استخدم `build.bat standalone production` فقط من فرع إصدار Production. لا يعمل البناء المحلي دون اختيار قناة صريحة، ويرفض بناء Production من فرع `preview/*`.
+
+ينفّذ: فحص Python والمترجم ← تثبيت المتطلبات الأساسية ومحرك AI الاختياري ← إعداد قناة الثقة صراحةً ← pytest ← Nuitka `--standalone` افتراضيًا (أو `--onefile` عند اختياره) ← SHA-256 ← **تشغيل EXE بـ `--selftest`**. يبقى EXE خفيفاً ولا يضمّن مكتبات AI. حزمة AI المنفصلة تُبنى في GitHub Actions وتُنشر في مستودع Hugging Face عام (`hmzbytes/hmz-video-studio-pro-ai-runtime`)، ثم ينزّلها التطبيق تلقائياً عند أول طلب لميزة Whisper أو عزل الشخص. الناتج المحلي: المجلد `dist\HMZVideoStudioPro\` (هو المنتج) ومعه `dist\HMZVideoStudioPro_Windows_x64.zip` و`dist\HMZVideoStudioPro_Windows_x64.sha256` و`dist\SHA256.txt`. البناء بملف واحد (`build.bat onefile preview` أو `build.bat onefile production`) يُخرج `dist\HMZVideoStudioPro.exe` ولا يُوزَّع. ضع `icon.ico` بجانب `build.bat` (اختياري). للبناء المحلي الذي تريد أن ينزّل AI تلقائياً، عرّف متغير البيئة `HMZ_AI_REPOSITORY=OWNER/REPOSITORY` قبل تشغيل `build.bat`؛ البناء من GitHub Actions يضبطه تلقائياً.
 
 > **محرك AI عند الطلب:** البناء الافتراضي ينتج EXE صغيراً. GitHub Actions ينشئ أيضاً `HMZ_AI_Runtime_Windows_Py312.zip` كحزمة مستقلة وينشرها مع SHA-256 في مستودع Hugging Face عام. عند ضغط المستخدم على تثبيت Whisper أو عزل الشخص، ينزّل التطبيق الحزمة ويتحقق من SHA-256 ويفكّها داخل `%APPDATA%\HMZVideoStudioPro\ai_runtime` ثم يحمّل النموذج المطلوب. لا يحتاج العميل Python أو pip. يجب أن يكون مستودع Hugging Face عاماً حتى يستطيع التطبيق تنزيل الحزمة دون تسجيل دخول؛ والرابط الذي يستخدمه التطبيق هو `https://huggingface.co/hmzbytes/hmz-video-studio-pro-ai-runtime/resolve/main/HMZ_AI_Runtime_Windows_Py312.zip`.
 
 **على GitHub (بدون جهاز Windows):** ارفع المشروع إلى مستودعك، ثم Actions ← **Build Windows EXE** ← Run workflow، أو ادفع إلى `main` (كل دفعة تُبنى)، أو ادفع وسماً `v1.1.0`. ينتج Artifact يحتوي EXE الخفيف وحزمة AI الاختيارية وملفات SHA-256. تُنشر حزمة AI أيضاً في مستودع Hugging Face عام عبر الخطوة `Publish the AI runtime bundle to Hugging Face`، وتحتاج إلى السر `HF_TOKEN`. لا يحتاج بناء التطبيق نفسه أي أسرار.
 
-> ملاحظات: **المنتج الذي يُوزَّع هو مجلد** (`--standalone`): `dist\HMZVideoStudioPro\` ويحتوي `HMZVideoStudioPro.exe` ومعه ملفات Qt وPySide6 بصيغة DLL في نفس المجلد، إضافة إلى `THIRD_PARTY_NOTICES.md` و`LICENSES\` و`ffmpeg\` (نحو 162 ميغابايت من بناء FFmpeg المشترك). هذا هو ما يبقيه متوافقًا مع LGPL: المكتبات، Qt وFFmpeg، ملفات عادية يمكن للمستخدم استبدالها. `tools\fetch_ffmpeg.py` هو ما يجلب هذا البناء ويثبّت SHA-256 الخاص به، ويرفض أي أرشيف آخر؛ و`build.bat` وGitHub Actions كلاهما يستدعيه. البناء بملف واحد ما زال متاحًا للتجربة المحلية فقط: `build.bat onefile`، وهو يُخرج EXE يستخرج نفسه إلى `%LOCALAPPDATA%\HMZ-Bytes\VideoStudioPro\<الإصدار>`، وفيه تُحزَم مكتبات Qt داخل الملف ولا تُستبدل. قد ينبّه مضاد الفيروسات على ملفات onefile غير الموقّعة — وقّع الملف.
+> ملاحظات: **المنتج الذي يُوزَّع هو مجلد** (`--standalone`): `dist\HMZVideoStudioPro\` ويحتوي `HMZVideoStudioPro.exe` ومعه ملفات Qt وPySide6 بصيغة DLL في نفس المجلد، إضافة إلى `THIRD_PARTY_NOTICES.md` و`LICENSES\` و`ffmpeg\` (نحو 162 ميغابايت من بناء FFmpeg المشترك). هذا هو ما يبقيه متوافقًا مع LGPL: المكتبات، Qt وFFmpeg، ملفات عادية يمكن للمستخدم استبدالها. `tools\fetch_ffmpeg.py` هو ما يجلب هذا البناء ويثبّت SHA-256 الخاص به، ويرفض أي أرشيف آخر؛ و`build.bat` وGitHub Actions كلاهما يستدعيه. البناء بملف واحد ما زال متاحًا للتجربة المحلية فقط: `build.bat onefile preview` أو `build.bat onefile production`، وهو يُخرج EXE يستخرج نفسه إلى `%LOCALAPPDATA%\HMZ-Bytes\VideoStudioPro\<الإصدار>`، وفيه تُحزَم مكتبات Qt داخل الملف ولا تُستبدل. قد ينبّه مضاد الفيروسات على ملفات onefile غير الموقّعة — وقّع الملف.
 
 ## 12. التوقيع الرقمي وIntegrity Manifest
 
-- **Authenticode:** عيّن متغيري البيئة `SIGN_PFX` و`SIGN_PASSWORD` ثم شغّل `build.bat` (يستخدم signtool ويتحقق). بدونهما يُحذّر ولا يُوقَّع. لا تضع الشهادة في المشروع.
+- **Authenticode:** عيّن متغيري البيئة `SIGN_PFX` و`SIGN_PASSWORD` ثم شغّل `build.bat standalone preview` أو أمر القناة المقابل (يستخدم signtool ويتحقق). بدونهما يُحذّر ولا يُوقَّع. لا تضع الشهادة في المشروع.
 - **integrity.json (اختياري مع الملف الواحد):** إن وُجد `tools\keys\manifest.key` ينشئ `build.bat` ملف `dist\integrity.json` موقّعاً بجوار EXE. عند وجوده وعدم تطابقه يُعطَّل التصدير والتفعيل فقط. غيابه لا يمنع التشغيل. بما أن التوزيع ملف واحد، فالتوقيع الرقمي Authenticode هو الحماية الأهم.
 
 ## 12-b. قناتا التوزيع: مثبّت خارجي وحزمة Microsoft Store
@@ -170,7 +172,7 @@ pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe
 
 ## 13. المثبّت (Inno Setup)
 
-افتح `installer.iss` في Inno Setup بعد `build.bat`. تثبيت بدون صلاحيات مسؤول، عربي/إنجليزي، اختصار سطح مكتب اختياري، ولا يتضمن أدوات المطور. عند الحذف يُشغَّل `--remove-integrations` وتُحذف ذاكرة الاستخراج فقط (لا بيانات المستخدم).
+افتح `installer.iss` في Inno Setup بعد `build.bat standalone preview` أو أمر القناة المقابل. تثبيت بدون صلاحيات مسؤول، عربي/إنجليزي، اختصار سطح مكتب اختياري، ولا يتضمن أدوات المطور. عند الحذف يُشغَّل `--remove-integrations` وتُحذف ذاكرة الاستخراج فقط (لا بيانات المستخدم).
 
 ## 14. حدود الحماية الفعلية
 
