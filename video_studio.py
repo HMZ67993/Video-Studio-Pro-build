@@ -937,9 +937,10 @@ if HAS_QT:
             payment = controller.license_mgr.get_cached_payment_info()
             if payment:
                 # This is a verified answer already fetched from the server in this app session.
-                self._save_payment_cache(payment, time.time())
+                fetched_at = float(payment.get("server_fetched_at") or time.time())
+                self._save_payment_cache(payment, fetched_at)
                 self._show_payment_info(payment)
-                self._set_payment_source_status("server", time.time())
+                self._set_payment_source_status("server", fetched_at)
             else:
                 payment, saved_at = self._load_payment_cache()
                 if payment:
