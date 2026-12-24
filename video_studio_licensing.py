@@ -51,6 +51,10 @@ _feature_sdk_client = None
 _feature_sdk_identity = None
 _feature_sdk_rejected = False
 _feature_sdk_lock = threading.RLock()
+_feature_sdk_status = "not_started"
+_feature_sdk_error_code = ""
+_feature_sdk_checked_at = 0.0
+_feature_sdk_identity_summary: Dict[str, Any] = {}
 
 
 def _build_info():
@@ -129,6 +133,11 @@ def configure(data_dir: Path, log_exception=None, transport=None, clock=None) ->
         _feature_sdk_client = None
         _feature_sdk_identity = None
         _feature_sdk_rejected = False
+        global _feature_sdk_status, _feature_sdk_error_code, _feature_sdk_checked_at, _feature_sdk_identity_summary
+        _feature_sdk_status = "not_started"
+        _feature_sdk_error_code = ""
+        _feature_sdk_checked_at = 0.0
+        _feature_sdk_identity_summary = {}
     lic.configure(AppProfile(
         product_code=PRODUCT_CODE, app_name=APP_NAME, app_version=APP_VERSION,
         data_dir=str(storage_root / "licence"), api_base=settings["api_base"],
@@ -236,27 +245,163 @@ def feature_entitlement_allows(feature_id: str):
 
 def refresh_feature_entitlements(timeout: float = 45.0) -> str:
     """Refresh signed feature policies through the vendored HMZ SDK."""
-    global _feature_sdk_rejected
+    global _feature_sdk_rejected, _feature_sdk_status, _feature_sdk_error_code
+    global _feature_sdk_checked_at, _feature_sdk_identity_summary
     from hmz_entitlements import EntitlementError, EntitlementTransportError
+
+    with _feature_sdk_lock:
+        _feature_sdk_status = "refreshing"
+        _feature_sdk_error_code = ""
     try:
         client = _feature_entitlements_client()
         client.timeout = float(timeout)
         snapshot = client.refresh()
+        payload = snapshot.payload if snapshot is not None else {}
+        features = snapshot.features if snapshot is not None else {}
+        enabled = sum(1 for item in features.values() if isinstance(item, dict) and item.get("enabled") is True)
+        summary = {
+            "local_plan": "pro" if is_pro() else "free",
+            "request_has_license": bool(getattr(client, "license_key", None)),
+            "request_license_type": str(getattr(client, "license_type", "") or ""),
+            "request_has_license_id": bool(getattr(client, "expected_license_id", None)),
+            "snapshot_available": snapshot is not None,
+            "snapshot_plan": str(payload.get("plan_code") or ""),
+            "snapshot_license_bound": bool(payload.get("license_id")),
+            "snapshot_feature_count": len(features),
+            "snapshot_enabled_count": enabled,
+            "snapshot_pro_enabled_count": enabled if payload.get("plan_code") == "pro" else 0,
+            "snapshot_registry_version": payload.get("registry_version"),
+            "snapshot_policy_version": payload.get("policy_version"),
+            "snapshot_is_cached": bool(snapshot.is_cached) if snapshot is not None else False,
+            "snapshot_expired": bool(snapshot.is_expired) if snapshot is not None else True,
+        }
+        if summary["local_plan"] == "pro" and summary["snapshot_plan"] != "pro":
+            status = "plan_mismatch"
+            error_code = "LOCAL_PRO_BUT_SNAPSHOT_NOT_PRO"
+            with _feature_sdk_lock:
+                _feature_sdk_rejected = True
+                if _feature_sdk_client is not None:
+                    _feature_sdk_client.snapshot = None
+        else:
+            status = "offline_valid" if snapshot.is_cached else "valid"
+            error_code = ""
+            with _feature_sdk_lock:
+                _feature_sdk_rejected = False
         with _feature_sdk_lock:
-            _feature_sdk_rejected = False
-        return "offline_valid" if snapshot.is_cached else "valid"
+            _feature_sdk_status = status
+            _feature_sdk_error_code = error_code
+            _feature_sdk_checked_at = time.time()
+            _feature_sdk_identity_summary = summary
+        return status
     except EntitlementTransportError:
+        with _feature_sdk_lock:
+            _feature_sdk_status = "network_error"
+            _feature_sdk_error_code = "ENTITLEMENT_TRANSPORT_ERROR"
+            _feature_sdk_checked_at = time.time()
+            _feature_sdk_identity_summary = _safe_feature_identity_summary()
         return "network_error"
-    except EntitlementError:
-        # An explicit server denial or invalid signed response must not fall back to an older grant.
+    except EntitlementError as exc:
+        # EntitlementError messages are SDK validation labels, never request bodies or serials.
+        code = str(exc).strip().upper().replace(" ", "_")[:80] or "ENTITLEMENT_REJECTED"
         with _feature_sdk_lock:
             _feature_sdk_rejected = True
             if _feature_sdk_client is not None:
                 _feature_sdk_client.snapshot = None
+            _feature_sdk_status = "invalid"
+            _feature_sdk_error_code = code
+            _feature_sdk_checked_at = time.time()
+            _feature_sdk_identity_summary = _safe_feature_identity_summary()
         return "invalid"
     except Exception as exc:
         _log(exc, "feature entitlement refresh")
+        with _feature_sdk_lock:
+            _feature_sdk_status = "refresh_error"
+            _feature_sdk_error_code = "LOCAL_" + type(exc).__name__.upper()[:60]
+            _feature_sdk_checked_at = time.time()
+            _feature_sdk_identity_summary = _safe_feature_identity_summary()
         return "refresh_error"
+
+
+def _safe_feature_identity_summary() -> Dict[str, Any]:
+    """Return booleans only; never surface the serial, device ID or licence UUID."""
+    try:
+        from hmz_licensing import license as license_core
+        body = license_core.feature_entitlement_request_body()
+        return {
+            "local_plan": "pro" if is_pro() else "free",
+            "request_has_license": bool(body.get("license_key")),
+            "request_license_type": str(body.get("license_type") or ""),
+            "request_has_license_id": bool(license_id()),
+        }
+    except Exception as exc:
+        return {"local_plan": "pro" if is_pro() else "free",
+                "identity_build_error": "LOCAL_" + type(exc).__name__.upper()[:60]}
+
+
+def feature_entitlement_diagnostics() -> Dict[str, Any]:
+    """Safe, local-only diagnostics for the Pro badge vs. feature permission split."""
+    try:
+        settings = _runtime_settings()
+        channel = settings.get("channel", "")
+        endpoint = settings.get("api_base", "")
+        key_ready = not _key_problem(settings.get("entitlement_key", ""))
+    except Exception as exc:
+        channel, endpoint, key_ready = "", "", False
+        config_error = "LOCAL_" + type(exc).__name__.upper()[:60]
+    else:
+        config_error = ""
+    try:
+        from hmz_licensing import license as license_core
+        request_body = license_core.feature_entitlement_request_body()
+        identity = {
+            "local_plan": "pro" if is_pro() else "free",
+            "request_has_license": bool(request_body.get("license_key")),
+            "request_license_type": str(request_body.get("license_type") or ""),
+            "request_has_license_id": bool(license_id()),
+        }
+    except Exception as exc:
+        identity = {"local_plan": "pro" if is_pro() else "free",
+                    "identity_error": "LOCAL_" + type(exc).__name__.upper()[:60]}
+    with _feature_sdk_lock:
+        status = _feature_sdk_status
+        error_code = _feature_sdk_error_code or config_error
+        checked_at = _feature_sdk_checked_at
+        summary = dict(_feature_sdk_identity_summary)
+        rejected = _feature_sdk_rejected
+        client = _feature_sdk_client
+        snapshot = client.snapshot if client is not None else None
+    if snapshot is not None:
+        features = snapshot.features
+        summary.update({
+            "snapshot_available": True,
+            "snapshot_plan": str(snapshot.payload.get("plan_code") or ""),
+            "snapshot_license_bound": bool(snapshot.payload.get("license_id")),
+            "snapshot_feature_count": len(features),
+            "snapshot_enabled_count": sum(
+                1 for item in features.values()
+                if isinstance(item, dict) and item.get("enabled") is True
+            ),
+            "snapshot_pro_enabled_count": (
+                sum(1 for item in features.values()
+                    if isinstance(item, dict) and item.get("enabled") is True)
+                if snapshot.payload.get("plan_code") == "pro" else 0
+            ),
+            "snapshot_is_cached": bool(snapshot.is_cached),
+            "snapshot_expired": bool(snapshot.is_expired),
+        })
+    else:
+        summary.setdefault("snapshot_available", False)
+    return {
+        "status": status,
+        "error_code": error_code,
+        "checked_at": checked_at,
+        "channel": channel,
+        "endpoint": endpoint,
+        "trust_key_ready": key_ready,
+        "rejected": rejected,
+        **identity,
+        **summary,
+    }
 
 
 # ------------------------------------------------------------------ licence
