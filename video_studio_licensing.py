@@ -123,6 +123,7 @@ def server_api_base() -> str:
 def configure(data_dir: Path, log_exception=None, transport=None, clock=None) -> None:
     """Bind the selected trust channel before any licence call; Preview storage is isolated."""
     global _configured, _data_dir, _feature_sdk_client, _feature_sdk_identity, _feature_sdk_rejected
+    global _feature_sdk_status, _feature_sdk_error_code, _feature_sdk_checked_at, _feature_sdk_identity_summary
     settings = _runtime_settings()
     storage_root = Path(data_dir)
     if settings["channel"] == "preview":
@@ -133,7 +134,6 @@ def configure(data_dir: Path, log_exception=None, transport=None, clock=None) ->
         _feature_sdk_client = None
         _feature_sdk_identity = None
         _feature_sdk_rejected = False
-        global _feature_sdk_status, _feature_sdk_error_code, _feature_sdk_checked_at, _feature_sdk_identity_summary
         _feature_sdk_status = "not_started"
         _feature_sdk_error_code = ""
         _feature_sdk_checked_at = 0.0
