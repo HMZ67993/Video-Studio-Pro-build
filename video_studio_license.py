@@ -27,6 +27,10 @@ import video_studio_licensing as app
 # the server owns; a local constant must never decide when to call the server.
 REVERIFY_DAYS = 7
 
+# The VSP registry has 78 entries; its signed snapshot is built by multiple D1 reads.
+# Keep this network call off the UI thread and never inherit the short store-metadata timeout.
+FEATURE_ENTITLEMENT_MIN_TIMEOUT = 45.0
+
 # Status strings the UI already speaks (lic_msg_* keys in the i18n table).
 _STATE_STATUS = {
     LicenseState.LICENSED: "ok",
@@ -130,7 +134,12 @@ class LicenseManager:
         One request per thing, and each failure is reported rather than raised: the dialog has a
         loading state and must be able to leave it with a reason.
         """
-        feature_entitlements_state = app.refresh_feature_entitlements(timeout=timeout)
+        try:
+            requested_timeout = float(timeout)
+        except (TypeError, ValueError):
+            requested_timeout = FEATURE_ENTITLEMENT_MIN_TIMEOUT
+        entitlement_timeout = max(FEATURE_ENTITLEMENT_MIN_TIMEOUT, min(60.0, requested_timeout))
+        feature_entitlements_state = app.refresh_feature_entitlements(timeout=entitlement_timeout)
         options = app.payment_options()
         payment_fetch = _lic.payment_fetch_status()
         payment_payload = _payment_display_payload()

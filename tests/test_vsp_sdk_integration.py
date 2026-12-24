@@ -45,3 +45,98 @@ def test_sdk_snapshot_does_not_require_legacy_entitlement_state(monkeypatch):
     monkeypatch.setattr(gates, "_sdk_feature_decision", lambda _feature_id: (True, "sdk"))
     monkeypatch.setattr(gates, "_state", lambda: {"_status": "corrupt"})
     assert gates.feature_decision("export_4k") == (True, "sdk")
+
+def test_sdk_client_binds_the_active_pro_license_to_the_entitlement_request(monkeypatch, tmp_path):
+    import base64
+    import video_studio_licensing as licensing
+    from hmz_licensing import license as license_core
+
+    serial = "HMZ-VSP-MANUAL-TEST-SERIAL"
+    public_key = base64.b64encode(b"\x11" * 32).decode("ascii")
+    monkeypatch.setattr(licensing, "_configured", True)
+    monkeypatch.setattr(licensing, "_data_dir", tmp_path)
+    monkeypatch.setattr(licensing, "APP_VERSION", "1.2.0")
+    monkeypatch.setattr(licensing, "license_id", lambda: "license-uuid-for-test")
+    monkeypatch.setattr(licensing, "device_id", lambda: "ABCD-1234-EF56-7890")
+    monkeypatch.setattr(licensing, "server_api_base", lambda: "https://hmz-license-server.hmz-bytes.workers.dev")
+    monkeypatch.setattr(licensing, "entitlement_public_key", lambda: public_key)
+    monkeypatch.setattr(
+        license_core, "feature_entitlement_request_body",
+        lambda: {
+            "product_code": "VSP", "license_key": serial, "license_type": "manual",
+            "device_id": "ABCD-1234-EF56-7890", "app_version": "1.2.0",
+        },
+    )
+    monkeypatch.setattr(licensing, "_feature_sdk_client", None)
+    monkeypatch.setattr(licensing, "_feature_sdk_identity", None)
+    monkeypatch.setattr(licensing, "_feature_sdk_rejected", False)
+
+    client = licensing._feature_entitlements_client()
+
+    assert client.product_code == "VSP"
+    assert client.license_key == serial
+    assert client.license_type == "manual"
+    assert client.expected_license_id == "license-uuid-for-test"
+
+def test_server_metadata_uses_minimum_entitlement_timeout(monkeypatch):
+    from types import SimpleNamespace
+    import video_studio_license as adapter
+    import video_studio_licensing as licensing
+
+    calls = []
+    monkeypatch.setattr(
+        licensing, "refresh_feature_entitlements",
+        lambda timeout: calls.append(timeout) or "valid",
+    )
+    monkeypatch.setattr(licensing, "payment_options", lambda: [])
+    monkeypatch.setattr(licensing, "cached_payment_options", lambda: [])
+    monkeypatch.setattr(licensing, "refresh_support_url", lambda: "")
+    monkeypatch.setattr(licensing, "refresh_update_interval", lambda: 6)
+    monkeypatch.setattr(licensing, "support_url", lambda: "")
+    monkeypatch.setattr(
+        licensing, "check_updates",
+        lambda: SimpleNamespace(
+            manifest=None, state=SimpleNamespace(value="current"),
+            version="", error_code="",
+        ),
+    )
+    monkeypatch.setattr(adapter._lic, "payment_fetch_status", lambda: {"ok": True, "updated_at": 1.0})
+    monkeypatch.setattr(adapter._lic, "payment_data", lambda: {})
+
+    manager = object.__new__(adapter.LicenseManager)
+    result = manager.fetch_server_metadata(timeout=8.0)
+
+    assert calls == [45.0]
+    assert result["feature_entitlements_state"] == "valid"
+
+
+def test_server_metadata_preserves_longer_entitlement_timeout(monkeypatch):
+    from types import SimpleNamespace
+    import video_studio_license as adapter
+    import video_studio_licensing as licensing
+
+    calls = []
+    monkeypatch.setattr(
+        licensing, "refresh_feature_entitlements",
+        lambda timeout: calls.append(timeout) or "valid",
+    )
+    monkeypatch.setattr(licensing, "payment_options", lambda: [])
+    monkeypatch.setattr(licensing, "cached_payment_options", lambda: [])
+    monkeypatch.setattr(licensing, "refresh_support_url", lambda: "")
+    monkeypatch.setattr(licensing, "refresh_update_interval", lambda: 6)
+    monkeypatch.setattr(licensing, "support_url", lambda: "")
+    monkeypatch.setattr(
+        licensing, "check_updates",
+        lambda: SimpleNamespace(
+            manifest=None, state=SimpleNamespace(value="current"),
+            version="", error_code="",
+        ),
+    )
+    monkeypatch.setattr(adapter._lic, "payment_fetch_status", lambda: {"ok": True, "updated_at": 1.0})
+    monkeypatch.setattr(adapter._lic, "payment_data", lambda: {})
+
+    manager = object.__new__(adapter.LicenseManager)
+    manager.fetch_server_metadata(timeout=60.0)
+
+    assert calls == [60.0]
+
