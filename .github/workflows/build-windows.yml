@@ -160,6 +160,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Production trust stamping failed." }
           python -c "import video_studio_build_info as b; assert b.RELEASE_CHANNEL == 'production' and b.API_BASE == 'https://hmz-license-server.hmz-bytes.workers.dev' and b.ENTITLEMENT_KEY_CHANNEL == 'production' and b.LICENSE_KEY_CHANNEL == 'production' and b.ENTITLEMENT_PUBLIC_KEY_B64 == b.LICENSE_PUBLIC_KEY_B64 and len(b.ENTITLEMENT_PUBLIC_KEY_B64) > 0; print('Pinned Production trust channel and entitlement key verified.')"
 
+      - name: Verify live Production signing key and entitlement API
+        if: env.BUILD_CHANNEL == 'production'
+        shell: pwsh
+        run: |
+          $origin = "https://hmz-license-server.hmz-bytes.workers.dev"
+          $keyResponse = Invoke-RestMethod -Uri "$origin/api/v1/public-key" -TimeoutSec 20
+          if ($keyResponse.ok -ne $true -or $keyResponse.algorithm -ne "Ed25519") {
+            throw "Production Worker did not return a valid Ed25519 public-key response."
+          }
+          python -c "import base64, video_studio_build_info as b; live = '$($keyResponse.public_key_b64)'; assert live == b.ENTITLEMENT_PUBLIC_KEY_B64 == b.LICENSE_PUBLIC_KEY_B64; assert len(base64.b64decode(live, validate=True)) == 32; print('Live Worker Ed25519 key matches the Production EXE trust root.')"
+          python tools/production_entitlement_smoke.py
+          if ($LASTEXITCODE -ne 0) { throw "Live Production VSP entitlement smoke test failed." }
+
       - name: Live Preview Worker entitlement and signature smoke test
         if: env.BUILD_CHANNEL == 'preview'
         shell: pwsh
