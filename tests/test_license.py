@@ -83,6 +83,10 @@ def mgr(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "_payment_cache", [])
     monkeypatch.setattr(app, "_support_url_cache", "")
     monkeypatch.setattr(app, "_update_hours_cache", 0)
+    # This file tests the legacy licence adapter in isolation, not the live entitlement endpoint.
+    # The signed SDK request is covered with its own deterministic transport in
+    # tests/test_vsp_sdk_integration.py.
+    monkeypatch.setattr(app, "refresh_feature_entitlements", lambda timeout=45.0: "valid")
     from hmz_licensing import payments as payment_state
     payment_state._payment_data_cache = {}
     payment_state._payment_fetch_ok = False
