@@ -150,7 +150,7 @@ def test_entitlement_diagnostics_redact_serial_and_device_identity(monkeypatch):
         "api_base": "https://hmz-license-server.hmz-bytes.workers.dev",
         "entitlement_key": "A" * 44,
     })
-    monkeypatch.setattr(licensing, "is_pro", lambda: True)
+    monkeypatch.setattr(licensing, "_local_plan_code", lambda: "pro")
     monkeypatch.setattr(licensing, "license_id", lambda: "private-license-uuid")
     monkeypatch.setattr(
         license_core, "feature_entitlement_request_body",
@@ -216,7 +216,7 @@ def test_entitlement_refresh_detects_local_pro_vs_free_snapshot_mismatch(monkeyp
             return self.snapshot
 
     client = Client()
-    monkeypatch.setattr(licensing, "is_pro", lambda: True)
+    monkeypatch.setattr(licensing, "_local_plan_code", lambda: "pro")
     monkeypatch.setattr(licensing, "_feature_entitlements_client", lambda: client)
     monkeypatch.setattr(licensing, "_feature_sdk_client", client)
     monkeypatch.setattr(licensing, "_feature_sdk_rejected", False)
