@@ -127,6 +127,14 @@ class LicenseManager:
         app.refresh_feature_entitlements(timeout=45.0)
         return result
 
+    def refresh_feature_entitlements(self, timeout: float = 45.0) -> str:
+        """Refresh the signed Free/Pro feature document independently of store metadata."""
+        return app.refresh_feature_entitlements(timeout=timeout)
+
+    def feature_entitlement_diagnostics(self) -> Dict[str, Any]:
+        """Safe diagnostics; never includes a serial, device ID or licence UUID."""
+        return app.feature_entitlement_diagnostics()
+
     # ---- server-owned data ------------------------------------------------
     def fetch_server_metadata(self, timeout: float = 45.0) -> Dict[str, Any]:
         """Payment options, the support link and the update check, for a worker thread.

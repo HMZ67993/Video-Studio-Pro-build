@@ -1,0 +1,56 @@
+# -*- coding: utf-8 -*-
+"""Read-only end-to-end smoke test for the Production VSP feature-entitlement API.
+
+Uses a fresh synthetic Free device identity. It never submits a licence serial, activates
+anything, changes a policy, or writes to the production database.
+"""
+from __future__ import annotations
+
+import uuid
+
+import video_studio_build_info as build
+from hmz_entitlements import HMZEntitlementsClient
+from video_studio_i18n import APP_VERSION
+
+
+def main() -> int:
+    expected_origin = "https://hmz-license-server.hmz-bytes.workers.dev"
+    if build.RELEASE_CHANNEL != "production" or build.API_BASE != expected_origin:
+        raise SystemExit("Production entitlement smoke test refused a non-production build channel")
+    key = build.ENTITLEMENT_PUBLIC_KEY_B64
+    if not key or key != build.LICENSE_PUBLIC_KEY_B64:
+        raise SystemExit("Production entitlement key does not match the pinned licence trust root")
+
+    client = HMZEntitlementsClient(
+        base_url=expected_origin,
+        product_code="VSP",
+        device_id="CI-VSP-" + uuid.uuid4().hex.upper(),
+        app_version=APP_VERSION,
+        public_key_b64=key,
+        timeout=45.0,
+    )
+    snapshot = client.refresh()
+    payload = snapshot.payload
+    features = snapshot.features
+    if payload.get("product_code") != "VSP":
+        raise SystemExit("Production endpoint returned a different product")
+    if payload.get("plan_code") != "free" or payload.get("license_id") is not None:
+        raise SystemExit("Synthetic smoke-test identity unexpectedly received non-Free access")
+    if len(features) < 78:
+        raise SystemExit(f"Production endpoint returned only {len(features)} VSP features")
+    required = ("export_4k", "export_nvenc", "ai_auto_cutout")
+    missing = [name for name in required if name not in features]
+    if missing:
+        raise SystemExit("Production snapshot is missing required VSP registry IDs: " + ", ".join(missing))
+    if any(features[name].get("enabled") is not False for name in required):
+        raise SystemExit("Production Free snapshot unexpectedly grants a Pro-only feature")
+    print(
+        "Production VSP entitlement API: signature valid; "
+        f"registry={payload.get('registry_version')}; policy={payload.get('policy_version')}; "
+        f"features={len(features)}; Pro-only Free gates correctly denied."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
