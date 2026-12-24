@@ -859,7 +859,7 @@ if HAS_QT:
 
         def run(self) -> None:
             try:
-                data = self.license_mgr.fetch_server_metadata(timeout=8.0)
+                data = self.license_mgr.fetch_server_metadata(timeout=45.0)
             except Exception:
                 data = None
             self.update_fetched.emit(data)
@@ -4142,7 +4142,7 @@ def run_selftest(out_path: Optional[str]) -> int:
         import importlib
         for m in ("cv2", "numpy", "PIL", "cryptography.hazmat.primitives.asymmetric.ed25519", "arabic_reshaper", "bidi", "video_studio_core", "video_studio_text",
                   "video_studio_timeline", "video_studio_textpanel", "video_studio_panels", "video_studio_license",
-                  "video_studio_update", "video_studio_integrity", "video_studio_store", "video_studio_guide", "video_studio_guide_more", "video_studio_ffmpeg", "video_studio_plugins", "video_studio_stickers", "video_studio_audio", "video_studio_record", "video_studio_recent", "video_studio_home", "video_studio_stabilization"):
+                  "video_studio_update", "video_studio_integrity", "video_studio_store", "video_studio_guide", "video_studio_guide_more", "video_studio_ffmpeg", "video_studio_plugins", "video_studio_stickers", "video_studio_audio", "video_studio_record", "video_studio_recent", "video_studio_home", "video_studio_stabilization", "hmz_entitlements"):
             importlib.import_module(m)
 
     def t_ai_dependencies() -> None:
@@ -4217,6 +4217,20 @@ def run_selftest(out_path: Optional[str]) -> int:
             mgr = LicenseManager(custom_storage_dir=Path(d))
             assert isinstance(mgr.is_activated(), bool)
 
+    def t_entitlements() -> None:
+        import base64
+        import hmz_entitlements
+        import video_studio_licensing as licensing
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+        assert hmz_entitlements.SDK_VERSION == "1.0.0"
+        settings = licensing._runtime_settings()
+        assert settings["channel"] in ("production", "preview")
+        assert settings["api_base"].startswith("https://")
+        key = base64.b64decode(settings["entitlement_key"], validate=True)
+        assert len(key) == 32, "the build has no pinned 32-byte entitlement trust key"
+        Ed25519PublicKey.from_public_bytes(key)
+
     def t_data_dir() -> None:
         d = get_app_data_dir()
         probe = d / ".selftest"
@@ -4247,7 +4261,7 @@ def run_selftest(out_path: Optional[str]) -> int:
             win.close()
 
     for name, fn in (("modules", t_modules), ("ai-dependencies", t_ai_dependencies), ("render", t_render), ("text", t_text), ("i18n", t_i18n), ("stickers", t_stickers), ("dsp", t_dsp), ("multimedia", t_multimedia), ("ffmpeg", t_ffmpeg), ("guide", t_guide),
-                     ("license", t_license), ("appdata", t_data_dir), ("qt-window", t_qt)):
+                     ("license", t_license), ("feature-entitlements", t_entitlements), ("appdata", t_data_dir), ("qt-window", t_qt)):
         check(name, fn)
     lines.append("RESULT " + ("PASS" if ok_all else "FAIL"))
     text = "\n".join(lines) + "\n"
