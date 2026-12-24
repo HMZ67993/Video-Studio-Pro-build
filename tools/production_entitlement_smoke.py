@@ -6,7 +6,15 @@ anything, changes a policy, or writes to the production database.
 """
 from __future__ import annotations
 
+import sys
 import uuid
+from pathlib import Path
+
+# Running this file directly makes tools/ sys.path[0]; add the repository root so the
+# generated build-info module and the SDK/app modules are importable.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 import video_studio_build_info as build
 from hmz_entitlements import HMZEntitlementsClient
