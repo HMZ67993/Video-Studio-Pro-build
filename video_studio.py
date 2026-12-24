@@ -864,6 +864,24 @@ if HAS_QT:
                 data = None
             self.update_fetched.emit(data)
 
+    class FeatureEntitlementWorkerThread(QThread):
+        """Refresh the signed Free/Pro feature document independently of store metadata."""
+
+        done = Signal(str, object)
+
+        def __init__(self, license_mgr: LicenseManager, parent: Optional[QWidget] = None):
+            super().__init__(parent)
+            self.license_mgr = license_mgr
+
+        def run(self) -> None:
+            try:
+                status = self.license_mgr.refresh_feature_entitlements(timeout=45.0)
+                diagnostics = self.license_mgr.feature_entitlement_diagnostics()
+            except Exception as exc:
+                status = "refresh_error"
+                diagnostics = {"status": status, "error_code": "LOCAL_" + type(exc).__name__.upper()[:60]}
+            self.done.emit(str(status), diagnostics)
+
     class IntegrityWorkerThread(QThread):
         done = Signal(str, list)
 
@@ -1176,6 +1194,10 @@ if HAS_QT:
             layout = QVBoxLayout(self)
             self.lbl_status = QLabel()
             layout.addWidget(self.lbl_status)
+            self.lbl_feature_status = QLabel()
+            self.lbl_feature_status.setWordWrap(True)
+            self.lbl_feature_status.setObjectName("FeatureEntitlementStatus")
+            layout.addWidget(self.lbl_feature_status)
 
             mach_row = QHBoxLayout()
             mach_row.addWidget(QLabel(tr("lic_machine_id", lang)))
@@ -1207,6 +1229,14 @@ if HAS_QT:
             btn_row1.addWidget(btn_reverify)
             layout.addLayout(btn_row1)
 
+            feature_row = QHBoxLayout()
+            self.btn_refresh_features = QPushButton(
+                "تحديث صلاحيات الميزات الآن" if lang.startswith("ar") else "Refresh Pro feature access now"
+            )
+            self.btn_refresh_features.clicked.connect(self._refresh_feature_entitlements)
+            feature_row.addWidget(self.btn_refresh_features)
+            layout.addLayout(feature_row)
+
             btn_row2 = QHBoxLayout()
             self.btn_gumroad = QPushButton(tr("btn_buy_gumroad", lang))
             self.btn_gumroad.setObjectName("GumroadPurchaseButton")
@@ -1223,7 +1253,72 @@ if HAS_QT:
                 btn_row2.addWidget(btn_manual_pay)
             layout.addLayout(btn_row2)
             self._refresh_status_label()
+            self._refresh_feature_status_display()
             self._start_server_metadata_refresh()
+
+        def _feature_status_text(self, diagnostics: Dict[str, Any]) -> str:
+            lang = self.controller.lang
+            status = str(diagnostics.get("status") or "not_started")
+            local_plan = str(diagnostics.get("local_plan") or "unknown")
+            snapshot_plan = str(diagnostics.get("snapshot_plan") or "none")
+            enabled = int(diagnostics.get("snapshot_pro_enabled_count") or 0)
+            total = int(diagnostics.get("snapshot_feature_count") or 0)
+            error = str(diagnostics.get("error_code") or "")
+            channel = str(diagnostics.get("channel") or "unknown")
+            request_has_license = bool(diagnostics.get("request_has_license"))
+            if status in ("valid", "offline_valid") and snapshot_plan == "pro" and total:
+                if lang.startswith("ar"):
+                    source = "مخزن دون اتصال" if status == "offline_valid" else "السيرفر"
+                    return f"صلاحيات الميزات: Pro مؤكدة من {source}. الميزات المسموحة: {enabled}/{total}. قناة الاتصال: {channel}."
+                source = "validated offline cache" if status == "offline_valid" else "server"
+                return f"Feature access: Pro verified from {source}. Enabled: {enabled}/{total}. Channel: {channel}."
+            if status == "plan_mismatch":
+                if lang.startswith("ar"):
+                    return f"الترخيص المحلي: Pro، لكن وثيقة الميزات المستلمة ليست Pro. المفتاح في الطلب: {'موجود' if request_has_license else 'غير موجود'}. لن تُفتح الأدوات حتى تتطابق الوثيقة. السبب: {error or 'PLAN_MISMATCH'}."
+                return f"Local licence: Pro, but the feature document is not Pro. Licence key in request: {'present' if request_has_license else 'missing'}. Reason: {error or 'PLAN_MISMATCH'}."
+            if status == "invalid":
+                if lang.startswith("ar"):
+                    return f"الترخيص المحلي: {local_plan.upper()}، لكن السيرفر أو التحقق رفض وثيقة صلاحيات الميزات. المفتاح في الطلب: {'موجود' if request_has_license else 'غير موجود'}. رمز التشخيص: {error or 'ENTITLEMENT_REJECTED'}."
+                return f"Local licence: {local_plan.upper()}, but the feature document was rejected. Licence key in request: {'present' if request_has_license else 'missing'}. Diagnostic: {error or 'ENTITLEMENT_REJECTED'}."
+            if status == "network_error":
+                if lang.startswith("ar"):
+                    return f"تعذر الاتصال بمسار صلاحيات الميزات. الترخيص المحلي: {local_plan.upper()}. المفتاح في الطلب: {'موجود' if request_has_license else 'غير موجود'}. الرمز: {error or 'NETWORK_ERROR'}."
+                return f"Could not reach feature entitlements. Local licence: {local_plan.upper()}. Licence key in request: {'present' if request_has_license else 'missing'}. Code: {error or 'NETWORK_ERROR'}."
+            if status == "refresh_error":
+                if lang.startswith("ar"):
+                    return f"تعذر تجهيز طلب صلاحيات الميزات محليًا قبل اكتماله. الترخيص المحلي: {local_plan.upper()}. الرمز: {error or 'LOCAL_REFRESH_ERROR'}."
+                return f"Could not prepare the feature-entitlement request locally. Local licence: {local_plan.upper()}. Code: {error or 'LOCAL_REFRESH_ERROR'}."
+            if lang.startswith("ar"):
+                return f"حالة صلاحيات الميزات: {status}. الترخيص المحلي: {local_plan.upper()}. الوثيقة: {snapshot_plan.upper()}."
+            return f"Feature entitlement status: {status}. Local licence: {local_plan.upper()}. Snapshot: {snapshot_plan.upper()}."
+
+        def _refresh_feature_status_display(self, diagnostics: Optional[Dict[str, Any]] = None) -> None:
+            try:
+                details = diagnostics or self.controller.license_mgr.feature_entitlement_diagnostics()
+            except Exception as exc:
+                details = {"status": "refresh_error", "error_code": "LOCAL_" + type(exc).__name__.upper()[:60]}
+            self.lbl_feature_status.setText(self._feature_status_text(details))
+
+        def _refresh_feature_entitlements(self) -> None:
+            existing = getattr(self, "_feature_worker", None)
+            if existing is not None and existing.isRunning():
+                return
+            self.btn_refresh_features.setEnabled(False)
+            self.lbl_feature_status.setText(
+                "جاري تحديث صلاحيات الميزات الموقعة من السيرفر..." if self.controller.lang.startswith("ar")
+                else "Refreshing signed feature permissions from the server..."
+            )
+            worker = FeatureEntitlementWorkerThread(self.controller.license_mgr, self)
+            _track_qt_worker(worker)
+            self._feature_worker = worker
+            worker.done.connect(self._on_feature_entitlements_refreshed)
+            worker.finished.connect(lambda: setattr(self, "_feature_worker", None))
+            worker.start()
+
+        def _on_feature_entitlements_refreshed(self, status: str, diagnostics: Dict[str, Any]) -> None:
+            self.btn_refresh_features.setEnabled(True)
+            self._refresh_feature_status_display(diagnostics)
+            self._refresh_status_label()
 
         def _start_server_metadata_refresh(self) -> None:
             root: QWidget = self
@@ -1243,6 +1338,11 @@ if HAS_QT:
         def _on_server_metadata_loaded(self, data: Any) -> None:
             if isinstance(data, dict):
                 self.controller.license_mgr.apply_server_metadata(data)
+                try:
+                    diagnostics = self.controller.license_mgr.feature_entitlement_diagnostics()
+                except Exception:
+                    diagnostics = None
+                self._refresh_feature_status_display(diagnostics)
             self.btn_gumroad.setEnabled(bool(self.controller.license_mgr.get_gumroad_checkout_url()))
 
         def _open_gumroad_purchase(self) -> None:
@@ -1304,6 +1404,7 @@ if HAS_QT:
             self.btn_reverify.setEnabled(True)
             self._licence_worker = None
             self._refresh_status_label()
+            self._refresh_feature_status_display()
             done(result)
             msg_key = license_message_key(result)
             if result == "ok":
