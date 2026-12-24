@@ -165,6 +165,13 @@ def data_dir() -> Optional[Path]:
     return _data_dir
 
 
+def _local_plan_code() -> str:
+    try:
+        return "pro" if lic.pro_entitlement() else "free"
+    except Exception:
+        return "unknown"
+
+
 def license_id() -> str:
     try:
         snapshot = lic.status()
@@ -260,7 +267,7 @@ def refresh_feature_entitlements(timeout: float = 45.0) -> str:
         features = snapshot.features if snapshot is not None else {}
         enabled = sum(1 for item in features.values() if isinstance(item, dict) and item.get("enabled") is True)
         summary = {
-            "local_plan": "pro" if is_pro() else "free",
+            "local_plan": _local_plan_code(),
             "request_has_license": bool(getattr(client, "license_key", None)),
             "request_license_type": str(getattr(client, "license_type", "") or ""),
             "request_has_license_id": bool(getattr(client, "expected_license_id", None)),
@@ -334,7 +341,7 @@ def _safe_feature_identity_summary() -> Dict[str, Any]:
             "request_has_license_id": bool(license_id()),
         }
     except Exception as exc:
-        return {"local_plan": "pro" if is_pro() else "free",
+        return {"local_plan": _local_plan_code(),
                 "identity_build_error": "LOCAL_" + type(exc).__name__.upper()[:60]}
 
 
@@ -360,7 +367,7 @@ def feature_entitlement_diagnostics() -> Dict[str, Any]:
             "request_has_license_id": bool(license_id()),
         }
     except Exception as exc:
-        identity = {"local_plan": "pro" if is_pro() else "free",
+        identity = {"local_plan": _local_plan_code(),
                     "identity_error": "LOCAL_" + type(exc).__name__.upper()[:60]}
     with _feature_sdk_lock:
         status = _feature_sdk_status
