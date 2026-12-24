@@ -10,6 +10,7 @@ import uuid
 
 import video_studio_build_info as build
 from hmz_entitlements import HMZEntitlementsClient
+from video_studio_i18n import APP_VERSION
 
 
 def main() -> int:
@@ -24,7 +25,7 @@ def main() -> int:
         base_url=expected_origin,
         product_code="VSP",
         device_id="CI-VSP-" + uuid.uuid4().hex.upper(),
-        app_version="1.2.0",
+        app_version=APP_VERSION,
         public_key_b64=key,
         timeout=45.0,
     )
