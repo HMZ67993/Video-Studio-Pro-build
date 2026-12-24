@@ -335,7 +335,7 @@ def _safe_feature_identity_summary() -> Dict[str, Any]:
         from hmz_licensing import license as license_core
         body = license_core.feature_entitlement_request_body()
         return {
-            "local_plan": "pro" if is_pro() else "free",
+            "local_plan": _local_plan_code(),
             "request_has_license": bool(body.get("license_key")),
             "request_license_type": str(body.get("license_type") or ""),
             "request_has_license_id": bool(license_id()),
