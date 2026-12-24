@@ -228,7 +228,8 @@ jobs:
             --include-module=video_studio_entitlement_state `
             --include-module=video_studio_feature_registry `
             --include-module=hmz_entitlements `
-            --include-package=cryptography `            --include-package=asyncio `
+            --include-package=cryptography `
+            --include-package=asyncio `
             --include-module=ctypes.wintypes `
             --include-package=arabic_reshaper `
             --include-package=bidi `
