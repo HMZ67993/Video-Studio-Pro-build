@@ -210,7 +210,17 @@ class HMZEntitlementsClient:
             if status == 429 or status >= 500:
                 raise EntitlementTransportError(f"License server temporarily unavailable ({status})")
             if status < 200 or status >= 300:
-                raise EntitlementError(f"License server rejected request ({status})")
+                # Only surface the Worker's machine-readable error code. Never include its
+                # response message/body, which could contain customer-supplied data.
+                code = ""
+                try:
+                    error_body = json.loads(bytes(raw).decode("utf-8"))
+                    candidate = error_body.get("code") if isinstance(error_body, dict) else ""
+                    if isinstance(candidate, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", candidate):
+                        code = candidate.upper().replace("-", "_").replace(".", "_")
+                except (UnicodeError, ValueError, TypeError):
+                    pass
+                raise EntitlementError("SERVER_" + (code or f"HTTP_{status}"))
         except EntitlementError:
             raise
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
