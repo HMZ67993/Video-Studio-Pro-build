@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import pytest
+
 import video_studio_entitlements as gates
 
 
@@ -227,4 +230,39 @@ def test_entitlement_refresh_detects_local_pro_vs_free_snapshot_mismatch(monkeyp
     assert licensing._feature_sdk_status == "plan_mismatch"
     assert licensing._feature_sdk_error_code == "LOCAL_PRO_BUT_SNAPSHOT_NOT_PRO"
     assert licensing._feature_sdk_identity_summary["snapshot_feature_count"] == 2
+
+def test_sdk_preserves_safe_server_denial_code_without_response_message_or_serial():
+    import base64
+    from hmz_entitlements import EntitlementError, HMZEntitlementsClient
+
+    serial = "HMZ-VSP-SECRET-TEST-SERIAL"
+    private_message = "customer message must never appear in diagnostics"
+
+    def transport(url, data, headers, timeout, max_bytes):
+        body = json.loads(data.decode("utf-8"))
+        assert body["license_key"] == serial
+        return 403, json.dumps({
+            "ok": False,
+            "code": "DEVICE_NOT_REGISTERED",
+            "message": private_message,
+        }).encode("utf-8")
+
+    client = HMZEntitlementsClient(
+        base_url="https://hmz-license-server.hmz-bytes.workers.dev",
+        product_code="VSP",
+        device_id="ABCD-1234-EF56-7890",
+        app_version="1.2.0",
+        public_key_b64=base64.b64encode(b"\x22" * 32).decode("ascii"),
+        license_key=serial,
+        license_type="manual",
+        expected_license_id="license-uuid-for-test",
+        timeout=45.0,
+        transport=transport,
+    )
+    with pytest.raises(EntitlementError) as error:
+        client.refresh()
+
+    assert str(error.value) == "SERVER_DEVICE_NOT_REGISTERED"
+    assert serial not in str(error.value)
+    assert private_message not in str(error.value)
 
