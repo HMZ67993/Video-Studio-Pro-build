@@ -619,3 +619,5 @@ jobs:
           HMZ_INTEGRATION_HEAVY: "1"
         run: python -m pytest -q tests/test_integration_pipeline.py -s -rs --durations=12
 
+
+# Build request: include the Pro entitlement diagnostics and refresh control.
