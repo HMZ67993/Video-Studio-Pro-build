@@ -362,7 +362,7 @@ def feature_entitlement_diagnostics() -> Dict[str, Any]:
         from hmz_licensing import license as license_core
         request_body = license_core.feature_entitlement_request_body()
         identity = {
-            "local_plan": "pro" if is_pro() else "free",
+            "local_plan": _local_plan_code(),
             "request_has_license": bool(request_body.get("license_key")),
             "request_license_type": str(request_body.get("license_type") or ""),
             "request_has_license_id": bool(license_id()),
