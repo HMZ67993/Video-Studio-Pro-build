@@ -51,7 +51,8 @@ def main() -> int:
         probe = urllib.request.Request(
             expected_origin + "/api/v1/features/entitlements",
             data=probe_body,
-            headers={"Accept": "application/json", "Content-Type": "application/json"},
+            headers={"Accept": "application/json", "Content-Type": "application/json",
+                     "User-Agent": "HMZ-Bytes-VSP-Entitlement-Smoke/1.0"},
             method="POST",
         )
         try:
