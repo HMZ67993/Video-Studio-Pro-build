@@ -191,7 +191,12 @@ class HMZEntitlementsClient:
     def _request(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         data = None if body is None else json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         url = self.base_url + path
-        headers = {"Accept": "application/json"}
+        # Cloudflare Browser Integrity Check blocks urllib's default Python User-Agent
+        # on workers.dev (Error 1010). Identify this native client explicitly.
+        headers = {
+            "Accept": "application/json",
+            "User-Agent": f"HMZ-Bytes-{self.product_code}/{self.app_version}",
+        }
         if data is not None:
             headers["Content-Type"] = "application/json"
         try:
