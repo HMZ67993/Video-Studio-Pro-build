@@ -63,21 +63,38 @@ def mark_locked_families(combo: QComboBox, lang: str) -> int:
     with a symbol in it. The real family is stored on every row here, mark or no mark, and
     `family_name()` is how the rest of the code asks for it.
     """
-    # Do not shortcut on the local Pro licence: the signed server document may independently
-    # deny custom fonts for a particular binding, even when the licence itself is Pro.
+    # Every non-free family shares one policy decision. Calling font_allowed() for each row
+    # re-read and re-validated the local entitlement document hundreds of times while opening
+    # the popup. Resolve the signed policy once, then only touch rows whose state actually changes.
+    custom_fonts_allowed = ent.allowed("custom_fonts")
+    free_families = {str(name).strip().casefold() for name in ent.free_fonts()}
+    locked_tip = tooltip("custom_fonts", lang) if not custom_fonts_allowed else ""
     model = combo.model()
     marked = 0
     for row in range(combo.count()):
-        family = combo.itemText(row).replace(LOCK_MARK, "").strip()
-        combo.setItemData(row, family, FAMILY_ROLE)
-        if not family or ent.font_allowed(family):
+        text = combo.itemText(row)
+        stored = combo.itemData(row, FAMILY_ROLE)
+        text_family = text.replace(LOCK_MARK, "").strip()
+        family = stored.strip() if isinstance(stored, str) and stored.strip() == text_family else text_family
+        if not family:
             continue
-        if LOCK_MARK not in combo.itemText(row):
-            combo.setItemText(row, family + LOCK_MARK)
+        if not isinstance(stored, str) or stored.strip() != family:
+            combo.setItemData(row, family, FAMILY_ROLE)
+
+        should_lock = not custom_fonts_allowed and family.casefold() not in free_families
+        has_lock = LOCK_MARK in text
         item = model.item(row) if hasattr(model, "item") else None
-        if item is not None:
-            item.setToolTip(tooltip("custom_fonts", lang))
-        marked += 1
+        if should_lock:
+            if not has_lock:
+                combo.setItemText(row, family + LOCK_MARK)
+            if item is not None and item.toolTip() != locked_tip:
+                item.setToolTip(locked_tip)
+            marked += 1
+        else:
+            if has_lock:
+                combo.setItemText(row, family)
+            if item is not None and has_lock:
+                item.setToolTip("")
     return marked
 
 
