@@ -240,6 +240,7 @@ def test_sdk_preserves_safe_server_denial_code_without_response_message_or_seria
 
     def transport(url, data, headers, timeout, max_bytes):
         body = json.loads(data.decode("utf-8"))
+        assert headers["User-Agent"].startswith("HMZ-Bytes-Entitlements/1.0.0")
         assert body["license_key"] == serial
         return 403, json.dumps({
             "ok": False,
