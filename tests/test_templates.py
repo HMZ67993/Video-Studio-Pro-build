@@ -160,6 +160,32 @@ class ApplyTests(unittest.TestCase):
                     self.assertAlmostEqual(ys.mean() / h, slot.y, delta=0.04,
                                            msg=f"{item.id}/{slot.key} y at {aspect}")
 
+    def test_template_layout_measurement_uses_a_reduced_surface(self):
+        """Placement needs bounds, not a full-HD pixel buffer for every text slot."""
+        import numpy as np
+        from unittest import mock
+
+        style = core.TextStyleSettings(text="Performance check", font_size=80)
+        observed = {}
+
+        def fake_render(_style, width, height):
+            observed["size"] = (width, height)
+            alpha = np.zeros((height, width), dtype=np.float32)
+            alpha[20:40, 30:90] = 1.0
+            return np.zeros((height, width, 3), dtype=np.uint8), alpha
+
+        with mock.patch.object(templates, "render_text_layer", side_effect=fake_render):
+            bounds = templates._rendered_text_bounds(style, 1920, 1080)
+
+        self.assertIsNotNone(bounds)
+        sample_width, sample_height = observed["size"]
+        self.assertLess(sample_width, 1920)
+        self.assertLess(sample_height, 1080)
+        self.assertAlmostEqual(bounds[0], 30 * 1920 / sample_width, places=5)
+        self.assertAlmostEqual(bounds[1], 20 * 1080 / sample_height, places=5)
+        self.assertAlmostEqual(bounds[2], 90 * 1920 / sample_width, places=5)
+        self.assertAlmostEqual(bounds[3], 40 * 1080 / sample_height, places=5)
+
     def test_the_name_plate_lines_share_a_right_edge(self):
         """Two lines aligned to the frame margin by their own font size do not line up."""
         import numpy as np

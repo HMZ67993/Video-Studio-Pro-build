@@ -158,8 +158,10 @@ class TextEditorPanel(QScrollArea):
         _show_popup = self.cmb_font.showPopup
 
         def _mark_then_show() -> None:
-            self._mark_pro_fonts()
+            # QFontComboBox may populate its model as the popup opens. Mark after Qt has
+            # prepared the rows; the popup is painted after this callback returns.
             _show_popup()
+            self._mark_pro_fonts()
 
         self.cmb_font.showPopup = _mark_then_show
         self.sp_size = self._spin(6, 500, 1, "font_size", 0)
