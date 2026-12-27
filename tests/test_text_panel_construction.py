@@ -206,6 +206,7 @@ class FamilyIdentityTests(unittest.TestCase):
         with mock.patch.object(locks.ent, "allowed", return_value=True):
             locks.mark_locked_families(combo, "en")
         self.assertNotIn(locks.LOCK_MARK, combo.itemText(1))
+        combo.setCurrentIndex(1)
         self.assertEqual(locks.family_name(combo), "Custom Family")
 
 
