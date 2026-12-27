@@ -182,6 +182,32 @@ class FamilyIdentityTests(unittest.TestCase):
         self.assertFalse(ent.font_allowed(combo.currentText()),
                          "this is the defect: the reported family carries the mark")
 
+    def test_font_permission_is_resolved_once_for_the_entire_list(self):
+        combo = QComboBox()
+        combo.addItems(["Segoe UI", "First Custom Family", "Second Custom Family",
+                        "Third Custom Family"])
+        with mock.patch.object(locks.ent, "allowed", return_value=False) as permission, \
+             mock.patch.object(locks, "tooltip", return_value="Locked font"):
+            marked = locks.mark_locked_families(combo, "en")
+        self.assertEqual(permission.call_count, 1,
+                         "all custom families share one signed custom_fonts policy decision")
+        self.assertEqual(marked, 3)
+        self.assertIn(locks.LOCK_MARK, combo.itemText(1))
+        self.assertIn(locks.LOCK_MARK, combo.itemText(2))
+        self.assertIn(locks.LOCK_MARK, combo.itemText(3))
+
+    def test_cached_font_marks_are_removed_when_custom_fonts_become_allowed(self):
+        combo = QComboBox()
+        combo.addItems(["Segoe UI", "Custom Family"])
+        with mock.patch.object(locks.ent, "allowed", return_value=False), \
+             mock.patch.object(locks, "tooltip", return_value="Locked font"):
+            locks.mark_locked_families(combo, "en")
+        self.assertIn(locks.LOCK_MARK, combo.itemText(1))
+        with mock.patch.object(locks.ent, "allowed", return_value=True):
+            locks.mark_locked_families(combo, "en")
+        self.assertNotIn(locks.LOCK_MARK, combo.itemText(1))
+        self.assertEqual(locks.family_name(combo), "Custom Family")
+
 
 if __name__ == "__main__":
     unittest.main()
