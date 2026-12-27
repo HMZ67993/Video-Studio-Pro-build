@@ -2983,15 +2983,18 @@ if HAS_QT:
             self.timeline_widget.update()
             self.preview_canvas.refresh_frame()
 
-        def refresh_all(self) -> None:
+        def refresh_all(self, refresh_media: bool = True, refresh_audio: bool = True) -> None:
             if not self._editor_built:
                 return
             if self.preview_audio is not None:
                 self.preview_audio.project_changed()
-            # One cache invalidation + one preview request (the old sequence requested the same frame twice).
+            # One cache invalidation + one preview request. Media/audio browsers are independent
+            # views and can be skipped for operations (such as text templates) that do not alter them.
             self.timeline_widget.invalidate()
-            self.browser_tabs.refresh_media()
-            self.browser_tabs.refresh_audio()
+            if refresh_media:
+                self.browser_tabs.refresh_media()
+            if refresh_audio:
+                self.browser_tabs.refresh_audio()
             self.inspector_tabs.load_clip()
             self.cmb_aspect.blockSignals(True)
             self.cmb_aspect.setCurrentText(self.controller.project.aspect_ratio)
@@ -3289,7 +3292,8 @@ if HAS_QT:
         def _open_templates(self) -> None:
             dialog = TemplatesDialog(self.controller, self)
             if dialog.exec() == QDialog.DialogCode.Accepted:
-                self.refresh_all()
+                # A text-only template does not change the media bin or audio browser.
+                self.refresh_all(refresh_media=False, refresh_audio=False)
 
         def _open_guide(self) -> None:
             GuideDialog(self.controller, self).exec()
@@ -3318,9 +3322,9 @@ if HAS_QT:
             self._build_editor_ui()
             self._session_started = True
             self._stack.setCurrentWidget(self.editor_page)
+            # refresh_all already invalidates the timeline and refreshes the preview at the
+            # current playhead. Re-rendering both immediately afterwards duplicated expensive work.
             self.refresh_all()
-            self.preview_canvas.refresh_frame()
-            self.timeline_widget.update()
 
         def _confirm_drop_recovery(self) -> bool:
             """Starting something else would overwrite the crash-recovery copy: ask first. True = OK to go on."""
@@ -3336,7 +3340,8 @@ if HAS_QT:
         def _home_new(self, aspect: str) -> None:
             if not self._confirm_drop_recovery() or not self._confirm_discard_changes():
                 return
-            self._new_project(aspect if aspect in ASPECT_RATIOS else "16:9")
+            # show_editor performs the one required refresh after the project is replaced.
+            self._new_project(aspect if aspect in ASPECT_RATIOS else "16:9", refresh=False)
             self.show_editor()
 
         def _home_open_dialog(self) -> None:
@@ -3750,7 +3755,7 @@ if HAS_QT:
             self.timeline_widget.selected_track_id = trk.id
             self.timeline_widget.invalidate()
 
-        def _new_project(self, aspect: str = "16:9") -> None:
+        def _new_project(self, aspect: str = "16:9", refresh: bool = True) -> None:
             lang = self.controller.lang
             self.controller.project = VideoStudioProject(name=tr("new_project_default_name", lang), aspect_ratio=aspect)
             self.controller.project.stabilization_cache_dir = get_app_data_dir(self.controller.custom_data_dir) / "stabilization"
@@ -3758,7 +3763,8 @@ if HAS_QT:
             self.controller._seed_demo_timeline()
             self.controller.current_project_path = ""
             self.controller.mark_saved()
-            self.refresh_all()
+            if refresh:
+                self.refresh_all()
 
         def _on_new_project(self) -> None:
             if not self._confirm_discard_changes():
