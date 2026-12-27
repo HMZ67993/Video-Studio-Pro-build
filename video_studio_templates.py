@@ -168,30 +168,48 @@ def slot_x(slot: TextSlot, lang: str) -> float:
     return slot.x
 
 
-def _text_box(style: TextStyleSettings, width: int, height: int):
-    """(centre x, centre y, half width, half height) of where this text actually draws."""
+def _rendered_text_bounds(style: TextStyleSettings, width: int, height: int):
+    """Measure the visible text bounds without allocating a full-resolution RGBA/BGR frame.
+
+    Template placement only needs geometry. Rendering a 1920x1080 (or larger) transparent frame
+    for every text slot made opening/inserting a template needlessly expensive. The renderer scales
+    font metrics and effects from the canvas height, so a reduced canvas gives the same layout at a
+    smaller raster size. Keep the effective font at >=10 px (the renderer's own floor), then map
+    the measured bounds back into project coordinates.
+    """
     try:
-        _bgr, alpha = render_text_layer(style, width, height)
-        x0, y0, x1, y1 = alpha_bounds(alpha)
+        effective_font_px = max(10.0, float(style.font_size) * float(height) / 1080.0)
+        sample_scale = min(1.0, max(0.25, 10.0 / effective_font_px))
+        sample_width = max(1, int(round(width * sample_scale)))
+        sample_height = max(1, int(round(height * sample_scale)))
+        _bgr, alpha = render_text_layer(style, sample_width, sample_height)
+        bounds = alpha_bounds(alpha)
     except Exception:
         return None
+    if not bounds:
+        return None
+    x0, y0, x1, y1 = bounds
+    sx, sy = width / float(sample_width), height / float(sample_height)
+    return x0 * sx, y0 * sy, x1 * sx, y1 * sy
+
+
+def _text_box(style: TextStyleSettings, width: int, height: int):
+    """(centre x, centre y, half width, half height) of where this text actually draws."""
+    bounds = _rendered_text_bounds(style, width, height)
+    if bounds is None:
+        return None
+    x0, y0, x1, y1 = bounds
     if x1 <= x0 or y1 <= y0:
         return None
     return ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0, (y1 - y0) / 2.0)
 
 
 def _text_anchor(style: TextStyleSettings, width: int, height: int) -> Tuple[Optional[float], Optional[float]]:
-    """Centre of where this text actually draws, in frame pixels, before any pos offset.
-
-    Measured by rendering the real layer: the renderer's default anchor depends on the style, the
-    alignment and the text itself, so a constant here would be a guess that drifts with any change
-    to the text renderer.
-    """
-    try:
-        _bgr, alpha = render_text_layer(style, width, height)
-        x0, y0, x1, y1 = alpha_bounds(alpha)
-    except Exception:
+    """Centre of where this text actually draws, in frame pixels, before any pos offset."""
+    bounds = _rendered_text_bounds(style, width, height)
+    if bounds is None:
         return None, None
+    x0, y0, x1, y1 = bounds
     if x1 <= x0 or y1 <= y0:
         return None, None
     return (x0 + x1) / 2.0, (y0 + y1) / 2.0
