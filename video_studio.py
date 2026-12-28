@@ -3958,6 +3958,8 @@ if HAS_QT:
                 if getattr(self, "_export_without_audio", False):
                     audio_state = "skipped_no_ffmpeg"
                 msg += "\n\n" + tr({"mixed": "export_audio_mixed", "skipped_no_ffmpeg": "export_audio_skipped"}.get(audio_state, "export_audio_none"), lang)
+                if info.get("gpu_fallback"):
+                    msg += "\n\n" + tr("export_gpu_fallback", lang)
                 QMessageBox.information(self, "HMZ", msg)
             elif cancelled:
                 QMessageBox.information(self, "HMZ", tr("export_cancelled_msg", lang))

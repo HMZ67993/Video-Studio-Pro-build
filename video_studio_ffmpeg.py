@@ -231,8 +231,23 @@ def has_audio_stream(ffmpeg: str, media_path: str, _cache: Dict[str, bool] = {})
     return res
 
 
-def detect_nvenc(ffmpeg: str) -> bool:
-    """True only if h264_nvenc really encodes a frame on this machine (the encoder can be listed without a GPU)."""
+_NVENC_CACHE: Dict[str, bool] = {}
+
+
+def detect_nvenc(ffmpeg: str, use_cache: bool = True) -> bool:
+    """True only if h264_nvenc really encodes a frame on this machine (the encoder can be listed without a GPU).
+
+    The probe runs two FFmpeg processes, so its answer is remembered per binary: the export dialog
+    asks on every open and the export asks again.
+    """
+    if use_cache and ffmpeg in _NVENC_CACHE:
+        return _NVENC_CACHE[ffmpeg]
+    answer = _probe_nvenc(ffmpeg)
+    _NVENC_CACHE[ffmpeg] = answer
+    return answer
+
+
+def _probe_nvenc(ffmpeg: str) -> bool:
     rc, text = _run([ffmpeg, "-hide_banner", "-encoders"], timeout=20)
     if rc != 0 or "h264_nvenc" not in text:
         return False
@@ -668,10 +683,15 @@ def decode_pcm_mono(ffmpeg: str, media_path: str, rate: int = 22050, max_seconds
 # Encoder arguments
 # ---------------------------------------------------------------------------
 QUALITY_CRF = {"high": 18, "balanced": 23, "compact": 28}
+# Quality still picks the bitrate (CRF); the preset only decides how hard the encoder works for it.
+X264_PRESET = {"high": "medium", "balanced": "veryfast", "compact": "superfast"}
 
 
 def video_encoder_args(quality: str = "balanced", use_gpu: bool = False, nvenc_ok: bool = False) -> List[str]:
     crf = QUALITY_CRF.get(quality, 23)
     if use_gpu and nvenc_ok:
         return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str(crf + 2), "-b:v", "0", "-pix_fmt", "yuv420p"]
-    return ["-c:v", "libx264", "-preset", "medium" if quality != "compact" else "faster", "-crf", str(crf), "-pix_fmt", "yuv420p"]
+    # The preset is the speed dial. At the same CRF, veryfast costs a few percent more bytes than
+    # medium and encodes roughly 1.5-2x faster; medium was the default for every export and was the
+    # second largest cost after compositing on a mid-range CPU.
+    return ["-c:v", "libx264", "-preset", X264_PRESET.get(quality, "veryfast"), "-crf", str(crf), "-pix_fmt", "yuv420p"]

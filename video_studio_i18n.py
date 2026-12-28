@@ -384,6 +384,8 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
                                  "Audio mixing stopped responding, so the export was cancelled. Try fewer audio clips or run it again."),
     "update_store_managed": ("هذا الإصدار من Microsoft Store، والتحديثات تأتي من المتجر نفسه.",
                              "This is the Microsoft Store build; updates are delivered by the Store."),
+    "export_gpu_fallback": ("طُلِب ترميز كرت الشاشة (NVENC) لكنه غير متاح على هذا الجهاز، فتم الترميز بالمعالج. توقّع وقتاً أطول.",
+                            "GPU encoding (NVENC) was requested but is not available on this machine, so the CPU encoder was used. Expect a longer export."),
     "export_fail_msg": ("فشل التصدير:\n{err}", "Export failed:\n{err}"),
     "audio_preparing": ("جارٍ تجهيز صوت المعاينة…", "Preparing preview audio…"),
     "audio_unavailable_hint": ("لسماع الصوت أثناء المعاينة ثبّت FFmpeg (من نافذة التنبيه أو عند التصدير).", "To hear audio during preview install FFmpeg (from the prompt or when exporting)."),
