@@ -221,6 +221,18 @@ def _anim_state(ts: Any, local_t: Optional[float], duration: Optional[float]) ->
     return p_in, p_out, str(_g(ts, "animation_in", "none")), str(_g(ts, "animation_out", "none"))
 
 
+def _style_signature(ts: Any) -> Tuple[Any, ...]:
+    """A complete, cheap key for a text style: one attribute read per field.
+
+    This runs for every visible text clip on every frame. Building it with asdict() plus a sorted
+    list of str() values cost about 30 microseconds a call; this costs about two.
+    """
+    fields = getattr(ts, "__dataclass_fields__", None)
+    if fields:
+        return tuple(getattr(ts, name, None) for name in fields)
+    return tuple(sorted((k, str(v)) for k, v in dict(vars(ts)).items()))
+
+
 def _blur_alpha(mask: Image.Image, radius: float) -> Image.Image:
     return mask.filter(ImageFilter.GaussianBlur(max(0.1, radius))) if radius > 0 else mask
 
@@ -439,8 +451,8 @@ def render_text_layer(
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Render styled text to (bgr uint8 HxWx3, alpha float32 HxW in 0..1). Position offsets are applied by the compositor."""
     p_in, p_out, a_in, a_out = _anim_state(ts, local_t, duration)
-    d = asdict(ts) if is_dataclass(ts) else dict(vars(ts))
-    key = (width, height, anchor_y, round(p_in, 2), round(p_out, 2), a_in, a_out, flip_h, flip_v, tuple(sorted((k, str(v)) for k, v in d.items())))
+    key = (width, height, anchor_y, round(p_in, 2), round(p_out, 2), a_in, a_out, flip_h, flip_v,
+           _style_signature(ts))
     with _CACHE_LOCK:
         hit = _CACHE.get(key)
         if hit is not None:
