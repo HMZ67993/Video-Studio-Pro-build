@@ -51,3 +51,18 @@ def no_modal_dialogs(monkeypatch):
             monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: answer))
         except Exception:
             pass
+
+
+def pro_snapshot_patch():
+    """A copy that is Pro because a signed snapshot says so.
+
+    The owner's rule of 28 December 2026: a machine with no signed snapshot behaves as Free, so the
+    local licence (is_pro/plan) no longer opens a gate. Tests that used to simulate a Pro copy by
+    patching is_pro or plan patch this instead, and keep asserting the same thing about the UI.
+    """
+    from unittest import mock
+
+    import video_studio_entitlements as entitlements
+
+    return mock.patch.object(entitlements, "_sdk_feature_decision",
+                             side_effect=lambda feature_id: (True, "sdk"))

@@ -373,6 +373,10 @@ def feature_decision(feature_id: str, now: int = 0):
         return False, "blocked"
     sdk_decision = _sdk_feature_decision(feature_id)
     if sdk_decision is not None:
+        if key not in GATES:
+            # A Free feature is never gated by the server snapshot, not even by a snapshot that
+            # disagrees with the local licence. The gate answers only for Pro.
+            return True, "free"
         state = _state()
         if state.get("_status") not in ("corrupt", "unavailable"):
             product, licence, device = _identity()
@@ -385,34 +389,46 @@ def feature_decision(feature_id: str, now: int = 0):
                 return False, "override_denied"
         return sdk_decision
     state = _state()
-    if state.get("_status") in ("corrupt", "unavailable"):
-        return False, "entitlement_state_" + str(state.get("_status"))
     product, licence, device = _identity()
-    payload = state.get("document")
+    payload = state.get("document") if state.get("_status") not in ("corrupt", "unavailable") else None
     parsed, _ = entitlement_document.parse(payload, registry.ALL_IDS) if isinstance(payload, dict) else (None, "")
     stored = bool(parsed and parsed.product_code == product and parsed.license_id == licence
                   and parsed.device_id == entitlement_document.device_fingerprint(device))
-    binding = entitlement_state.binding_key(product, licence, device)
-    expected = stored or entitlement_state.mode(state) == entitlement_state.MANDATORY or entitlement_state.ever_accepted(
-        state, product, licence, device)
     if stored:
         current = document_state(now or int(time.time()))
         if current != entitlement_document.DocumentState.VALID.value:
-            return False, "entitlement_document_" + current
+            # A document we hold but cannot vouch for is treated exactly like one we never had:
+            # the machine is back to the no-snapshot decision instead of being locked. The reason
+            # keeps naming the document problem so diagnostics stay useful.
+            allowed, _ = _no_snapshot_decision(key)
+            return allowed, "entitlement_document_" + current
         features = _document_features()
         base = _document_grants(features, feature_id)
         base_reason = "ok" if base else "not_in_document"
-    elif expected:
-        return False, "entitlement_document_missing"
     else:
-        base = is_pro() if key in GATES else True
-        base_reason = "plan_only" if base else "licence"
-    override = _verified_override(state, feature_id, product, licence, device, clock_floor(now or int(time.time())))
-    if override is True:
-        return True, "override_grant"
-    if override is False:
-        return False, "override_denied"
+        return _no_snapshot_decision(key)
+    if state.get("_status") not in ("corrupt", "unavailable"):
+        override = _verified_override(state, feature_id, product, licence, device, clock_floor(now or int(time.time())))
+        if override is True:
+            return True, "override_grant"
+        if override is False:
+            return False, "override_denied"
     return base, base_reason
+
+
+def _no_snapshot_decision(key: str):
+    """THE decision for a machine with no signed snapshot it can vouch for.
+
+    This machine has never held a snapshot, or the one it holds does not verify. It behaves as
+    Free: every Pro gate is off, every Free feature stays on. That is the owner's rule - Pro is
+    activation over the network, so a paying customer cannot be in this state without having
+    received a snapshot first, and a machine with nothing signed must not be able to grant Pro.
+
+    This is the single place to change if that ever becomes "fall back to the local licence".
+    """
+    if key in GATES:
+        return False, "no_snapshot"
+    return True, "free"
 
 
 def _document_grants(features: Dict[str, bool], feature_id: str) -> bool:

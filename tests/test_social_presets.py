@@ -17,7 +17,9 @@ import video_studio as vs  # noqa: E402
 import video_studio_core as core  # noqa: E402
 import video_studio_entitlements as entitlements  # noqa: E402
 import video_studio_social as social  # noqa: E402
-from unittest import mock  # noqa: E402
+from unittest import mock
+
+from conftest import pro_snapshot_patch  # noqa: E402
 
 
 class PresetTableTests(unittest.TestCase):
@@ -77,6 +79,10 @@ class ExportDialogPresetTests(unittest.TestCase):
         patcher = mock.patch.object(entitlements, "plan", lambda: entitlements.PRO)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Pro now means a signed snapshot, not the local plan.
+        snapshot = pro_snapshot_patch()
+        snapshot.start()
+        self.addCleanup(snapshot.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -96,7 +102,9 @@ class ExportDialogPresetTests(unittest.TestCase):
 
     def test_a_free_copy_is_offered_the_presets_and_refused_with_the_reason(self):
         """Shown but locked: choosing one explains, and the dialog stays on Custom."""
-        with mock.patch.object(entitlements, "plan", lambda: entitlements.FREE):
+        with mock.patch.object(entitlements, "plan", lambda: entitlements.FREE), \
+                mock.patch.object(entitlements, "_sdk_feature_decision", return_value=None):
+            # No signed snapshot: the free copy's state, whatever the local plan says.
             dialog = vs.ExportDialog(self.controller)
             combo = dialog.findChild(QComboBox, "ExportPresetCombo")
             self.assertGreater(combo.count(), 1, "a free copy must still see the presets")

@@ -24,6 +24,8 @@ import video_studio_core as core  # noqa: E402
 import video_studio_stickers as stickers  # noqa: E402
 import video_studio_templates as templates  # noqa: E402
 
+from conftest import pro_snapshot_patch
+
 
 class TemplateTableTests(unittest.TestCase):
     def test_every_review_category_has_at_least_one_template(self):
@@ -248,6 +250,10 @@ class TemplatesDialogTests(unittest.TestCase):
         patcher = mock.patch.object(entitlements, "plan", lambda: entitlements.PRO)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Pro now means a signed snapshot, not the local plan.
+        snapshot = pro_snapshot_patch()
+        snapshot.start()
+        self.addCleanup(snapshot.stop)
 
     def tearDown(self):
         self.tmp.cleanup()

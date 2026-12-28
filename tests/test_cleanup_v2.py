@@ -5,6 +5,8 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+
+from conftest import pro_snapshot_patch
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -45,7 +47,7 @@ class TestV2(unittest.TestCase):
     def test_stickers_share_one_visible_lane(self):
         # Pro, because every built-in sticker is behind the sticker_library gate now that the
         # gate lives in add_sticker_to_timeline rather than only in the button that calls it.
-        with mock.patch.object(entitlements, "is_pro", return_value=True), \
+        with pro_snapshot_patch(), \
                 tempfile.TemporaryDirectory() as d:
             ctl = vs.StudioAppController(custom_data_dir=Path(d))
             a = sticker_file("star", ctl.stickers_dir(), "#FFD60A")
@@ -64,7 +66,7 @@ class TestV2(unittest.TestCase):
 
     def test_sticker_names_and_import(self):
         # An own-image sticker is a Pro feature, and the gate is in add_sticker_to_timeline.
-        with mock.patch.object(entitlements, "is_pro", return_value=True), \
+        with pro_snapshot_patch(), \
                 tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as src:
             ctl = vs.StudioAppController(custom_data_dir=Path(d))
             f = Path(src) / "my_logo.png"

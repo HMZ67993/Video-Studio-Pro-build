@@ -14,6 +14,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
+from conftest import pro_snapshot_patch
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,6 +78,9 @@ class ControlTestBase(unittest.TestCase):
         stack = ExitStack()
         stack.enter_context(mock.patch.object(ent, "plan", lambda: plan))
         stack.enter_context(mock.patch("video_studio_licensing.feature_entitlement_allows", return_value=None))
+        if plan == ent.PRO:
+            # Pro now means a signed snapshot, not the local plan.
+            stack.enter_context(pro_snapshot_patch())
         return stack
 
     def add_text_clip(self, family="Tahoma"):

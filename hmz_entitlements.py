@@ -108,14 +108,23 @@ class EntitlementSnapshot:
 
     @property
     def is_expired(self) -> bool:
+        """True when the snapshot is past its expires_at.
+
+        Expired means stale, not untrusted. The payload is still signed by the server's key, so the
+        gate keeps honouring it and keeps trying to refresh; expiry on its own never locks a
+        feature. Only a missing or unverifiable snapshot changes the answer.
+        """
         try:
             return int(time.time()) >= int(self.payload.get("expires_at", 0))
         except (TypeError, ValueError, OverflowError):
             return True
 
     def allows(self, feature_id: str, offline: bool | None = None) -> bool:
+        # Expiry is deliberately not consulted here: a signed snapshot stays the server's word
+        # until a refresh replaces it. What matters is the signature (checked before this object
+        # exists) and the feature's own enabled flag.
         item = self.features.get(feature_id)
-        if not isinstance(item, dict) or item.get("enabled") is not True or self.is_expired:
+        if not isinstance(item, dict) or item.get("enabled") is not True:
             return False
         offline_now = self.is_cached if offline is None else bool(offline)
         return not offline_now or item.get("offline_allowed") is True
@@ -290,8 +299,10 @@ class HMZEntitlementsClient:
         now, issued, expires = int(self._clock()), payload.get("issued_at"), payload.get("expires_at")
         if (not isinstance(issued, int) or isinstance(issued, bool)
                 or not isinstance(expires, int) or isinstance(expires, bool)
-                or issued > now + 300 or expires <= now or expires <= issued):
-            raise EntitlementError("Entitlement snapshot is expired or not yet valid")
+                or issued > now + 300 or expires <= issued):
+            # expires <= now is not a rejection any more: an expired snapshot is still a signed
+            # one, and the gate keeps using it until a refresh succeeds.
+            raise EntitlementError("Entitlement snapshot is not yet valid or has an impossible lifetime")
         for field in ("policy_version", "registry_version"):
             value = payload.get(field)
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:

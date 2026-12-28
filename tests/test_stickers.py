@@ -4,6 +4,8 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+
+from conftest import pro_snapshot_patch
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -40,7 +42,7 @@ class TestStickers(unittest.TestCase):
             self.assertTrue(static.exists() and anim.exists())
             self.assertGreater(probe_media_duration(str(anim)), 0.2)
             ctl = vs.StudioAppController(custom_data_dir=Path(d))
-            with mock.patch.object(entitlements, "is_pro", return_value=True):
+            with pro_snapshot_patch():
                 self.assertTrue(ctl.add_sticker_to_timeline(str(anim), 1.0))
             clips = [c for t in ctl.project.tracks for c in t.clips if c.clip_type == "sticker"]
             self.assertEqual(len(clips), 1)

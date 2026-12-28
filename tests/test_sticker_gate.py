@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from conftest import pro_snapshot_patch
+
 ROOT = Path(__file__).parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -59,7 +61,7 @@ class FreeCopyRefusesEveryStickerPath(unittest.TestCase):
 
 class ProCopyStillPlacesStickers(unittest.TestCase):
     def test_a_pro_copy_places_the_same_sticker(self):
-        with mock.patch.object(entitlements, "is_pro", return_value=True), \
+        with pro_snapshot_patch(), \
                 tempfile.TemporaryDirectory() as d:
             ctl = vs.StudioAppController(custom_data_dir=Path(d))
             path = sticker_file("star", ctl.stickers_dir(), "#FFD60A")

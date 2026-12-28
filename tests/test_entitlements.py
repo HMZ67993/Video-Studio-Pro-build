@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from conftest import pro_snapshot_patch
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,11 +33,19 @@ from contextlib import contextmanager
 
 @contextmanager
 def as_plan(plan):
-    """Run as a configured fresh install so transitional plan-only behaviour is realistic."""
+    """Run as a configured fresh install so transitional plan-only behaviour is realistic.
+
+    Pro means a signed snapshot that grants the feature; the local plan alone no longer opens a
+    gate, because a machine with no snapshot behaves as Free.
+    """
     with tempfile.TemporaryDirectory() as directory:
         with mock.patch.object(ent, "plan", lambda: plan), mock.patch.object(
                 ent, "_app_dir", lambda: Path(directory)):
-            yield
+            if plan == ent.PRO:
+                with pro_snapshot_patch():
+                    yield
+            else:
+                yield
 
 
 class GateTests(unittest.TestCase):
