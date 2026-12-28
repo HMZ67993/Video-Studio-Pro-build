@@ -835,7 +835,19 @@ class WhisperAutoCaptionsPlugin(BaseAIPlugin):
 
 
 def captions_to_timeline(project: VideoStudioProject, clip: Optional[TimelineClip], segments: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Create text clips (one per caption line) on an 'AI Subtitles' text track."""
+    """Create text clips (one per caption line) on an 'AI Subtitles' text track.
+
+    Each line is a real subtitle cue, marked with the same metadata the subtitle panel writes, so
+    it is listed and editable there and exports through the cue path. Two things used to be wrong:
+    the clips carried no cue metadata, so the subtitle editor showed an empty list while the lines
+    sat on the timeline, and pos_y was set to 0.36 of the canvas height on top of a renderer that
+    already draws text near the bottom - which pushed every caption below the frame, so nothing
+    appeared during playback or in the export.
+    """
+    import uuid
+
+    from video_studio_subtitles import CUE_KEY, LANG_KEY, has_arabic
+
     base = clip.timeline_start if clip else 0.0
     track = next((t for t in project.tracks if t.track_type == "text" and t.name == "AI Subtitles" and not t.locked), None)
     if track is None:
@@ -861,9 +873,14 @@ def captions_to_timeline(project: VideoStudioProject, clip: Optional[TimelineCli
                 clip_type="text",
                 timeline_start=round(t0 + i * piece, 3),
                 duration=max(0.4, round(piece, 3)),
-                pos_y=canvas_h * 0.36,
                 text_style=TextStyleSettings(text=line, font_size=size, stroke_width=3, bg_enabled=True, bg_opacity=55.0),
             )
+            # The same cue metadata the subtitle panel writes: without it the editor cannot see the
+            # line at all, and the SRT export cannot group it.
+            c.ai_metadata[CUE_KEY] = f"cap{uuid.uuid4().hex[:8]}"
+            c.ai_metadata[LANG_KEY] = "rtl" if has_arabic(line) else "ltr"
+            c.ai_metadata["subtitle_text"] = line
+            c.ai_metadata["subtitle_style"] = "clean"
             c.ai_metadata["caption"] = True
             if clip is not None:
                 c.ai_metadata["transcript_source_clip_id"] = clip.id
