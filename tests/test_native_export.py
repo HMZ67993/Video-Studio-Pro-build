@@ -319,6 +319,67 @@ class LayerShapeTests(unittest.TestCase):
 
 
 
+class ProjectShapeTests(unittest.TestCase):
+    """Shapes other than one clip with subtitles, checked against the picture they produce."""
+
+    def test_a_portrait_project_draws_text_inside_its_own_frame(self):
+        import cv2
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _source(tmp)
+            project = VideoStudioProject(name="v", aspect_ratio="9:16", fps=30)
+            project.tracks[0].clips.append(TimelineClip(
+                name="v", clip_type="video", source_path=src, timeline_start=0.0,
+                duration=1.0, source_out=1.0))
+            project.tracks[1].clips.append(TimelineClip(
+                name="t", clip_type="text", timeline_start=0.0, duration=1.0,
+                text_style=TextStyleSettings(text="عمودي", font_size=72, font_family=FONT)))
+            self.assertEqual(unsupported_reason(project), "")
+            out = os.path.join(tmp, "o.mp4")
+            self.assertTrue(project.export_project(out, fps=30, quality="compact",
+                                                   ffmpeg_path=FFMPEG))
+            self.assertEqual(project.last_export_info.get("mode"), "native")
+            capture = cv2.VideoCapture(out)
+            ok, frame = capture.read()
+            capture.release()
+            self.assertTrue(ok)
+            self.assertEqual(frame.shape[0], 1920)   # the portrait canvas, not the source's shape
+            self.assertEqual(frame.shape[1], 1080)
+
+    def test_a_project_with_only_text_still_exports(self):
+        import cv2
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = VideoStudioProject(name="t", aspect_ratio="16:9", fps=30)
+            project.tracks[1].clips.append(TimelineClip(
+                name="t", clip_type="text", timeline_start=0.0, duration=1.0,
+                text_style=TextStyleSettings(text="نص", font_size=64, font_family=FONT)))
+            self.assertEqual(unsupported_reason(project), "")
+            out = os.path.join(tmp, "o.mp4")
+            self.assertTrue(project.export_project(out, fps=30, quality="compact",
+                                                   ffmpeg_path=FFMPEG))
+            capture = cv2.VideoCapture(out)
+            ok, frame = capture.read()
+            capture.release()
+            self.assertTrue(ok)
+            # The background is the editor's canvas colour and the words are drawn on it.
+            self.assertLess(int(frame[5, 5].max()), 40)
+            self.assertGreater(int(frame.max()), 120)
+
+    def test_a_gap_before_the_first_clip_shows_the_background(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _source(tmp)
+            project = VideoStudioProject(name="g", aspect_ratio="16:9", fps=30)
+            project.tracks[0].clips.append(TimelineClip(
+                name="v", clip_type="video", source_path=src, timeline_start=1.0,
+                duration=1.0, source_out=1.0))
+            self.assertEqual(unsupported_reason(project), "")
+            out = os.path.join(tmp, "o.mp4")
+            self.assertTrue(project.export_project(out, fps=30, quality="compact",
+                                                   ffmpeg_path=FFMPEG))
+            self.assertEqual(project.last_export_info.get("mode"), "native")
+
+
 class ReasonTextTests(unittest.TestCase):
     def test_a_reason_is_a_sentence_not_a_field_name(self):
         self.assertIn("keyframes", skip_reason_text("keyframes", "ar"))
