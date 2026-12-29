@@ -44,6 +44,18 @@ ASS_ANCHOR = 5
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
+def escape_filter_path(path: str) -> str:
+    """A file name that survives FFmpeg's filter-graph parser.
+
+    Inside a filter graph a colon separates an option from its value, so an absolute Windows path
+    arrives as `C` plus a broken option: FFmpeg reported `Unable to parse "original_size" option
+    value "UsersRUNNER~1AppDataLocalTemp..."`. Backslashes are eaten for the same reason. Callers
+    pass a bare file name and run FFmpeg inside that directory; this only has to stop the parser
+    from reading a path as syntax if one ever does arrive.
+    """
+    return str(path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+
 # ---------------------------------------------------------------------------
 # Can this timeline be rendered by FFmpeg alone?
 # ---------------------------------------------------------------------------
@@ -351,7 +363,7 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
                        f"format={fmt}[{out}]")
         base = out
     if ass_path:
-        filters.append(f"[{base}]ass={ass_path}[v]")
+        filters.append(f"[{base}]ass={escape_filter_path(ass_path)}[v]")
         base = "v"
     else:
         filters.append(f"[{base}]null[v]")
@@ -376,14 +388,15 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
 
 def run(cmd: List[str], total_frames: int,
         progress_callback: Optional[Any] = None,
-        cancel_check: Optional[Any] = None) -> Tuple[bool, str, int]:
+        cancel_check: Optional[Any] = None,
+        cwd: Optional[str] = None) -> Tuple[bool, str, int]:
     """Run the export command, reporting progress and honouring cancellation.
 
     Returns (ok, error_text, frames_written).
     """
     err_log = tempfile.TemporaryFile()
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=err_log, text=True, bufsize=1,
+                            stderr=err_log, text=True, bufsize=1, cwd=cwd,
                             creationflags=_CREATE_NO_WINDOW)
     frames = 0
     cancelled = False

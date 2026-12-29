@@ -2707,14 +2707,17 @@ class VideoStudioProject:
         try:
             ass_path = None
             if any(c.clip_type == "text" for trk in self.tracks for c in trk.clips):
-                ass_path = str(work_dir / "overlay.ass")
-                build_ass(self, ass_path, w, h)
+                build_ass(self, str(work_dir / "overlay.ass"), w, h)
+                # The bare name, not the full path: FFmpeg parses a filter argument, and on Windows
+                # "C:\Users\..." is read as an option called C. FFmpeg runs inside work_dir.
+                ass_path = "overlay.ass"
             cmd, _inputs = build_command(self, ffmpeg, out_file, w, h, fps, dur, quality,
                                          use_gpu, ass_path)
             self._compose_seconds += time.monotonic() - started
 
             encode_started = time.monotonic()
-            ok, error_text, frames = run(cmd, total_frames, progress_callback, cancel_check)
+            ok, error_text, frames = run(cmd, total_frames, progress_callback, cancel_check,
+                                         cwd=str(work_dir))
             encode_seconds = time.monotonic() - encode_started
 
             self.last_export_info.update(

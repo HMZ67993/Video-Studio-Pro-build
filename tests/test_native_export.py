@@ -16,7 +16,7 @@ from pathlib import Path
 
 from video_studio_core import TextStyleSettings, TimelineClip, VideoStudioProject
 from video_studio_ffmpeg import encoder_args, pick_h264_encoder
-from video_studio_native import (build_ass, build_command, text_centre,
+from video_studio_native import (build_ass, build_command, escape_filter_path, text_centre,
                                  unsupported_reason, visual_clips)
 from video_studio_subtitles import (POSITION_PRESETS, reposition_clips, resolve_position,
                                     subtitle_clips)
@@ -171,6 +171,29 @@ class CommandTests(unittest.TestCase):
                                    "balanced", False, None)
             graph = cmd[cmd.index("-filter_complex") + 1]
             self.assertIn("colorchannelmixer=aa=0.5000", graph)
+
+
+class FilterPathTests(unittest.TestCase):
+    def test_a_windows_path_cannot_be_read_as_a_filter_option(self):
+        # This failed on the Windows runner: "C:\Users\RUNNER~1\..." reached FFmpeg as an option
+        # called C, and the export died with "Unable to parse original_size option value".
+        escaped = escape_filter_path(r"C:\Users\RUNNER~1\AppData\Local\Temp\x\overlay.ass")
+        self.assertNotIn(":", escaped.replace("\\:", ""))
+        self.assertNotIn("\\", escaped.replace("\\:", ""))
+
+    def test_a_bare_file_name_is_left_alone(self):
+        self.assertEqual(escape_filter_path("overlay.ass"), "overlay.ass")
+
+    def test_the_graph_uses_the_bare_name_and_runs_in_its_own_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = _project(_source(tmp))
+            project.tracks[1].clips.append(TimelineClip(
+                name="t", clip_type="text", timeline_start=0.0, duration=1.0,
+                text_style=TextStyleSettings(text="Hi", font_family=FONT)))
+            cmd, _ = build_command(project, FFMPEG, Path(tmp) / "o.mp4", 320, 180, 30, 2.0,
+                                   "balanced", False, "overlay.ass")
+            graph = cmd[cmd.index("-filter_complex") + 1]
+            self.assertIn("ass=overlay.ass", graph)
 
 
 class EncoderTests(unittest.TestCase):
