@@ -139,6 +139,47 @@ def _visual_reason(clip: Any) -> str:
     return ""
 
 
+# Why the fast path was refused, said in words a user can act on rather than a field name.
+SKIP_REASONS = {
+    "keyframes": ("فيه قيم متحركة (keyframes) على الكليب", "a clip has animated keyframes"),
+    "transition_in": ("فيه انتقال محتاج قناع بكسل متحرك", "a transition needs a moving mask"),
+    "text_transition_in": ("فيه انتقال على النص محتاج قناع بكسل متحرك", "a text transition needs a moving mask"),
+    "anim_in": ("فيه حركة دخول على كليب", "a clip has an entrance animation"),
+    "anim_out": ("فيه حركة خروج على كليب", "a clip has an exit animation"),
+    "anim_loop": ("فيه حركة متكررة على كليب", "a clip has a looping animation"),
+    "text_animation_in": ("فيه حركة على النص", "text has an entrance animation"),
+    "text_animation_out": ("فيه حركة خروج على النص", "text has an exit animation"),
+    "blend_mode": ("فيه وضع دمج غير عادي", "a clip uses a blend mode"),
+    "rotation": ("فيه كليب مدوّر", "a clip is rotated"),
+    "speed": ("فيه كليب بسرعة مختلفة", "a clip has a speed change"),
+    "speed_curve": ("فيه منحنى سرعة", "a clip uses a speed curve"),
+    "reverse_or_freeze": ("فيه كليب معكوس أو فريم مجمّد", "a clip is reversed or frozen"),
+    "visual_effect": ("فيه تأثير بصري", "a clip has a visual effect"),
+    "chroma_key": ("فيه كروما كي", "a clip uses chroma key"),
+    "mask": ("فيه ماسك", "a clip uses a mask"),
+    "crop": ("فيه كليب مقصوص", "a clip is cropped"),
+    "flip": ("فيه كليب معكوس أفقياً أو رأسياً", "a clip is flipped"),
+    "stabilize": ("فيه تثبيت", "a clip is stabilised"),
+    "missing_source": ("فيه ملف مصدر مش موجود", "a source file is missing"),
+}
+
+
+def skip_reason_text(reason: str, lang: str = "ar") -> str:
+    """A sentence for the completion dialog, not a field name."""
+    if not reason:
+        return ""
+    if reason.startswith("colour_"):
+        return ("فيه تصحيح ألوان أو LUT على كليب", "a clip has colour grading")[0 if lang == "ar" else 1]
+    if reason.startswith("clip_type_"):
+        kind = reason.split("_", 2)[-1]
+        return (f"فيه عنصر من نوع {kind} مش مدعوم على المسار السريع",
+                f"a {kind} clip is not supported on the fast path")[0 if lang == "ar" else 1]
+    pair = SKIP_REASONS.get(reason)
+    if pair:
+        return pair[0] if lang == "ar" else pair[1]
+    return ("فيه خاصية مش مدعومة على المسار السريع", "an unsupported feature is in use")[0 if lang == "ar" else 1]
+
+
 def visual_clips(project: Any) -> List[Any]:
     """Every clip that draws, bottom track first, in timeline order within a track."""
     out: List[Any] = []
@@ -242,12 +283,11 @@ def _clip_chain(clip: Any, index: int, width: int, height: int, fps: int,
     scale = max(1.0, float(getattr(clip, "scale", 100.0) or 100.0)) / 100.0
     out_w = max(2, int(round(width * scale)) // 2 * 2)
     out_h = max(2, int(round(height * scale)) // 2 * 2)
+    # No pad. The renderer warps the layer about the centre and leaves the margin transparent, so
+    # the picture underneath shows around a shrunk clip. Padding to the full frame with black and
+    # then compositing that painted a black rectangle over the whole picture: a picture-in-picture
+    # clip covered the frame it was supposed to sit on.
     chain = pre + [f"scale={out_w}:{out_h}:flags=bicubic", "setsar=1"]
-    if abs(scale - 1.0) > 1e-6:
-        # The renderer warps the whole frame, so the empty margin around a shrunk layer is black.
-        pad_x = max(0, (width - out_w) // 2)
-        pad_y = max(0, (height - out_h) // 2)
-        chain.append(f"pad={width}:{height}:{pad_x}:{pad_y}:color=0x000000")
     chain.append(f"setpts=PTS-STARTPTS+{max(0.0, float(clip.timeline_start)):.4f}/TB")
 
     opacity = max(0.0, min(100.0, float(getattr(clip, "opacity", 100.0) or 100.0))) / 100.0
@@ -265,7 +305,7 @@ def _clip_chain(clip: Any, index: int, width: int, height: int, fps: int,
         chain.append("format=yuv420p")
     label = f"c{index}"
     filters.append(f"[{index}:v]{','.join(chain)}[{label}]")
-    return inputs, filters, label, has_alpha
+    return inputs, filters, label, has_alpha, out_w, out_h
 
 
 def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height: int,
@@ -281,15 +321,16 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
 
     drawable = [c for c in visual_clips(project) if str(getattr(c, "clip_type", "")) != "text"]
     for clip in drawable:
-        clip_inputs, clip_filters, label, has_alpha = _clip_chain(
+        clip_inputs, clip_filters, label, has_alpha, out_w, out_h = _clip_chain(
             clip, index, width, height, fps, duration)
         inputs += clip_inputs
         filters += clip_filters
         layers.append({"label": label, "alpha": has_alpha,
-                       "x": int(round(float(getattr(clip, "pos_x", 0.0) or 0.0))),
-                       "y": int(round(float(getattr(clip, "pos_y", 0.0) or 0.0))),
+                       "x": (width - out_w) // 2 + int(round(float(getattr(clip, "pos_x", 0.0) or 0.0))),
+                       "y": (height - out_h) // 2 + int(round(float(getattr(clip, "pos_y", 0.0) or 0.0))),
                        "start": float(clip.timeline_start), "end": float(clip.timeline_end),
-                       "scale": float(getattr(clip, "scale", 100.0) or 100.0)})
+                       "scale": float(getattr(clip, "scale", 100.0) or 100.0),
+                       "covers": out_w == width and out_h == height})
         index += 1
 
     for overlay in overlays or []:
@@ -318,8 +359,7 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
     start_at = 0
     if layers:
         first = layers[0]
-        if (not first["alpha"] and first["start"] <= 0.001
-                and abs(first["scale"] - 100.0) < 1e-6
+        if (not first["alpha"] and first["start"] <= 0.001 and first["covers"]
                 and first["x"] == 0 and first["y"] == 0
                 and first["end"] >= duration - 0.05):
             base = first["label"]

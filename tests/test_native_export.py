@@ -17,7 +17,7 @@ from pathlib import Path
 from video_studio_core import TextStyleSettings, TimelineClip, VideoStudioProject
 from video_studio_ffmpeg import encoder_args, pick_h264_encoder
 from video_studio_native import (build_command, build_text_overlays, escape_filter_path,
-                                 unsupported_reason, visual_clips)
+                                 skip_reason_text, unsupported_reason, visual_clips)
 from video_studio_subtitles import (POSITION_PRESETS, reposition_clips, resolve_position,
                                     subtitle_clips)
 
@@ -255,6 +255,77 @@ class TransitionTests(unittest.TestCase):
             b, g, r = frame[90, 160]
             self.assertGreater(int(b), 40, "the incoming clip is not showing yet")
             self.assertGreater(int(r), 40, "the outgoing clip disappeared instead of blending")
+
+
+class LayerShapeTests(unittest.TestCase):
+    _solid = TransitionTests._solid
+
+    def _frame_at(self, project, tmp, seconds=1.0):
+        import cv2
+
+        out = os.path.join(tmp, "out.mp4")
+        self.assertTrue(project.export_project(out, fps=30, quality="compact",
+                                               ffmpeg_path=FFMPEG))
+        self.assertEqual(project.last_export_info.get("mode"), "native")
+        capture = cv2.VideoCapture(out)
+        capture.set(cv2.CAP_PROP_POS_MSEC, seconds * 1000.0)
+        ok, frame = capture.read()
+        capture.release()
+        self.assertTrue(ok)
+        return frame
+
+    def test_a_picture_in_picture_clip_does_not_cover_the_picture_under_it(self):
+        # A shrunk clip used to be padded to the full frame in black and then composited, which
+        # painted a black rectangle over everything. The margin has to stay transparent.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._solid(tmp, "base.mp4", "green", 2.0)
+            pip = self._solid(tmp, "pip.mp4", "red", 2.0)
+            project = VideoStudioProject(name="pip", aspect_ratio="16:9", fps=30)
+            project.tracks[0].clips.append(TimelineClip(
+                name="base", clip_type="video", source_path=base, timeline_start=0.0,
+                duration=2.0, source_out=2.0))
+            from video_studio_core import TimelineTrack
+
+            project.tracks.append(TimelineTrack(name="V2", track_type="video"))
+            project.tracks[-1].clips.append(TimelineClip(
+                name="pip", clip_type="video", source_path=pip, timeline_start=0.0,
+                duration=2.0, source_out=2.0, scale=40.0, pos_x=400.0, pos_y=0.0))
+            self.assertEqual(unsupported_reason(project), "")
+            frame = self._frame_at(project, tmp)
+            # Corner stays the base clip's colour; the middle of the overlay is the overlay's.
+            corner_b, corner_g, corner_r = frame[10, 10]
+            self.assertGreater(int(corner_g), 60)
+            self.assertLess(int(corner_r), 60)
+
+    def test_a_half_transparent_clip_blends_with_what_is_under_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._solid(tmp, "base.mp4", "blue", 2.0)
+            top = self._solid(tmp, "top.mp4", "red", 2.0)
+            project = VideoStudioProject(name="op", aspect_ratio="16:9", fps=30)
+            project.tracks[0].clips.append(TimelineClip(
+                name="base", clip_type="video", source_path=base, timeline_start=0.0,
+                duration=2.0, source_out=2.0))
+            from video_studio_core import TimelineTrack
+
+            project.tracks.append(TimelineTrack(name="V2", track_type="video"))
+            project.tracks[-1].clips.append(TimelineClip(
+                name="top", clip_type="video", source_path=top, timeline_start=0.0,
+                duration=2.0, source_out=2.0, opacity=45.0))
+            frame = self._frame_at(project, tmp)
+            b, g, r = frame[90, 160]
+            self.assertGreater(int(b), 40, "the clip underneath is not showing through")
+            self.assertGreater(int(r), 40, "the top clip is not there at all")
+
+
+
+
+class ReasonTextTests(unittest.TestCase):
+    def test_a_reason_is_a_sentence_not_a_field_name(self):
+        self.assertIn("keyframes", skip_reason_text("keyframes", "ar"))
+        self.assertTrue(skip_reason_text("colour_brightness", "en"))
+        self.assertTrue(skip_reason_text("clip_type_sticker", "ar"))
+        self.assertTrue(skip_reason_text("something_new", "en"))
+        self.assertEqual(skip_reason_text("", "en"), "")
 
 
 class EncoderTests(unittest.TestCase):

@@ -4062,6 +4062,13 @@ if HAS_QT:
                 if info.get("mode"):
                     timing.append(tr("export_mode_native" if info["mode"] == "native"
                                      else "export_mode_python", lang))
+                if info.get("native_skipped"):
+                    # Say why the fast path was not used, in words rather than a field name: a
+                    # project that silently took the slow road looks like the fix did not work.
+                    from video_studio_native import skip_reason_text
+
+                    timing.append(tr("export_slow_path", lang,
+                                     why=skip_reason_text(str(info["native_skipped"]), lang)))
                 if info.get("encoder"):
                     timing.append(tr("export_encoder", lang, encoder=str(info["encoder"])))
                 if timing:

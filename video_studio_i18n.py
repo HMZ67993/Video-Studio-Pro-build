@@ -258,6 +258,7 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "export_mode_native": ("المسار: ffmpeg مباشر", "Path: direct FFmpeg"),
     "export_mode_python": ("المسار: تركيب داخلي", "Path: built-in compositor"),
     "export_encoder": ("المشفّر: {encoder}", "Encoder: {encoder}"),
+    "export_slow_path": ("المسار السريع مش مستخدم: {why}", "Fast path not used: {why}"),
     "export_no_encoder": ("لا يوجد مشفّر H.264 صالح في هذا FFmpeg، فالتصدير متوقف.", "This FFmpeg has no working H.264 encoder, so the export cannot run."),
     "subs_cue_list": ("الترجمات في المشروع", "Cues in this project"),
     "subs_add": ("أضف عند مؤشر التشغيل", "Add at the playhead"),
