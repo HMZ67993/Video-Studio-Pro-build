@@ -417,6 +417,103 @@ GAP_FRACTION = 0.010
 SIDE_MARGIN_FRACTION = 0.05
 
 
+# ---------------------------------------------------------------------------------------------
+# Where each language sits. One choice per language, because Arabic reads right-to-left and English
+# left-to-right: pinning both to one side pushes one of them against the edge of the picture.
+# ---------------------------------------------------------------------------------------------
+
+# key -> (arabic name, english name, x fraction, y fraction, alignment or "" for the language's own)
+POSITION_PRESETS = (
+    ("auto", "تلقائي (أسفل، العربية يمين)", "Automatic (bottom, Arabic right)", None, None, ""),
+    ("bottom_right", "أسفل اليمين", "Bottom right", 1.0, 1.0, "right"),
+    ("bottom_center", "أسفل الوسط", "Bottom centre", 0.5, 1.0, "center"),
+    ("bottom_left", "أسفل اليسار", "Bottom left", 0.0, 1.0, "left"),
+    ("middle_right", "وسط اليمين", "Middle right", 1.0, 0.5, "right"),
+    ("middle_center", "وسط الشاشة", "Middle centre", 0.5, 0.5, "center"),
+    ("middle_left", "وسط اليسار", "Middle left", 0.0, 0.5, "left"),
+    ("top_right", "أعلى اليمين", "Top right", 1.0, 0.0, "right"),
+    ("top_center", "أعلى الوسط", "Top centre", 0.5, 0.0, "center"),
+    ("top_left", "أعلى اليسار", "Top left", 0.0, 0.0, "left"),
+    ("custom", "مخصص", "Custom", None, None, ""),
+)
+POSITION_KEYS = tuple(item[0] for item in POSITION_PRESETS)
+
+
+def position_name(key: str, lang: str = "ar") -> str:
+    for item in POSITION_PRESETS:
+        if item[0] == key:
+            return item[1] if lang == "ar" else item[2]
+    return key
+
+
+def resolve_position(key: str, custom=None):
+    """(x fraction, y fraction, align) for a preset, or None for the automatic layout.
+
+    `custom` is a pair of fractions 0..1 for the key "custom"; anything outside the frame is pulled
+    back inside it, because a subtitle placed off the picture is a subtitle nobody can read.
+    """
+    key = str(key or "auto")
+    if key == "custom":
+        try:
+            x = float(custom[0])
+            y = float(custom[1])
+        except (TypeError, ValueError, IndexError):
+            return None
+        return (min(1.0, max(0.0, x)), min(1.0, max(0.0, y)), "")
+    for item in POSITION_PRESETS:
+        if item[0] == key and item[3] is not None:
+            return (item[3], item[4], item[5])
+    return None
+
+
+def _place_block(block, target_x: float, target_y: float, margin: float,
+                 base_w: int, base_h: int, align: str = "") -> Tuple[float, float]:
+    """Offsets that put this block's anchor at (target_x, target_y) in frame pixels."""
+    box = block["box"]
+    direction = block["direction"]
+    if align:
+        block["style"].align = align
+    alignment = align or block["style"].align
+    if box:
+        half_w = box[2]
+        if alignment == "right":
+            pos_x = target_x - (box[0] + half_w)
+        elif alignment == "left":
+            pos_x = target_x - (box[0] - half_w)
+        else:
+            pos_x = target_x - box[0]
+        pos_y = target_y - box[1]
+    else:
+        pos_x = target_x - base_w / 2.0
+        pos_y = target_y - 0.78 * base_h
+    return round(pos_x, 2), round(pos_y, 2)
+
+
+def _anchor_pixels(key: str, custom, base_w: int, base_h: int, direction: str):
+    """Frame pixels for a preset: the margins keep the block off the edge of the picture."""
+    resolved = resolve_position(key, custom)
+    if resolved is None:
+        return None
+    x_frac, y_frac, align = resolved
+    margin_x = base_w * SIDE_MARGIN_FRACTION
+    margin_y = base_h * BOTTOM_MARGIN_FRACTION
+    if x_frac <= 0.001:
+        x = margin_x
+    elif x_frac >= 0.999:
+        x = base_w - margin_x
+    else:
+        x = base_w * x_frac
+    if y_frac <= 0.001:
+        y = margin_y
+    elif y_frac >= 0.999:
+        y = base_h - margin_y
+    else:
+        y = base_h * y_frac
+    if not align:
+        align = "right" if direction == "rtl" else "left"
+    return x, y, align
+
+
 def _render_box(style, width: int, height: int):
     """(centre x, centre y, half width, half height) of where this text really draws."""
     from video_studio_core import TextStyleSettings  # local import: keeps the module importable alone
@@ -450,7 +547,9 @@ def auto_max_width(base_w: int, font_size: int) -> int:
 
 def subtitle_clips(project, arabic: str, english: str, start: float, duration: float,
                    primary: str = "ar", max_width: Optional[int] = None, color_hex: str = "",
-                   cue_id: str = "", style_key: str = "clean") -> List["object"]:
+                   cue_id: str = "", style_key: str = "clean",
+                   ar_position: str = "auto", en_position: str = "auto",
+                   ar_custom=None, en_custom=None) -> List["object"]:
     """Build the text clips for one bilingual cue, laid out as they will be burned in.
 
     One clip per language, because a clip carries a single alignment and Arabic needs the right
@@ -508,10 +607,21 @@ def subtitle_clips(project, arabic: str, english: str, start: float, duration: f
     if primary.lower() != "ar":
         blocks.reverse()          # English on top when English is the primary language
 
+    # Each language can be pinned where its reader expects it. When neither is pinned the two
+    # blocks stack from the bottom up, which is the layout this module has always produced.
+    pinned = {}
+    for block in blocks:
+        key = ar_position if block["direction"] == "rtl" else en_position
+        custom = ar_custom if block["direction"] == "rtl" else en_custom
+        anchor = _anchor_pixels(key, custom, base_w, base_h, block["direction"])
+        if anchor is not None:
+            pinned[block["direction"]] = (block, anchor)
+    free = [b for b in blocks if b["direction"] not in pinned]
+
     # Stack from the bottom up, so the block grows upwards instead of pushing off the frame.
     cursor = bottom
     clips = []
-    for block in reversed(blocks):
+    for block in reversed(free):
         box = block["box"]
         height = (box[3] * 2.0) if box else size * len(block["lines"]) * 1.2
         centre_y = cursor - height / 2.0
@@ -540,7 +650,86 @@ def subtitle_clips(project, arabic: str, english: str, start: float, duration: f
                          "subtitle_text": " ".join(block["lines"]),
                          "subtitle_style": chosen.key},
         ))
+
+    for direction, (block, (target_x, target_y, align)) in pinned.items():
+        pos_x, pos_y = _place_block(block, target_x, target_y,
+                                    max(SIDE_MARGIN_FRACTION, chosen.safe_margin_fraction),
+                                    base_w, base_h, align)
+        clips.append(TimelineClip(
+            name=f"Subtitle {direction.upper()}",
+            clip_type="text",
+            timeline_start=max(0.0, float(start)),
+            duration=max(0.3, float(duration)),
+            source_out=max(0.3, float(duration)),
+            pos_x=pos_x,
+            pos_y=pos_y,
+            text_style=block["style"],
+            ai_metadata={CUE_KEY: cue, LANG_KEY: direction,
+                         "subtitle_text": " ".join(block["lines"]),
+                         "subtitle_style": chosen.key},
+        ))
     return clips
+
+
+def reposition_clips(clips: Sequence["object"], project=None, ar_position: str = "auto",
+                     en_position: str = "auto", ar_custom=None, en_custom=None) -> List["object"]:
+    """Move existing subtitle clips to the chosen positions, in place, and return them.
+
+    Choosing a position has to move the cues that are already on the timeline, not only the next one
+    typed: a dialog that only affects future work looks broken to anyone who already has subtitles.
+    """
+    from video_studio_core import ASPECT_RATIOS
+
+    base_w, base_h = ASPECT_RATIOS.get(
+        getattr(project, "aspect_ratio", "16:9") if project is not None else "16:9", (1920, 1080))
+    by_cue: dict = {}
+    for clip in clips:
+        meta = getattr(clip, "ai_metadata", {}) or {}
+        if not meta.get(CUE_KEY):
+            continue
+        by_cue.setdefault(str(meta[CUE_KEY]), []).append(clip)
+
+    for group in by_cue.values():
+        blocks = {}
+        for clip in group:
+            direction = str((clip.ai_metadata or {}).get(LANG_KEY) or "rtl")
+            blocks[direction] = {"clip": clip, "direction": direction,
+                                 "box": _render_box(clip.text_style, base_w, base_h),
+                                 "style": clip.text_style,
+                                 "lines": clip.text_style.text.split("\n")}
+
+        pinned = {}
+        for direction, block in blocks.items():
+            key = ar_position if direction == "rtl" else en_position
+            custom = ar_custom if direction == "rtl" else en_custom
+            anchor = _anchor_pixels(key, custom, base_w, base_h, direction)
+            if anchor is not None:
+                pinned[direction] = (block, anchor)
+
+        cursor = base_h * (1.0 - BOTTOM_MARGIN_FRACTION)
+        gap = base_h * GAP_FRACTION
+        for direction in ("ltr", "rtl"):          # English at the bottom, Arabic above it
+            block = blocks.get(direction)
+            if block is None or direction in pinned:
+                continue
+            box = block["box"]
+            height = (box[3] * 2.0) if box else float(block["style"].font_size) * 1.2
+            centre_y = cursor - height / 2.0
+            cursor -= height + gap
+            margin = base_w * SIDE_MARGIN_FRACTION
+            target_x = (base_w - margin) if direction == "rtl" else margin
+            pos_x, pos_y = _place_block(block, target_x, centre_y, SIDE_MARGIN_FRACTION,
+                                        base_w, base_h,
+                                        "right" if direction == "rtl" else "left")
+            block["clip"].pos_x = pos_x
+            block["clip"].pos_y = pos_y
+
+        for direction, (block, (target_x, target_y, align)) in pinned.items():
+            pos_x, pos_y = _place_block(block, target_x, target_y, SIDE_MARGIN_FRACTION,
+                                        base_w, base_h, align)
+            block["clip"].pos_x = pos_x
+            block["clip"].pos_y = pos_y
+    return list(clips)
 
 
 def cue_groups(clips: Iterable["object"]) -> List[dict]:

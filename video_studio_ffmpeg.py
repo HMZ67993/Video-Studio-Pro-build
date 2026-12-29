@@ -687,11 +687,80 @@ QUALITY_CRF = {"high": 18, "balanced": 23, "compact": 28}
 X264_PRESET = {"high": "medium", "balanced": "veryfast", "compact": "superfast"}
 
 
-def video_encoder_args(quality: str = "balanced", use_gpu: bool = False, nvenc_ok: bool = False) -> List[str]:
+# Bitrate for the encoders that cannot take a constant-quality value. Sized for 1080p and scaled by
+# the frame the caller asks for, because OpenH264 and Media Foundation only understand a bitrate.
+QUALITY_BITRATE = {"high": 12_000_000, "balanced": 8_000_000, "compact": 4_000_000}
+
+# Preference order for H.264. The shipped folder build is the LGPL FFmpeg, which is configured with
+# --disable-libx264, so on Windows the real answer is usually h264_mf (Media Foundation) or
+# libopenh264. Hardcoding libx264 meant the shipped build could not encode at all: FFmpeg exits with
+# "Unknown encoder 'libx264'" and the export fails with a message nobody can act on.
+H264_PREFERENCE = ("libx264", "h264_nvenc", "h264_mf", "libopenh264")
+
+_ENCODER_CACHE: Dict[str, str] = {}
+
+
+def _probe_encoder(ffmpeg: str, name: str) -> bool:
+    """True only if this encoder really encodes a frame here. Listing is not proof."""
+    rc, text = _run([ffmpeg, "-hide_banner", "-encoders"], timeout=20)
+    if rc != 0 or name not in text:
+        return False
+    rc, _ = _run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.1",
+                  "-frames:v", "1", "-c:v", name, "-f", "null", "-"], timeout=40)
+    return rc == 0
+
+
+def pick_h264_encoder(ffmpeg: str, use_gpu: bool = False, use_cache: bool = True) -> str:
+    """Name of the H.264 encoder to use, or "" when this FFmpeg has none that works.
+
+    `use_gpu` only reorders the list: NVENC first when it works, otherwise the same order. The
+    answer is remembered per binary because probing runs two FFmpeg processes and the export asks
+    once per export.
+    """
+    cache_key = f"{ffmpeg}|{'gpu' if use_gpu else 'cpu'}"
+    if use_cache and cache_key in _ENCODER_CACHE:
+        return _ENCODER_CACHE[cache_key]
+    order = H264_PREFERENCE
+    if use_gpu:
+        order = ("h264_nvenc",) + tuple(n for n in H264_PREFERENCE if n != "h264_nvenc")
+    chosen = ""
+    for name in order:
+        if _probe_encoder(ffmpeg, name):
+            chosen = name
+            break
+    _ENCODER_CACHE[cache_key] = chosen
+    return chosen
+
+
+def encoder_args(quality: str, encoder: str, width: int = 1920, height: int = 1080) -> List[str]:
+    """Encoder flags for one named encoder. Every branch is a flag set that encoder accepts."""
     crf = QUALITY_CRF.get(quality, 23)
-    if use_gpu and nvenc_ok:
-        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str(crf + 2), "-b:v", "0", "-pix_fmt", "yuv420p"]
-    # The preset is the speed dial. At the same CRF, veryfast costs a few percent more bytes than
-    # medium and encodes roughly 1.5-2x faster; medium was the default for every export and was the
-    # second largest cost after compositing on a mid-range CPU.
-    return ["-c:v", "libx264", "-preset", X264_PRESET.get(quality, "veryfast"), "-crf", str(crf), "-pix_fmt", "yuv420p"]
+    if encoder == "h264_nvenc":
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str(crf + 2),
+                "-b:v", "0", "-pix_fmt", "yuv420p"]
+    if encoder == "libx264":
+        # The preset is the speed dial. At the same CRF, veryfast costs a few percent more bytes than
+        # medium and encodes roughly 1.5-2x faster; medium was the default for every export and was
+        # the second largest cost after compositing on a mid-range CPU.
+        return ["-c:v", "libx264", "-preset", X264_PRESET.get(quality, "veryfast"),
+                "-crf", str(crf), "-pix_fmt", "yuv420p"]
+    if not encoder:
+        return ["-c:v", "libx264", "-preset", X264_PRESET.get(quality, "veryfast"),
+                "-crf", str(crf), "-pix_fmt", "yuv420p"]
+    base = QUALITY_BITRATE.get(quality, 8_000_000)
+    pixels = max(1, int(width) * int(height))
+    bitrate = max(600_000, int(base * pixels / (1920 * 1080)))
+    common = ["-c:v", encoder, "-b:v", str(bitrate), "-pix_fmt", "yuv420p", "-g", "60"]
+    if encoder == "libopenh264":
+        # OpenH264 drops frames by default to hold the bitrate, which turns a slow export into a
+        # short one that is missing frames. It is not allowed to do that here.
+        common += ["-allow_skip_frames", "0"]
+    return common
+
+
+def video_encoder_args(quality: str = "balanced", use_gpu: bool = False, nvenc_ok: bool = False,
+                       encoder: str = "", width: int = 1920, height: int = 1080) -> List[str]:
+    """Backwards-compatible entry point: resolve an encoder name, then hand out its flags."""
+    if not encoder:
+        encoder = "h264_nvenc" if (use_gpu and nvenc_ok) else "libx264"
+    return encoder_args(quality, encoder, width, height)

@@ -102,6 +102,7 @@ try:
         QFileDialog,
         QFormLayout,
         QFrame,
+        QGridLayout,
         QHBoxLayout,
         QLabel,
         QLineEdit,
@@ -165,6 +166,8 @@ from video_studio_textfix import (
     suggest_for_transcript,
 )
 from video_studio_subtitles import (
+    POSITION_PRESETS,
+    reposition_clips,
     CUE_KEY as subtitle_cue_key,
     STYLES as subtitle_styles,
     style_of as subtitle_style_of,
@@ -1944,6 +1947,43 @@ if HAS_QT:
             left.addWidget(QLabel(tr("subs_style", lang)))
             left.addWidget(self.cmb_style)
 
+            # One position per language. Arabic reads right to left and English left to right, so a
+            # single shared setting always pushes one of them to the wrong side of the picture.
+            saved = dict(getattr(self.controller.project, "subtitle_positions", {}) or {})
+            self.cmb_ar_pos = QComboBox()
+            self.cmb_ar_pos.setObjectName("SubtitleArabicPosition")
+            self.cmb_en_pos = QComboBox()
+            self.cmb_en_pos.setObjectName("SubtitleEnglishPosition")
+            for item in POSITION_PRESETS:
+                label = item[1] if lang == "ar" else item[2]
+                self.cmb_ar_pos.addItem(label, item[0])
+                self.cmb_en_pos.addItem(label, item[0])
+            self.spn_ar_x, self.spn_ar_y = self._custom_spins()
+            self.spn_en_x, self.spn_en_y = self._custom_spins()
+
+            grid = QGridLayout()
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.addWidget(QLabel(tr("subs_position_ar", lang)), 0, 0)
+            grid.addWidget(self.cmb_ar_pos, 0, 1)
+            grid.addWidget(self.spn_ar_x, 0, 2)
+            grid.addWidget(self.spn_ar_y, 0, 3)
+            grid.addWidget(QLabel(tr("subs_position_en", lang)), 1, 0)
+            grid.addWidget(self.cmb_en_pos, 1, 1)
+            grid.addWidget(self.spn_en_x, 1, 2)
+            grid.addWidget(self.spn_en_y, 1, 3)
+            left.addLayout(grid)
+
+            self.cmb_ar_pos.setCurrentIndex(max(0, self.cmb_ar_pos.findData(str(saved.get("ar", "auto")))))
+            self.cmb_en_pos.setCurrentIndex(max(0, self.cmb_en_pos.findData(str(saved.get("en", "auto")))))
+            self._set_custom_values(self.spn_ar_x, self.spn_ar_y, saved.get("ar_custom"))
+            self._set_custom_values(self.spn_en_x, self.spn_en_y, saved.get("en_custom"))
+            for combo, xs, ys in ((self.cmb_ar_pos, self.spn_ar_x, self.spn_ar_y),
+                                  (self.cmb_en_pos, self.spn_en_x, self.spn_en_y)):
+                combo.currentIndexChanged.connect(self._on_position_changed)
+                xs.valueChanged.connect(self._on_position_changed)
+                ys.valueChanged.connect(self._on_position_changed)
+            self._sync_custom_enabled()
+
             self.lst_cues = QListWidget()
             self.lst_cues.setObjectName("SubtitleCueList")
             self.lst_cues.currentRowChanged.connect(self._on_cue_selected)
@@ -2042,13 +2082,62 @@ if HAS_QT:
                 if existing:
                     start = min(c.timeline_start for c in existing)
                     duration = max(c.duration for c in existing)
+            state = self._positions()
             return subtitle_clips(self.controller.project, self.txt_ar.toPlainText(),
                                   self.txt_en.toPlainText(), start, duration,
                                   primary="ar", cue_id=self._cue_id or "preview",
-                                  style_key=self._style_key()), start, duration
+                                  style_key=self._style_key(),
+                                  ar_position=state["ar"], en_position=state["en"],
+                                  ar_custom=state["ar_custom"],
+                                  en_custom=state["en_custom"]), start, duration
 
         def _style_key(self) -> str:
             return str(self.cmb_style.currentData() or "clean")
+
+        # ---- position ----------------------------------------------------------------
+        def _custom_spins(self):
+            box_x = QDoubleSpinBox()
+            box_y = QDoubleSpinBox()
+            for box in (box_x, box_y):
+                box.setRange(0.0, 100.0)
+                box.setDecimals(0)
+                box.setSuffix(" %")
+                box.setFixedWidth(70)
+            return box_x, box_y
+
+        def _set_custom_values(self, box_x, box_y, values) -> None:
+            try:
+                box_x.setValue(float(values[0]) * 100.0)
+                box_y.setValue(float(values[1]) * 100.0)
+            except (TypeError, ValueError, IndexError):
+                box_x.setValue(50.0)
+                box_y.setValue(92.0)
+
+        def _sync_custom_enabled(self) -> None:
+            self.spn_ar_x.setEnabled(self.cmb_ar_pos.currentData() == "custom")
+            self.spn_ar_y.setEnabled(self.cmb_ar_pos.currentData() == "custom")
+            self.spn_en_x.setEnabled(self.cmb_en_pos.currentData() == "custom")
+            self.spn_en_y.setEnabled(self.cmb_en_pos.currentData() == "custom")
+
+        def _positions(self) -> dict:
+            return {"ar": str(self.cmb_ar_pos.currentData() or "auto"),
+                    "en": str(self.cmb_en_pos.currentData() or "auto"),
+                    "ar_custom": [self.spn_ar_x.value() / 100.0, self.spn_ar_y.value() / 100.0],
+                    "en_custom": [self.spn_en_x.value() / 100.0, self.spn_en_y.value() / 100.0]}
+
+        def _on_position_changed(self, *_args) -> None:
+            """Move the cues already on the timeline, not only the next one typed."""
+            state = self._positions()
+            project = self.controller.project
+            project.subtitle_positions = dict(state)
+            self._sync_custom_enabled()
+            existing = self._subtitle_clips()
+            if existing:
+                with project.undo_group():
+                    reposition_clips(existing, project, ar_position=state["ar"],
+                                     en_position=state["en"], ar_custom=state["ar_custom"],
+                                     en_custom=state["en_custom"])
+            self._refresh_preview()
 
         def _check_subtitle_features(self) -> bool:
             if self.txt_en.toPlainText().strip() and not entitlements.allowed_feature("subtitles_bilingual"):
@@ -2143,8 +2232,11 @@ if HAS_QT:
                         if (c.ai_metadata or {}).get(subtitle_cue_key) == self._cue_id)
             duration = max(c.duration for c in self._subtitle_clips()
                            if (c.ai_metadata or {}).get(subtitle_cue_key) == self._cue_id)
+            state = self._positions()
             clips = subtitle_clips(project, self.txt_ar.toPlainText(), self.txt_en.toPlainText(),
-                                   start, duration, cue_id=self._cue_id, style_key=self._style_key())
+                                   start, duration, cue_id=self._cue_id, style_key=self._style_key(),
+                                   ar_position=state["ar"], en_position=state["en"],
+                                   ar_custom=state["ar_custom"], en_custom=state["en_custom"])
             with project.undo_group():
                 for track in project.tracks:
                     track.clips[:] = [c for c in track.clips
@@ -3960,6 +4052,20 @@ if HAS_QT:
                 msg += "\n\n" + tr({"mixed": "export_audio_mixed", "skipped_no_ffmpeg": "export_audio_skipped"}.get(audio_state, "export_audio_none"), lang)
                 if info.get("gpu_fallback"):
                     msg += "\n\n" + tr("export_gpu_fallback", lang)
+                # Where the wall clock went. Every future "the export is slow" complaint is a
+                # measurement instead of a guess once these two numbers are on screen.
+                timing = []
+                if info.get("compose_seconds") is not None:
+                    timing.append(tr("export_timing", lang,
+                                     compose=f"{float(info.get('compose_seconds') or 0):.1f}",
+                                     encode=f"{float(info.get('encode_seconds') or 0):.1f}"))
+                if info.get("mode"):
+                    timing.append(tr("export_mode_native" if info["mode"] == "native"
+                                     else "export_mode_python", lang))
+                if info.get("encoder"):
+                    timing.append(tr("export_encoder", lang, encoder=str(info["encoder"])))
+                if timing:
+                    msg += "\n\n" + "  |  ".join(timing)
                 QMessageBox.information(self, "HMZ", msg)
             elif cancelled:
                 QMessageBox.information(self, "HMZ", tr("export_cancelled_msg", lang))
@@ -3973,6 +4079,8 @@ if HAS_QT:
                     QMessageBox.warning(self, "HMZ", tr("ff_body_audio_only", lang))
                 elif err == "no_audio":
                     QMessageBox.warning(self, "HMZ", tr("export_no_audio_msg", lang))
+                elif err == "no_h264_encoder":
+                    QMessageBox.warning(self, "HMZ", tr("export_no_encoder", lang))
                 else:
                     QMessageBox.warning(self, "HMZ", tr("export_fail_msg", lang, err=err[-600:]))
 

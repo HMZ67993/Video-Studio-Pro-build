@@ -1524,6 +1524,10 @@ class VideoStudioProject:
         self.ducking_amount_db: float = 12.0
         self.snap_threshold_sec: float = 0.20
         self.markers: List[TimelineMarker] = []
+        # Where each subtitle language sits: {"ar": preset key, "en": preset key, plus the custom
+        # fractions when the key is "custom"}. Kept on the project so a saved file reopens with the
+        # subtitles where their owner put them.
+        self.subtitle_positions: Dict[str, Any] = {}
         self.tracks: List[TimelineTrack] = [
             TimelineTrack(name="Video 1", track_type="video"),
             TimelineTrack(name="Text 1", track_type="text"),
@@ -2507,7 +2511,8 @@ class VideoStudioProject:
         """Render the timeline. With FFmpeg: one pass H.264 + mixed AAC audio. Without: silent MP4 via OpenCV.
         Details of what happened are left in `self.last_export_info` (audio: mixed | none | skipped_no_ffmpeg)."""
         self.last_export_info = {"audio": "none", "encoder": "", "error": "",
-                                 "compose_seconds": 0.0, "total_seconds": 0.0, "frames": 0}
+                                 "compose_seconds": 0.0, "encode_seconds": 0.0,
+                                 "total_seconds": 0.0, "frames": 0, "mode": "", "native_skipped": ""}
         self._compose_seconds = 0.0
         export_started = time.monotonic()
         if not any(trk.clips for trk in self.tracks):
@@ -2534,13 +2539,37 @@ class VideoStudioProject:
             w = max(128, int(base_w * scale) // 2 * 2)
             h = max(128, int(base_h * scale) // 2 * 2)
             if ffmpeg_path:
-                return self._export_with_ffmpeg(out_file, ffmpeg_path, w, h, scale, fps, dur, total_frames, quality, use_gpu, progress_callback, cancel_check)
+                from video_studio_ffmpeg import pick_h264_encoder
+                from video_studio_native import unsupported_reason
+
+                # Which H.264 encoder this FFmpeg actually has. The shipped LGPL build has no
+                # libx264, so naming one in the command line is not the same as being able to
+                # encode; when there is none, say so instead of failing inside FFmpeg.
+                encoder = pick_h264_encoder(ffmpeg_path, use_gpu)
+                if not encoder:
+                    self.last_export_info["error"] = "no_h264_encoder"
+                    return False
+                # A whole timeline is either native or composited in Python. Never half of each:
+                # the two paths would disagree about placement and no setting would explain it.
+                skipped = unsupported_reason(self)
+                self.last_export_info["native_skipped"] = skipped
+                if not skipped:
+                    return self._export_native(out_file, ffmpeg_path, w, h, fps, dur, total_frames,
+                                               quality, use_gpu, encoder, progress_callback,
+                                               cancel_check)
+                return self._export_with_ffmpeg(out_file, ffmpeg_path, w, h, scale, fps, dur, total_frames, quality, use_gpu, progress_callback, cancel_check, encoder)
             return self._export_cv2_silent(out_file, w, h, scale, fps, total_frames, progress_callback, cancel_check)
         finally:
             pool.cache_enabled = cache_was_enabled
             close_reader_pool()
             self.last_export_info["compose_seconds"] = round(self._compose_seconds, 3)
-            self.last_export_info["total_seconds"] = round(time.monotonic() - export_started, 3)
+            total = time.monotonic() - export_started
+            self.last_export_info["total_seconds"] = round(total, 3)
+            if not self.last_export_info.get("encode_seconds"):
+                # Everything that was not building frames was FFmpeg working. Both numbers are shown
+                # to the user when the export finishes, so a slow export says which half was slow.
+                self.last_export_info["encode_seconds"] = round(
+                    max(0.0, total - self._compose_seconds), 3)
 
     # ---- helpers ----------------------------------------------------------------
     def _frame_for_export(self, idx: int, fps: int, scale: float, w: int, h: int) -> np.ndarray:
@@ -2591,7 +2620,7 @@ class VideoStudioProject:
 
         return [c for c in audible_clips(self) if os.path.exists(c.source_path)]
 
-    def _export_with_ffmpeg(self, out_file: Path, ffmpeg: str, w: int, h: int, scale: float, fps: int, dur: float, total_frames: int, quality: str, use_gpu: bool, progress_callback: Optional[Callable[[int], None]], cancel_check: Optional[Callable[[], bool]]) -> bool:
+    def _export_with_ffmpeg(self, out_file: Path, ffmpeg: str, w: int, h: int, scale: float, fps: int, dur: float, total_frames: int, quality: str, use_gpu: bool, progress_callback: Optional[Callable[[int], None]], cancel_check: Optional[Callable[[], bool]], encoder: str = "") -> bool:
         import tempfile
 
         from video_studio_ffmpeg import build_audio_mix, detect_nvenc, video_encoder_args
@@ -2606,7 +2635,7 @@ class VideoStudioProject:
                                     "-c:a", "aac", "-b:a", "192k", "-ar", "44100"]
         else:
             cmd += ["-map", "0:v", "-an"]
-        cmd += video_encoder_args(quality, use_gpu, nvenc)
+        cmd += video_encoder_args(quality, use_gpu, nvenc, encoder=encoder, width=w, height=h)
         if out_file.suffix.lower() in (".mp4", ".mov"):
             cmd += ["-movflags", "+faststart"]
         cmd += ["-t", f"{dur:.3f}", str(out_file)]
@@ -2650,11 +2679,63 @@ class VideoStudioProject:
         # Say so when the GPU was asked for and not used: a silent fallback to the CPU encoder is
         # indistinguishable from "my GPU did nothing" and is the first thing to suspect in a slow export.
         self.last_export_info.update(audio="mixed" if mix else "none",
-                                     encoder="h264_nvenc" if (use_gpu and nvenc) else "libx264",
-                                     gpu_requested=bool(use_gpu), gpu_fallback=bool(use_gpu and not nvenc))
+                                     encoder=encoder or ("h264_nvenc" if (use_gpu and nvenc) else "libx264"),
+                                     mode="python",
+                                     gpu_requested=bool(use_gpu),
+                                     gpu_fallback=bool(use_gpu and encoder != "h264_nvenc"))
         if progress_callback:
             progress_callback(100)
         return out_file.exists() and out_file.stat().st_size > 0
+
+    def _export_native(self, out_file: Path, ffmpeg: str, w: int, h: int, fps: int, dur: float,
+                       total_frames: int, quality: str, use_gpu: bool, encoder: str,
+                       progress_callback: Optional[Callable[[int], None]],
+                       cancel_check: Optional[Callable[[], bool]]) -> bool:
+        """One FFmpeg pass for the whole timeline: no Python frame is built and no frame is piped.
+
+        The graph and the subtitle file are built once here, then FFmpeg decodes, composites and
+        encodes on its own. `compose_seconds` is that build; `encode_seconds` is FFmpeg's run, so
+        the two numbers the export reports still mean the same thing in both paths.
+        """
+        import shutil
+        import tempfile
+
+        from video_studio_native import build_ass, build_command, run
+
+        work_dir = Path(tempfile.mkdtemp(prefix="hmz-native-"))
+        started = time.monotonic()
+        try:
+            ass_path = None
+            if any(c.clip_type == "text" for trk in self.tracks for c in trk.clips):
+                ass_path = str(work_dir / "overlay.ass")
+                build_ass(self, ass_path, w, h)
+            cmd, _inputs = build_command(self, ffmpeg, out_file, w, h, fps, dur, quality,
+                                         use_gpu, ass_path)
+            self._compose_seconds += time.monotonic() - started
+
+            encode_started = time.monotonic()
+            ok, error_text, frames = run(cmd, total_frames, progress_callback, cancel_check)
+            encode_seconds = time.monotonic() - encode_started
+
+            self.last_export_info.update(
+                mode="native",
+                encoder=encoder,
+                gpu_requested=bool(use_gpu),
+                gpu_fallback=bool(use_gpu and encoder != "h264_nvenc"),
+                encode_seconds=round(encode_seconds, 3),
+                frames=max(frames, 0) or total_frames,
+                audio="mixed" if "-c:a" in cmd else "none",
+            )
+            if not ok:
+                if error_text != "cancelled":
+                    self.last_export_info["error"] = error_text[-1500:] or "native_export_failed"
+                _remove_with_retry(out_file)
+                return False
+            if progress_callback:
+                progress_callback(100)
+            return out_file.exists() and out_file.stat().st_size > 0
+        finally:
+            shutil.rmtree(str(work_dir), ignore_errors=True)
 
     def _export_audio_only(
         self,
@@ -2717,6 +2798,7 @@ class VideoStudioProject:
             "auto_ducking": self.auto_ducking,
             "ducking_amount_db": self.ducking_amount_db,
             "markers": [asdict(m) for m in self.markers],
+            "subtitle_positions": dict(self.subtitle_positions or {}),
             "tracks": [self._track_dict(t) for t in self.tracks],
         }
         for key, value in self._unknown_fields.items():
@@ -2788,7 +2870,8 @@ class VideoStudioProject:
             raise ValueError("project file must contain a JSON object")
         self.schema_version = int(data.get(SCHEMA_VERSION_KEY, 1) or 1)
         known_project = {SCHEMA_VERSION_KEY, "name", "aspect_ratio", "fps", "playhead_sec",
-                         "snapping_enabled", "auto_ducking", "ducking_amount_db", "markers", "tracks"}
+                         "snapping_enabled", "auto_ducking", "ducking_amount_db", "markers",
+                         "tracks", "subtitle_positions"}
         self._unknown_fields = {k: v for k, v in data.items() if k not in known_project}
         self._unknown_track_fields = {}
         self._unknown_clip_fields = {}
@@ -2801,6 +2884,8 @@ class VideoStudioProject:
         self.auto_ducking = bool(data.get("auto_ducking", False))
         self.ducking_amount_db = float(data.get("ducking_amount_db", 12.0))
         self.markers = [TimelineMarker(**_known_fields(TimelineMarker, m)) for m in data.get("markers", []) if isinstance(m, dict)]
+        saved_positions = data.get("subtitle_positions")
+        self.subtitle_positions = dict(saved_positions) if isinstance(saved_positions, dict) else {}
         loaded_tracks: List[TimelineTrack] = []
         for t_dict in data.get("tracks", []):
             t_dict = dict(t_dict)
