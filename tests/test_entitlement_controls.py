@@ -43,7 +43,11 @@ class ControlTestBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication(sys.argv)
-        cls.tmp = tempfile.TemporaryDirectory()
+        # ignore_cleanup_errors: the controller starts licensing work in the background, and it can
+        # still be writing when the class ends. That made tearDownClass fail on the Linux runner with
+        # "Directory not empty" after every test in the class had passed - a teardown race, not a
+        # failing test, and not something the class can wait for.
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         video_studio_license.LicenseManager(custom_storage_dir=Path(cls.tmp.name))
         cls.controller = vs.StudioAppController(custom_data_dir=Path(cls.tmp.name))
 
