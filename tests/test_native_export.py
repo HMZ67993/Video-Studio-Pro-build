@@ -439,15 +439,21 @@ class LongNameExportTests(unittest.TestCase):
         # The native path runs FFmpeg inside its own work directory, so a relative path has to be
         # made absolute before it is handed over or FFmpeg looks in the wrong place.
         with tempfile.TemporaryDirectory() as tmp:
-            src = _source(tmp)
-            relative = os.path.relpath(src)
-            project = VideoStudioProject(name="rel", aspect_ratio="16:9", fps=30)
-            project.tracks[0].clips.append(TimelineClip(
-                name="v", clip_type="video", source_path=relative, timeline_start=0.0,
-                duration=1.0, source_out=1.0))
-            self.assertTrue(project.export_project(os.path.join(tmp, "o.mp4"), fps=30,
-                                                   quality="compact", ffmpeg_path=FFMPEG))
-            self.assertEqual(project.last_export_info.get("mode"), "native")
+            _source(tmp)
+            previous = os.getcwd()
+            # relpath between two drives raises on Windows, so the relative path is made by standing
+            # in the directory the file is in rather than by asking for one.
+            os.chdir(tmp)
+            try:
+                project = VideoStudioProject(name="rel", aspect_ratio="16:9", fps=30)
+                project.tracks[0].clips.append(TimelineClip(
+                    name="v", clip_type="video", source_path="clip.mp4", timeline_start=0.0,
+                    duration=1.0, source_out=1.0))
+                self.assertTrue(project.export_project(os.path.join(tmp, "o.mp4"), fps=30,
+                                                       quality="compact", ffmpeg_path=FFMPEG))
+                self.assertEqual(project.last_export_info.get("mode"), "native")
+            finally:
+                os.chdir(previous)
 
 
 class ReasonTextTests(unittest.TestCase):
