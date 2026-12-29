@@ -206,7 +206,9 @@ def unsupported_reason(project: Any) -> str:
         if reason:
             return reason
         path = str(getattr(clip, "source_path", "") or "")
-        if not path or not os.path.exists(path):
+        from video_studio_core import path_exists
+
+        if not path or not path_exists(path):
             return "missing_source"
     return ""
 
@@ -271,6 +273,11 @@ def _clip_chain(clip: Any, index: int, width: int, height: int, fps: int,
     suffix = Path(path).suffix.lower()
     is_image = str(getattr(clip, "clip_type", "")) == "image" or suffix in IMAGE_SUFFIXES
 
+    from video_studio_core import long_path
+
+    # Absolute, because FFmpeg runs inside the work directory: a relative path would be resolved
+    # against that directory instead of the one the project was opened from.
+    path = long_path(os.path.abspath(path))
     if is_image:
         inputs = ["-loop", "1", "-framerate", str(fps),
                   "-t", f"{max(0.05, float(clip.duration)):.3f}", "-i", path]
@@ -312,6 +319,7 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
                   fps: int, duration: float, quality: str, use_gpu: bool,
                   overlays: Optional[List[Dict[str, Any]]] = None) -> Tuple[List[str], int]:
     """The full FFmpeg command line and how many inputs it opens."""
+    from video_studio_core import long_path
     from video_studio_ffmpeg import build_audio_mix, pick_h264_encoder, video_encoder_args
 
     inputs: List[str] = []
@@ -391,7 +399,8 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
     cmd += video_encoder_args(quality, encoder=pick_h264_encoder(ffmpeg, use_gpu))
     if Path(out_file).suffix.lower() in (".mp4", ".mov"):
         cmd += ["-movflags", "+faststart"]
-    cmd += ["-progress", "pipe:1", "-nostats", "-t", f"{duration:.3f}", str(out_file)]
+    cmd += ["-progress", "pipe:1", "-nostats", "-t", f"{duration:.3f}",
+            long_path(os.path.abspath(str(out_file)))]
     return cmd, index
 
 

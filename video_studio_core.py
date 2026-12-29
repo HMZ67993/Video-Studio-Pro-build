@@ -1400,7 +1400,7 @@ def render_sticker_layer(clip: "TimelineClip", local_t: float, w: int, h: int) -
 
 def generate_thumbnail(path: str, t: float, height: int = 48) -> Optional[np.ndarray]:
     """Small BGR thumbnail of an image or of a video frame at source time `t` (None if unreadable). Thread-safe."""
-    if not path or not os.path.exists(path):
+    if not path or not path_exists(path):
         return None
     ext = Path(path).suffix.lower()
     if ext in (".gif", ".webp", ".png"):
@@ -1484,6 +1484,59 @@ def _run_ffmpeg(cmd, timeout):
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
+LONG_PATH_THRESHOLD = 240     # below this an ordinary path is left exactly as it was
+
+
+def long_path(path: Any, windows: Optional[bool] = None) -> str:
+    """The extended-length form of an absolute path on Windows, where MAX_PATH would otherwise apply.
+
+    A 12-minute project whose source is named in Arabic can push an ordinary path past 260
+    characters, and Windows answers ERROR_FILENAME_EXCED_RANGE, which Python raises as
+    FileNotFoundError: "The filename or extension is too long". The `\\?\` prefix lifts the limit
+    for the file APIs, so every path this program builds goes through here before it touches the
+    filesystem. Relative paths and paths already in that form are returned unchanged, and on any
+    other platform this is the identity.
+    """
+    text = str(path)
+    if windows is None:
+        windows = os.name == "nt"
+    if not windows or text.startswith("\\\\?\\"):
+        return text
+    # A drive-letter or UNC path is already absolute; abspath would join it to the working
+    # directory on any platform that does not treat it as absolute.
+    if re.match(r"^[A-Za-z]:[\\/]", text) or text.startswith("\\\\"):
+        absolute = text
+    else:
+        absolute = os.path.abspath(text)
+    # Only long paths take the extended form. A short path keeps exactly the string it had, so
+    # nothing that already worked changes behaviour on any platform.
+    if len(absolute) < LONG_PATH_THRESHOLD:
+        return text
+    if absolute.startswith("\\\\"):
+        return "\\\\?\\UNC" + absolute[1:]
+    return "\\\\?\\" + absolute
+
+
+def path_exists(path: Any) -> bool:
+    """os.path.exists for a path that may be past MAX_PATH on Windows.
+
+    A plain exists() swallows the error and answers False, which is worse than failing: a long-named
+    source would be treated as a missing file, and the audio it carries would be silently dropped
+    from the mix.
+    """
+    try:
+        return os.path.exists(long_path(path))
+    except (OSError, ValueError):
+        return False
+
+
+def file_size(path: Any) -> int:
+    try:
+        return os.path.getsize(long_path(path))
+    except (OSError, ValueError):
+        return 0
+
+
 def _remove_with_retry(path, attempts: int = 20, delay: float = 0.05) -> None:
     """Remove a file that a just-killed child process may still hold open.
 
@@ -1492,7 +1545,7 @@ def _remove_with_retry(path, attempts: int = 20, delay: float = 0.05) -> None:
     """
     for attempt in range(attempts):
         try:
-            path.unlink(missing_ok=True)
+            Path(long_path(path)).unlink(missing_ok=True)
             return
         except PermissionError:
             if attempt == attempts - 1:
@@ -2340,7 +2393,7 @@ class VideoStudioProject:
         # original source to avoid silently exporting 540p proxy footage.
         path = (clip.proxy_path if (use_proxy and clip.proxy_path and os.path.exists(clip.proxy_path))
                 else clip.source_path)
-        if path and os.path.exists(path):
+        if path and path_exists(path):
             ext = Path(path).suffix.lower()
             if ext in (".png", ".jpg", ".jpeg", ".bmp", ".webp"):
                 img = _load_image_cached(path)
@@ -2420,7 +2473,7 @@ class VideoStudioProject:
         if not found:
             return None
         _, clip = found
-        if not clip.source_path or not os.path.exists(clip.source_path):
+        if not clip.source_path or not path_exists(clip.source_path):
             return None
         output_dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -2520,7 +2573,11 @@ class VideoStudioProject:
             self.last_export_info["error"] = "empty_timeline"
             return False
         out_file = Path(output_path)
-        out_file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.makedirs(long_path(out_file.parent), exist_ok=True)
+        except OSError as exc:
+            self.last_export_info["error"] = f"cannot_create_output_folder: {exc}"
+            return False
         scale = RESOLUTION_PRESETS.get(resolution_label, 1.0)
         # One frame is the floor, not half a second: a project of a single frame is a real thing to
         # render, and padding it to twelve frames of frozen picture is not what its owner asked for.
@@ -2595,7 +2652,7 @@ class VideoStudioProject:
             frames_rgb[0].save(str(out_file), save_all=True, append_images=frames_rgb[1:], duration=int(1000 / max(1, fps // step)), loop=0)
         if progress_callback:
             progress_callback(100)
-        return out_file.exists()
+        return path_exists(out_file)
 
     def _export_cv2_silent(self, out_file: Path, w: int, h: int, scale: float, fps: int, total_frames: int, progress_callback: Optional[Callable[[int], None]], cancel_check: Optional[Callable[[], bool]]) -> bool:
         writer = cv2.VideoWriter(str(out_file), cv2.VideoWriter_fourcc(*"mp4v"), float(fps), (w, h))
@@ -2613,12 +2670,12 @@ class VideoStudioProject:
                 progress_callback(int((idx + 1) * 100 / total_frames))
         writer.release()
         self.last_export_info.update(audio="skipped_no_ffmpeg" if has_sound else "none", encoder="mp4v")
-        return out_file.exists() and out_file.stat().st_size > 0
+        return path_exists(out_file) and file_size(out_file) > 0
 
     def _audible_sources(self) -> List[Any]:
         from video_studio_ffmpeg import audible_clips
 
-        return [c for c in audible_clips(self) if os.path.exists(c.source_path)]
+        return [c for c in audible_clips(self) if path_exists(c.source_path)]
 
     def _export_with_ffmpeg(self, out_file: Path, ffmpeg: str, w: int, h: int, scale: float, fps: int, dur: float, total_frames: int, quality: str, use_gpu: bool, progress_callback: Optional[Callable[[int], None]], cancel_check: Optional[Callable[[], bool]], encoder: str = "") -> bool:
         import tempfile
@@ -2685,7 +2742,7 @@ class VideoStudioProject:
                                      gpu_fallback=bool(use_gpu and encoder != "h264_nvenc"))
         if progress_callback:
             progress_callback(100)
-        return out_file.exists() and out_file.stat().st_size > 0
+        return path_exists(out_file) and file_size(out_file) > 0
 
     def _export_native(self, out_file: Path, ffmpeg: str, w: int, h: int, fps: int, dur: float,
                        total_frames: int, quality: str, use_gpu: bool, encoder: str,
@@ -2731,7 +2788,7 @@ class VideoStudioProject:
                 return False
             if progress_callback:
                 progress_callback(100)
-            return out_file.exists() and out_file.stat().st_size > 0
+            return path_exists(out_file) and file_size(out_file) > 0
         finally:
             shutil.rmtree(str(work_dir), ignore_errors=True)
 
@@ -2775,7 +2832,7 @@ class VideoStudioProject:
         self.last_export_info["audio"] = "mixed"
         if progress_callback:
             progress_callback(100)
-        return out_file.exists()
+        return path_exists(out_file)
 
     def to_dict(self) -> Dict[str, Any]:
         """The project as JSON-ready data.

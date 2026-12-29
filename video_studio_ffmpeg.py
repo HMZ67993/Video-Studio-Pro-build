@@ -524,6 +524,21 @@ def clip_audio_chain(clip: Any, seeked: bool = False) -> str:
     return ",".join(f)
 
 
+def _long(path: Any) -> str:
+    """The form FFmpeg should be given for a path that may be past MAX_PATH on Windows."""
+    from video_studio_core import long_path
+
+    # Absolute for the same reason: the native export runs FFmpeg inside its own work directory.
+    return long_path(os.path.abspath(str(path)))
+
+
+def path_exists(path: Any) -> bool:
+    """exists() that still answers True for a path past MAX_PATH on Windows."""
+    from video_studio_core import path_exists as _core_exists
+
+    return _core_exists(path)
+
+
 def audible_clips(project: Any) -> List[Any]:
     """Clips that contribute sound: audio-track clips and video clips with their own audio, not muted."""
     out: List[Any] = []
@@ -544,7 +559,7 @@ def project_has_audio(project: Any, ffmpeg: Optional[str] = None) -> bool:
     """True if the timeline would produce sound. Without ffmpeg we cannot probe, so any candidate counts
     (video files usually carry audio) — used only to decide whether to ask the user to install FFmpeg."""
     for c in audible_clips(project):
-        if not os.path.exists(c.source_path):
+        if not path_exists(c.source_path):
             continue
         if c.clip_type == "audio":
             return True
@@ -578,7 +593,7 @@ def build_audio_mix(project: Any, ffmpeg: str, duration: float, first_input_inde
             track_kind[clip.id] = "voice" if clip.clip_type == "video" or any(x in trk.name.lower() for x in ("voice", "dialog", "speech", "حوار", "كلام")) else "music"
     idx = first_input_index
     for c in audible_clips(project):
-        if not os.path.exists(c.source_path):
+        if not path_exists(c.source_path):
             continue
         if c.clip_type == "video" and not has_audio_stream(ffmpeg, c.source_path):
             continue
@@ -586,13 +601,13 @@ def build_audio_mix(project: Any, ffmpeg: str, duration: float, first_input_inde
         if seek:
             clip_in = max(0.0, float(c.source_in))
             clip_len = max(0.05, float(c.source_out) - clip_in)
-            inputs += ["-ss", f"{clip_in:.4f}", "-t", f"{clip_len:.4f}", "-i", c.source_path]
+            inputs += ["-ss", f"{clip_in:.4f}", "-t", f"{clip_len:.4f}", "-i", _long(c.source_path)]
             if uses_speed_curve(c):
                 chains.append(_speed_curve_audio_graph(c, idx, label, seeked=True))
             else:
                 chains.append(f"[{idx}:a]{clip_audio_chain(c, seeked=True)}[{label}]")
         else:
-            inputs += ["-i", c.source_path]
+            inputs += ["-i", _long(c.source_path)]
             if uses_speed_curve(c):
                 chains.append(_speed_curve_audio_graph(c, idx, label, seeked=False))
             else:

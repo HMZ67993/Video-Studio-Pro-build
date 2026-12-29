@@ -14,7 +14,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from video_studio_core import TextStyleSettings, TimelineClip, VideoStudioProject
+from video_studio_core import (TextStyleSettings, TimelineClip, VideoStudioProject,
+                               long_path, path_exists)
 from video_studio_ffmpeg import encoder_args, pick_h264_encoder
 from video_studio_native import (build_command, build_text_overlays, escape_filter_path,
                                  skip_reason_text, unsupported_reason, visual_clips)
@@ -377,6 +378,75 @@ class ProjectShapeTests(unittest.TestCase):
             out = os.path.join(tmp, "o.mp4")
             self.assertTrue(project.export_project(out, fps=30, quality="compact",
                                                    ffmpeg_path=FFMPEG))
+            self.assertEqual(project.last_export_info.get("mode"), "native")
+
+
+class LongPathTests(unittest.TestCase):
+    """Windows refuses a path past 260 characters, and a project named in Arabic reaches that."""
+
+    def test_a_short_path_is_left_exactly_as_it_was(self):
+        for text in ("C:\\Users\\x\\a.mp4", "/tmp/a.mp4", "clip.mp4"):
+            self.assertEqual(long_path(text, windows=True), text)
+            self.assertEqual(long_path(text, windows=False), text)
+
+    def test_a_long_drive_path_takes_the_extended_form(self):
+        text = "C:\\Users\\x\\" + ("ملف" * 90) + "\\a.mp4"
+        self.assertGreater(len(text), 240)
+        self.assertTrue(long_path(text, windows=True).startswith("\\\\?\\C:\\"))
+
+    def test_a_long_network_path_uses_the_unc_form(self):
+        text = "\\\\server\\share\\" + ("x" * 260) + "\\a.mp4"
+        self.assertTrue(long_path(text, windows=True).startswith("\\\\?\\UNC\\server"))
+
+    def test_an_already_extended_path_is_not_extended_twice(self):
+        text = "\\\\?\\C:\\" + ("x" * 260) + "\\a.mp4"
+        self.assertEqual(long_path(text, windows=True), text)
+
+    def test_the_prefix_is_never_applied_off_windows(self):
+        text = "C:\\Users\\x\\" + ("ملف" * 90) + "\\a.mp4"
+        self.assertEqual(long_path(text, windows=False), text)
+
+    def test_exists_still_answers_for_a_path_it_can_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "a.txt")
+            Path(target).write_text("x")
+            self.assertTrue(path_exists(target))
+            self.assertFalse(path_exists(os.path.join(tmp, "missing.txt")))
+
+
+class LongNameExportTests(unittest.TestCase):
+    def test_a_project_whose_paths_are_far_past_the_limit_still_exports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Several short segments rather than one huge name: a single component over 255 bytes
+            # is refused by the filesystem itself, which is not what is being tested here.
+            folder = os.path.join(tmp, *(["قسم" * 20] * 12))
+            os.makedirs(folder, exist_ok=True)
+            src = os.path.join(folder, "ملف" * 20 + ".mp4")
+            shutil.copyfile(_source(tmp), src)
+            out = os.path.join(folder, "ناتج" * 20 + ".mp4")
+            self.assertGreater(len(src), 240)
+            self.assertGreater(len(out), 240)
+            project = VideoStudioProject(name="long", aspect_ratio="16:9", fps=30)
+            project.tracks[0].clips.append(TimelineClip(
+                name="v", clip_type="video", source_path=src, timeline_start=0.0,
+                duration=1.0, source_out=1.0))
+            self.assertTrue(project.export_project(out, fps=30, quality="compact",
+                                                   ffmpeg_path=FFMPEG))
+            self.assertEqual(project.last_export_info.get("mode"), "native")
+            self.assertTrue(path_exists(out))
+
+    def test_a_relative_source_path_still_exports(self):
+        # The native path runs FFmpeg inside its own work directory, so a relative path has to be
+        # made absolute before it is handed over or FFmpeg looks in the wrong place.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _source(tmp)
+            relative = os.path.relpath(src)
+            project = VideoStudioProject(name="rel", aspect_ratio="16:9", fps=30)
+            project.tracks[0].clips.append(TimelineClip(
+                name="v", clip_type="video", source_path=relative, timeline_start=0.0,
+                duration=1.0, source_out=1.0))
+            self.assertTrue(project.export_project(os.path.join(tmp, "o.mp4"), fps=30,
+                                                   quality="compact", ffmpeg_path=FFMPEG))
             self.assertEqual(project.last_export_info.get("mode"), "native")
 
 
