@@ -2700,19 +2700,14 @@ class VideoStudioProject:
         import shutil
         import tempfile
 
-        from video_studio_native import build_ass, build_command, run
+        from video_studio_native import build_command, build_text_overlays, run
 
         work_dir = Path(tempfile.mkdtemp(prefix="hmz-native-"))
         started = time.monotonic()
         try:
-            ass_path = None
-            if any(c.clip_type == "text" for trk in self.tracks for c in trk.clips):
-                build_ass(self, str(work_dir / "overlay.ass"), w, h)
-                # The bare name, not the full path: FFmpeg parses a filter argument, and on Windows
-                # "C:\Users\..." is read as an option called C. FFmpeg runs inside work_dir.
-                ass_path = "overlay.ass"
+            overlays = build_text_overlays(self, str(work_dir), w, h)
             cmd, _inputs = build_command(self, ffmpeg, out_file, w, h, fps, dur, quality,
-                                         use_gpu, ass_path)
+                                         use_gpu, overlays)
             self._compose_seconds += time.monotonic() - started
 
             encode_started = time.monotonic()

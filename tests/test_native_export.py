@@ -16,7 +16,7 @@ from pathlib import Path
 
 from video_studio_core import TextStyleSettings, TimelineClip, VideoStudioProject
 from video_studio_ffmpeg import encoder_args, pick_h264_encoder
-from video_studio_native import (build_ass, build_command, escape_filter_path, text_centre,
+from video_studio_native import (build_command, build_text_overlays, escape_filter_path,
                                  unsupported_reason, visual_clips)
 from video_studio_subtitles import (POSITION_PRESETS, reposition_clips, resolve_position,
                                     subtitle_clips)
@@ -61,10 +61,17 @@ class UnsupportedReasonTests(unittest.TestCase):
             project.tracks[0].clips[0].keyframes = {"pos_x": []}
             self.assertEqual(unsupported_reason(project), "keyframes")
 
-    def test_a_transition_sends_the_whole_project_back(self):
+    def test_a_fade_transition_stays_native(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = _project(_source(tmp))
             project.tracks[0].clips[0].transition_in = "crossfade"
+            self.assertEqual(unsupported_reason(project), "")
+
+    def test_a_masked_transition_sends_the_whole_project_back(self):
+        # A wipe needs a per-pixel mask that moves; an alpha ramp is not it.
+        with tempfile.TemporaryDirectory() as tmp:
+            project = _project(_source(tmp))
+            project.tracks[0].clips[0].transition_in = "wipe_left"
             self.assertEqual(unsupported_reason(project), "transition_in")
 
     def test_a_blend_mode_sends_the_whole_project_back(self):
@@ -73,13 +80,23 @@ class UnsupportedReasonTests(unittest.TestCase):
             project.tracks[0].clips[0].blend_mode = "screen"
             self.assertEqual(unsupported_reason(project), "blend_mode")
 
-    def test_text_with_a_blurred_shadow_sends_the_whole_project_back(self):
+    def test_a_blurred_shadow_does_not_send_the_project_back(self):
+        # The layer is handed over as the picture the renderer drew, so its shadow is the renderer's
+        # shadow and no second text engine has to reproduce it.
         with tempfile.TemporaryDirectory() as tmp:
             project = _project(_source(tmp))
             project.tracks[1].clips.append(TimelineClip(
                 name="t", clip_type="text", timeline_start=0.0, duration=1.0,
-                text_style=TextStyleSettings(text="Hi", shadow_enabled=True)))
-            self.assertEqual(unsupported_reason(project), "text_shadow")
+                text_style=TextStyleSettings(text="Hi", shadow_enabled=True, glow_enabled=True)))
+            self.assertEqual(unsupported_reason(project), "")
+
+    def test_animated_text_still_sends_the_project_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = _project(_source(tmp))
+            project.tracks[1].clips.append(TimelineClip(
+                name="t", clip_type="text", timeline_start=0.0, duration=1.0,
+                text_style=TextStyleSettings(text="Hi", animation_in="fade")))
+            self.assertEqual(unsupported_reason(project), "text_animation_in")
 
     def test_a_sticker_sends_the_whole_project_back(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -96,41 +113,53 @@ class UnsupportedReasonTests(unittest.TestCase):
         self.assertEqual(unsupported_reason(project), "missing_source")
 
 
-class AssTests(unittest.TestCase):
-    def test_every_text_clip_becomes_one_event(self):
+class TextOverlayTests(unittest.TestCase):
+    def test_every_text_clip_becomes_one_cropped_image(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = _project(_source(tmp))
             project.tracks[1].clips.extend(subtitle_clips(project, "سطر", "Line", 0.0, 1.5))
-            path = os.path.join(tmp, "o.ass")
-            events = build_ass(project, path, 1920, 1080)
-            body = Path(path).read_text(encoding="utf-8")
-            self.assertEqual(events, 2)
-            self.assertEqual(body.count("Dialogue:"), 2)
-            self.assertIn("PlayResY: 1080", body)
-            self.assertIn("سطر", body)
+            overlays = build_text_overlays(project, tmp, 1920, 1080)
+            self.assertEqual(len(overlays), 2)
+            for item in overlays:
+                self.assertTrue(os.path.exists(item["path"]))
+                # Cropped to the words, not the whole frame: a full-frame layer would cost what
+                # compositing in Python cost.
+                self.assertLess(item["width"], 1920)
+                self.assertLess(item["height"], 400)
+                self.assertLessEqual(item["start"], item["end"])
 
-    def test_a_brace_in_the_words_cannot_start_an_ass_override(self):
+    def test_the_image_sits_where_the_renderer_drew_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = _project(_source(tmp))
+            project.tracks[1].clips.append(TimelineClip(
+                name="t", clip_type="text", timeline_start=0.0, duration=1.0,
+                text_style=TextStyleSettings(text="Hi", font_family=FONT, font_size=48)))
+            overlays = build_text_overlays(project, tmp, 640, 360)
+            self.assertEqual(len(overlays), 1)
+            # The renderer anchors a text block low in the frame, not at the top.
+            self.assertGreater(overlays[0]["y"], 360 * 0.5)
+
+    def test_a_transparent_opacity_draws_nothing_and_is_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
             project = VideoStudioProject()
             project.tracks[1].clips.append(TimelineClip(
-                name="t", clip_type="text", duration=1.0,
-                text_style=TextStyleSettings(text="{\\b1}not bold", font_family=FONT)))
-            path = os.path.join(tmp, "o.ass")
-            build_ass(project, path, 640, 360)
-            line = [l for l in Path(path).read_text(encoding="utf-8").splitlines()
-                    if l.startswith("Dialogue:")][0]
-            self.assertNotIn("{\\b1}", line.split("}", 1)[1])
+                name="t", clip_type="text", duration=1.0, opacity=0.0,
+                text_style=TextStyleSettings(text="Hi", font_family=FONT)))
+            self.assertEqual(build_text_overlays(project, tmp, 320, 180), [])
 
-    def test_the_text_centre_comes_from_the_real_renderer(self):
+    def test_the_graph_overlays_the_image_over_the_picture(self):
         with tempfile.TemporaryDirectory() as tmp:
-            project = VideoStudioProject()
-            clip = TimelineClip(name="t", clip_type="text", duration=1.0,
-                                text_style=TextStyleSettings(text="Hi", font_family=FONT,
-                                                             font_size=48))
-            cx, cy = text_centre(clip, 640, 360)
-            self.assertTrue(0 <= cx <= 640)
-            # The renderer anchors the block at 0.78 of the height, not at the middle.
-            self.assertGreater(cy, 360 * 0.6)
+            project = _project(_source(tmp))
+            project.tracks[1].clips.append(TimelineClip(
+                name="t", clip_type="text", timeline_start=0.0, duration=1.0,
+                text_style=TextStyleSettings(text="Hi", font_family=FONT)))
+            overlays = build_text_overlays(project, tmp, 320, 180)
+            cmd, inputs = build_command(project, FFMPEG, Path(tmp) / "o.mp4", 320, 180, 30, 2.0,
+                                        "balanced", False, overlays)
+            self.assertEqual(inputs, 2)
+            graph = cmd[cmd.index("-filter_complex") + 1]
+            self.assertIn("overlay=", graph)
+            self.assertIn("t1", graph)
 
 
 class CommandTests(unittest.TestCase):
@@ -184,16 +213,48 @@ class FilterPathTests(unittest.TestCase):
     def test_a_bare_file_name_is_left_alone(self):
         self.assertEqual(escape_filter_path("overlay.ass"), "overlay.ass")
 
-    def test_the_graph_uses_the_bare_name_and_runs_in_its_own_directory(self):
+
+
+class TransitionTests(unittest.TestCase):
+    def _solid(self, directory: str, name: str, colour: str, seconds: float = 1.5) -> str:
+        path = os.path.join(directory, name)
+        subprocess.run([FFMPEG, "-y", "-v", "error", "-f", "lavfi",
+                        "-i", f"color=c={colour}:s=320x180:r=30:d={seconds}",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path],
+                       check=True)
+        return path
+
+    def test_a_crossfade_really_blends_the_two_clips(self):
+        # The renderer ramps the incoming layer's alpha linearly, and so does fade=alpha=1. This
+        # checks the picture, not the graph: a mid-transition frame has to be a mix of both clips.
+        import cv2
+
         with tempfile.TemporaryDirectory() as tmp:
-            project = _project(_source(tmp))
-            project.tracks[1].clips.append(TimelineClip(
-                name="t", clip_type="text", timeline_start=0.0, duration=1.0,
-                text_style=TextStyleSettings(text="Hi", font_family=FONT)))
-            cmd, _ = build_command(project, FFMPEG, Path(tmp) / "o.mp4", 320, 180, 30, 2.0,
-                                   "balanced", False, "overlay.ass")
-            graph = cmd[cmd.index("-filter_complex") + 1]
-            self.assertIn("ass=overlay.ass", graph)
+            red = self._solid(tmp, "red.mp4", "red")
+            blue = self._solid(tmp, "blue.mp4", "blue")
+            project = VideoStudioProject(name="xf", aspect_ratio="16:9", fps=30)
+            project.tracks[0].clips.append(TimelineClip(
+                name="a", clip_type="video", source_path=red, timeline_start=0.0,
+                duration=1.0, source_out=1.0))
+            incoming = TimelineClip(name="b", clip_type="video", source_path=blue,
+                                    timeline_start=0.5, duration=1.0, source_out=1.0)
+            incoming.transition_in = "crossfade"
+            incoming.transition_duration = 0.6
+            project.tracks[0].clips.append(incoming)
+            self.assertEqual(unsupported_reason(project), "")
+
+            out = os.path.join(tmp, "out.mp4")
+            self.assertTrue(project.export_project(out, fps=30, quality="compact",
+                                                   ffmpeg_path=FFMPEG))
+            self.assertEqual(project.last_export_info.get("mode"), "native")
+            capture = cv2.VideoCapture(out)
+            capture.set(cv2.CAP_PROP_POS_MSEC, 800)      # halfway through the 0.6 s ramp
+            ok, frame = capture.read()
+            capture.release()
+            self.assertTrue(ok)
+            b, g, r = frame[90, 160]
+            self.assertGreater(int(b), 40, "the incoming clip is not showing yet")
+            self.assertGreater(int(r), 40, "the outgoing clip disappeared instead of blending")
 
 
 class EncoderTests(unittest.TestCase):

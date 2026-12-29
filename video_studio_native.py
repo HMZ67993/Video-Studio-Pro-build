@@ -43,6 +43,19 @@ ASS_ANCHOR = 5
 
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
+# The renderer's transition_in is a linear ramp of the incoming layer's alpha:
+# tr_prog = local_t / transition_duration, alpha *= tr_prog. FFmpeg's fade with alpha is the same
+# ramp, so these two transitions are reproduced exactly and everything else is not.
+FADEABLE_TRANSITIONS = ("crossfade", "fade_black")
+
+
+def fade_seconds(clip: Any) -> float:
+    """How long the incoming layer takes to fade in, or 0 when it does not fade."""
+    if str(getattr(clip, "transition_in", "none") or "none") not in FADEABLE_TRANSITIONS:
+        return 0.0
+    length = float(getattr(clip, "transition_duration", 0.0) or 0.0)
+    return length if length > 0.05 else 0.0
+
 
 def escape_filter_path(path: str) -> str:
     """A file name that survives FFmpeg's filter-graph parser.
@@ -68,15 +81,13 @@ def _text_reason(clip: Any) -> str:
     for attr in ("animation_in", "animation_out"):
         if str(getattr(ts, attr, "none") or "none") != "none":
             return f"text_{attr}"
-    if getattr(ts, "glow_enabled", False):
-        return "text_glow"
-    if getattr(ts, "reflection_enabled", False):
-        return "text_reflection"
-    if getattr(ts, "shadow_enabled", False):
-        # ASS has a hard offset shadow; the renderer blurs one. Different pixels, so no.
-        return "text_shadow"
-    if getattr(ts, "underline", False):
-        return "text_underline"
+    transition = str(getattr(clip, "transition_in", "none") or "none")
+    if transition != "none" and transition not in FADEABLE_TRANSITIONS:
+        return "text_transition_in"
+    # Shadow, glow, reflection, underline and any other static styling are fine: a text layer is
+    # handed to FFmpeg as the picture the renderer drew, so its pixels are the renderer's pixels.
+    # Only per-frame animation changes what the layer looks like over time, and that stays with the
+    # compositor until it is expressed as a filter.
     return ""
 
 
@@ -86,7 +97,8 @@ def _visual_reason(clip: Any) -> str:
     for attr in ("anim_in", "anim_out", "anim_loop"):
         if str(getattr(clip, attr, "none") or "none") != "none":
             return attr
-    if str(getattr(clip, "transition_in", "none") or "none") != "none":
+    transition = str(getattr(clip, "transition_in", "none") or "none")
+    if transition != "none" and transition not in FADEABLE_TRANSITIONS:
         return "transition_in"
     if abs(float(getattr(clip, "rotation", 0.0) or 0.0)) > 0.01:
         return "rotation"
@@ -161,110 +173,49 @@ def unsupported_reason(project: Any) -> str:
 # ---------------------------------------------------------------------------
 # Text layers -> one ASS file
 # ---------------------------------------------------------------------------
-def _ass_colour(hex_colour: str, opacity_pct: float = 100.0) -> str:
-    h = str(hex_colour or "#FFFFFF").lstrip("#")
-    if len(h) == 3:
-        h = "".join(c * 2 for c in h)
-    try:
-        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-    except (ValueError, IndexError):
-        r = g = b = 255
-    alpha = 255 - int(round(max(0.0, min(100.0, float(opacity_pct))) * 2.55))
-    return f"&H{alpha:02X}{b:02X}{g:02X}{r:02X}"
+def build_text_overlays(project: Any, work_dir: str, width: int, height: int) -> List[Dict[str, Any]]:
+    """One PNG per text layer, cropped to what it actually draws.
 
-
-def _ass_time(t: float) -> str:
-    t = max(0.0, float(t))
-    hours = int(t // 3600)
-    minutes = int((t % 3600) // 60)
-    seconds = t % 60
-    return f"{hours:d}:{minutes:02d}:{seconds:05.2f}"
-
-
-def _escape_ass_text(text: str) -> str:
-    text = str(text or "").replace("\\", "\\\u200b").replace("{", "(").replace("}", ")")
-    return text.replace("\n", "\\N")
-
-
-def text_centre(clip: Any, width: int, height: int) -> Tuple[float, float]:
-    """Where the renderer would put this text block's centre, before the clip's own offset.
-
-    The renderer draws the block into a full frame and the compositor then translates it, so the
-    honest way to find the point is to draw it once and measure the result. That is one render per
-    text clip per export, not one per frame, and it keeps the ASS path on the same layout code as
-    the preview instead of re-deriving the maths and drifting from it.
+    A text layer is a picture the renderer draws once: same font, same shaping, same blurred shadow,
+    same glow, byte for byte what the preview shows. Handing FFmpeg that picture and letting it
+    overlay the small rectangle costs nothing per frame and needs no second text engine, so nothing
+    can drift between what the editor showed and what the export contains.
     """
-    from video_studio_text import alpha_bounds, render_text_layer
+    import numpy as np
+    from PIL import Image
 
-    ts = clip.text_style
-    try:
-        _bgr, alpha = render_text_layer(ts, width, height)
-        box = alpha_bounds(alpha)
-    except Exception:
-        box = None
-    if not box:
-        return width / 2.0, height / 2.0
-    x0, y0, x1, y1 = box
-    return (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    from video_studio_core import render_text_clip_to_rgba
 
-
-def build_ass(project: Any, path: str, width: int, height: int) -> int:
-    """Write every text layer as one ASS file. Returns the number of events."""
-    style_keys: Dict[Tuple[Any, ...], str] = {}
-    style_lines: Dict[str, str] = {}
-    events: List[str] = []
-
+    overlays: List[Dict[str, Any]] = []
+    index = 0
     for clip in visual_clips(project):
         if str(getattr(clip, "clip_type", "")) != "text":
             continue
-        ts = clip.text_style
-        key = (str(ts.font_family or ""), int(ts.font_size), bool(ts.bold), bool(ts.italic),
-               str(ts.text_color_hex), float(ts.text_opacity), str(ts.stroke_color_hex),
-               int(ts.stroke_width), bool(ts.bg_enabled), str(ts.bg_color_hex),
-               round(float(ts.bg_opacity)), round(float(ts.bg_padding)),
-               int(ts.letter_spacing))
-        name = style_keys.get(key)
-        if name is None:
-            name = f"S{len(style_keys) + 1}"
-            style_keys[key] = name
-            style_lines[name] = (
-                f"Style: {name},{ts.font_family or 'Segoe UI'},{max(1, int(ts.font_size))},"
-                f"{_ass_colour(ts.text_color_hex, ts.text_opacity)},"
-                f"{_ass_colour(ts.text_color_hex, ts.text_opacity)},"
-                f"{_ass_colour(ts.stroke_color_hex)},"
-                f"{_ass_colour(ts.bg_color_hex, ts.bg_opacity)},"
-                f"{-1 if ts.bold else 0},{-1 if ts.italic else 0},0,0,"
-                f"100,100,{max(0, int(ts.letter_spacing))},0,"
-                f"{3 if ts.bg_enabled else 1},{max(0, int(ts.stroke_width))},"
-                f"{max(0, int(round(ts.bg_padding))) if ts.bg_enabled else 0},2,"
-                f"10,10,10,1")
-        base_x, base_y = text_centre(clip, width, height)
-        cx = base_x + float(clip.pos_x)
-        cy = base_y + float(clip.pos_y)
-        events.append(
-            f"Dialogue: 0,{_ass_time(clip.timeline_start)},{_ass_time(clip.timeline_end)},"
-            f"{name},,0,0,0,,{{\\an{ASS_ANCHOR}\\pos({cx:.1f},{cy:.1f})}}"
-            f"{_escape_ass_text(ts.text)}")
-
-    header = [
-        "[Script Info]",
-        "ScriptType: v4.00+",
-        f"PlayResX: {width}",
-        f"PlayResY: {height}",
-        "WrapStyle: 2",
-        "ScaledBorderAndShadow: yes",
-        "YCbCr Matrix: TV.709",
-        "",
-        "[V4+ Styles]",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
-        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
-        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    ]
-    body = ["", "[Events]",
-            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write("\n".join(header + list(style_lines.values()) + body + events) + "\n")
-    return len(events)
+        bgr, alpha = render_text_clip_to_rgba(clip, width, height, local_t=0.0)
+        if alpha is None or float(alpha.max() if alpha.size else 0.0) <= 0.001:
+            continue
+        mask = (np.clip(alpha, 0.0, 1.0) * 255.0).astype(np.uint8)
+        rows = np.flatnonzero(mask.max(axis=1) > 0)
+        cols = np.flatnonzero(mask.max(axis=0) > 0)
+        if rows.size == 0 or cols.size == 0:
+            continue
+        y0, y1 = int(rows[0]), int(rows[-1]) + 1
+        x0, x1 = int(cols[0]), int(cols[-1]) + 1
+        rgba = np.dstack([bgr[y0:y1, x0:x1][:, :, ::-1], mask[y0:y1, x0:x1]])
+        path = os.path.join(work_dir, f"text{index}.png")
+        Image.fromarray(rgba, "RGBA").save(path)
+        overlays.append({
+            "path": path,
+            "x": x0 + int(round(float(getattr(clip, "pos_x", 0.0) or 0.0))),
+            "y": y0 + int(round(float(getattr(clip, "pos_y", 0.0) or 0.0))),
+            "start": max(0.0, float(clip.timeline_start)),
+            "end": float(clip.timeline_end),
+            "width": x1 - x0,
+            "height": y1 - y0,
+            "fade": fade_seconds(clip),
+        })
+        index += 1
+    return overlays
 
 
 # ---------------------------------------------------------------------------
@@ -300,8 +251,12 @@ def _clip_chain(clip: Any, index: int, width: int, height: int, fps: int,
     chain.append(f"setpts=PTS-STARTPTS+{max(0.0, float(clip.timeline_start)):.4f}/TB")
 
     opacity = max(0.0, min(100.0, float(getattr(clip, "opacity", 100.0) or 100.0))) / 100.0
-    has_alpha = opacity < 0.999
-    if has_alpha:
+    fade = fade_seconds(clip)
+    has_alpha = opacity < 0.999 or fade > 0.0
+    if fade > 0.0:
+        chain += ["format=yuva420p",
+                  f"fade=t=in:st={max(0.0, float(clip.timeline_start)):.4f}:d={fade:.4f}:alpha=1"]
+    elif has_alpha:
         chain += ["format=rgba", f"colorchannelmixer=aa={opacity:.4f}"]
     else:
         # Stay in the encoder's own pixel format. An rgba overlay costs about 9 ms per 1080p frame
@@ -315,59 +270,73 @@ def _clip_chain(clip: Any, index: int, width: int, height: int, fps: int,
 
 def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height: int,
                   fps: int, duration: float, quality: str, use_gpu: bool,
-                  ass_path: Optional[str]) -> Tuple[List[str], int]:
-    """The full FFmpeg command line and how many video inputs it opens."""
+                  overlays: Optional[List[Dict[str, Any]]] = None) -> Tuple[List[str], int]:
+    """The full FFmpeg command line and how many inputs it opens."""
     from video_studio_ffmpeg import build_audio_mix, pick_h264_encoder, video_encoder_args
 
     inputs: List[str] = []
     filters: List[str] = []
-    labels: List[Tuple[str, bool]] = []
+    layers: List[Dict[str, Any]] = []          # what gets composited, bottom first
     index = 0
-    drawable = [c for c in visual_clips(project)
-                if str(getattr(c, "clip_type", "")) != "text"]
+
+    drawable = [c for c in visual_clips(project) if str(getattr(c, "clip_type", "")) != "text"]
     for clip in drawable:
         clip_inputs, clip_filters, label, has_alpha = _clip_chain(
             clip, index, width, height, fps, duration)
         inputs += clip_inputs
         filters += clip_filters
-        labels.append((label, has_alpha))
+        layers.append({"label": label, "alpha": has_alpha,
+                       "x": int(round(float(getattr(clip, "pos_x", 0.0) or 0.0))),
+                       "y": int(round(float(getattr(clip, "pos_y", 0.0) or 0.0))),
+                       "start": float(clip.timeline_start), "end": float(clip.timeline_end),
+                       "scale": float(getattr(clip, "scale", 100.0) or 100.0)})
+        index += 1
+
+    for overlay in overlays or []:
+        span = max(0.05, float(overlay["end"]) - float(overlay["start"]))
+        inputs += ["-loop", "1", "-framerate", str(fps), "-t", f"{span:.3f}",
+                   "-i", overlay["path"]]
+        # yuva420p, not rgba: an rgba layer forces FFmpeg to convert the whole base frame to RGB
+        # every frame to composite it, which measured 5 ms per 1080p frame. YUV with alpha stays in
+        # the encoder's own colour space.
+        ramp = ""
+        if float(overlay.get("fade") or 0.0) > 0.0:
+            ramp = (f",fade=t=in:st={float(overlay['start']):.4f}:"
+                    f"d={float(overlay['fade']):.4f}:alpha=1")
+        filters.append(f"[{index}:v]format=yuva420p,"
+                       f"setpts=PTS-STARTPTS+{float(overlay['start']):.4f}/TB{ramp}[t{index}]")
+        layers.append({"label": f"t{index}", "alpha": True,
+                       "x": int(overlay["x"]), "y": int(overlay["y"]),
+                       "start": float(overlay["start"]), "end": float(overlay["end"]),
+                       "scale": 100.0})
         index += 1
 
     # A first clip that already covers the frame from the first instant needs no canvas under it
     # and no overlay of its own: it is the picture. That is the most common export there is, and
     # generating a background and compositing over it cost about 0.9 s of a 20-second project.
     base = ""
-    start_index = 0
-    if drawable:
-        first = drawable[0]
-        if (not labels[0][1] and float(first.timeline_start) <= 0.001
-                and abs(float(getattr(first, "scale", 100.0) or 100.0) - 100.0) < 1e-6
-                and abs(float(getattr(first, "pos_x", 0.0) or 0.0)) < 0.5
-                and abs(float(getattr(first, "pos_y", 0.0) or 0.0)) < 0.5
-                and float(first.timeline_end) >= duration - 0.05):
-            base = labels[0][0]
-            start_index = 1
+    start_at = 0
+    if layers:
+        first = layers[0]
+        if (not first["alpha"] and first["start"] <= 0.001
+                and abs(first["scale"] - 100.0) < 1e-6
+                and first["x"] == 0 and first["y"] == 0
+                and first["end"] >= duration - 0.05):
+            base = first["label"]
+            start_at = 1
     if not base:
         filters.append(f"color=c=0x101216:s={width}x{height}:r={fps}:d={duration:.3f},"
                        f"format=yuv420p[bg]")
         base = "bg"
-    for n, (label, has_alpha) in enumerate(labels):
-        if n < start_index:
-            continue
+    for n, layer in enumerate(layers[start_at:], start=start_at):
         out = f"o{n}"
-        clip = drawable[n]
-        ox = int(round(float(getattr(clip, "pos_x", 0.0) or 0.0)))
-        oy = int(round(float(getattr(clip, "pos_y", 0.0) or 0.0)))
-        fmt = "auto" if has_alpha else "yuv420"
-        filters.append(f"[{base}][{label}]overlay=x={ox}:y={oy}:eof_action=pass:"
-                       f"format={fmt}[{out}]")
+        # yuv420 even with an alpha layer: the layer is already yuva420p, so asking overlay for
+        # yuv420 keeps the whole graph in one colour space instead of converting per frame.
+        fmt = "yuv420"
+        filters.append(f"[{base}][{layer['label']}]overlay=x={layer['x']}:y={layer['y']}:"
+                       f"eof_action=pass:format={fmt}[{out}]")
         base = out
-    if ass_path:
-        filters.append(f"[{base}]ass={escape_filter_path(ass_path)}[v]")
-        base = "v"
-    else:
-        filters.append(f"[{base}]null[v]")
-        base = "v"
+    filters.append(f"[{base}]null[v]")
 
     mix = build_audio_mix(project, ffmpeg, duration, first_input_index=index, seek=False)
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-nostdin"]
@@ -375,10 +344,10 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
     if mix:
         cmd += mix["inputs"]
         cmd += ["-filter_complex", ";".join(filters) + ";" + mix["filter"],
-                "-map", f"[{base}]", "-map", mix["label"],
+                "-map", "[v]", "-map", mix["label"],
                 "-c:a", "aac", "-b:a", "192k", "-ar", "44100"]
     else:
-        cmd += ["-filter_complex", ";".join(filters), "-map", f"[{base}]", "-an"]
+        cmd += ["-filter_complex", ";".join(filters), "-map", "[v]", "-an"]
     cmd += video_encoder_args(quality, encoder=pick_h264_encoder(ffmpeg, use_gpu))
     if Path(out_file).suffix.lower() in (".mp4", ".mov"):
         cmd += ["-movflags", "+faststart"]
