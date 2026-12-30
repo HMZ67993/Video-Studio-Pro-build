@@ -2611,9 +2611,14 @@ class VideoStudioProject:
                 skipped = unsupported_reason(self)
                 self.last_export_info["native_skipped"] = skipped
                 if not skipped:
-                    return self._export_native(out_file, ffmpeg_path, w, h, fps, dur, total_frames,
+                    done = self._export_native(out_file, ffmpeg_path, w, h, fps, dur, total_frames,
                                                quality, use_gpu, encoder, progress_callback,
                                                cancel_check)
+                    if done is not None:
+                        return done
+                    # The native path declined (the command it would have to run is past what
+                    # Windows accepts), so the compositor renders it instead of the export failing.
+                    skipped = str(self.last_export_info.get("native_skipped") or "declined")
                 return self._export_with_ffmpeg(out_file, ffmpeg_path, w, h, scale, fps, dur, total_frames, quality, use_gpu, progress_callback, cancel_check, encoder)
             return self._export_cv2_silent(out_file, w, h, scale, fps, total_frames, progress_callback, cancel_check)
         finally:
@@ -2747,7 +2752,7 @@ class VideoStudioProject:
     def _export_native(self, out_file: Path, ffmpeg: str, w: int, h: int, fps: int, dur: float,
                        total_frames: int, quality: str, use_gpu: bool, encoder: str,
                        progress_callback: Optional[Callable[[int], None]],
-                       cancel_check: Optional[Callable[[], bool]]) -> bool:
+                       cancel_check: Optional[Callable[[], bool]]) -> Optional[bool]:
         """One FFmpeg pass for the whole timeline: no Python frame is built and no frame is piped.
 
         The graph and the subtitle file are built once here, then FFmpeg decodes, composites and
@@ -2757,14 +2762,23 @@ class VideoStudioProject:
         import shutil
         import tempfile
 
-        from video_studio_native import build_command, build_text_overlays, run
+        from video_studio_native import build_command, build_text_overlays, check_command, run
 
         work_dir = Path(tempfile.mkdtemp(prefix="hmz-native-"))
         started = time.monotonic()
         try:
             overlays = build_text_overlays(self, str(work_dir), w, h)
             cmd, _inputs = build_command(self, ffmpeg, out_file, w, h, fps, dur, quality,
-                                         use_gpu, overlays)
+                                         use_gpu, overlays, work_dir=str(work_dir))
+            # Keep what the export actually ran: a windowed build shows the user nothing, so the
+            # log has to carry the evidence.
+            self.last_export_info["command"] = subprocess.list2cmdline(cmd)[:8000]
+            self.last_export_info["output"] = str(out_file)
+            self.last_export_info["work_dir"] = str(work_dir)
+            problem = check_command(cmd)
+            if problem:
+                self.last_export_info["native_skipped"] = problem
+                return None
             self._compose_seconds += time.monotonic() - started
 
             encode_started = time.monotonic()

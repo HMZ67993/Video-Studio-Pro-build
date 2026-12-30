@@ -17,7 +17,8 @@ from pathlib import Path
 from video_studio_core import (TextStyleSettings, TimelineClip, VideoStudioProject,
                                long_path, path_exists)
 from video_studio_ffmpeg import encoder_args, pick_h264_encoder
-from video_studio_native import (build_command, build_text_overlays, escape_filter_path,
+from video_studio_native import (MAX_COMMAND_CHARS, build_command, build_text_overlays,
+                                 check_command, command_length, escape_filter_path,
                                  skip_reason_text, unsupported_reason, visual_clips)
 from video_studio_subtitles import (POSITION_PRESETS, reposition_clips, resolve_position,
                                     subtitle_clips)
@@ -454,6 +455,62 @@ class LongNameExportTests(unittest.TestCase):
                 self.assertEqual(project.last_export_info.get("mode"), "native")
             finally:
                 os.chdir(previous)
+
+
+class CommandLengthTests(unittest.TestCase):
+    """Windows refuses a command line past 32767 characters with the same error as a long path."""
+
+    def _project_with_cues(self, src, cues):
+        project = _project(src, seconds=2.0)
+        for i in range(cues):
+            project.tracks[1].clips.extend(subtitle_clips(project, f"سطر {i}", f"Line {i}",
+                                                          0.0, 0.5))
+        return project
+
+    def test_the_graph_goes_to_a_file_not_the_command_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self._project_with_cues(_source(tmp), 3)
+            overlays = build_text_overlays(project, tmp, 320, 180)
+            cmd, _ = build_command(project, FFMPEG, Path(tmp) / "o.mp4", 320, 180, 30, 2.0,
+                                   "balanced", False, overlays, work_dir=tmp)
+            self.assertIn("-filter_complex_script", cmd)
+            self.assertNotIn("-filter_complex", cmd)
+            self.assertTrue(os.path.exists(os.path.join(tmp, "graph.txt")))
+
+    def test_two_hundred_subtitle_lines_still_fit_in_one_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self._project_with_cues(_source(tmp), 100)
+            overlays = build_text_overlays(project, tmp, 320, 180)
+            cmd, _ = build_command(project, FFMPEG, Path(tmp) / "o.mp4", 320, 180, 30, 2.0,
+                                   "balanced", False, overlays, work_dir=tmp)
+            self.assertLess(command_length(cmd), MAX_COMMAND_CHARS)
+            self.assertEqual(check_command(cmd, windows=True), "")
+
+    def test_a_command_that_is_still_too_long_says_so_in_words(self):
+        problem = check_command(["x" * 40000], windows=True)
+        self.assertIn("command_too_long", problem)
+        self.assertIn("subtitle", problem)
+        self.assertEqual(check_command(["x" * 40000], windows=False), "")
+
+    def test_a_project_too_large_for_one_pass_falls_back_instead_of_failing(self):
+        import video_studio_native as native_module
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self._project_with_cues(_source(tmp), 2)
+            out = os.path.join(tmp, "o.mp4")
+            # check_command only refuses on Windows, so the refusal is injected here rather than
+            # faked by a limit the Linux run would never reach.
+            original = native_module.check_command
+            native_module.check_command = lambda cmd, windows=None: "command_too_long: 40000 chars"
+            try:
+                self.assertTrue(project.export_project(out, fps=30, quality="compact",
+                                                       ffmpeg_path=FFMPEG))
+            finally:
+                native_module.check_command = original
+            self.assertTrue(os.path.exists(out))
+            self.assertTrue(str(project.last_export_info.get("native_skipped", ""))
+                            .startswith("command_too_long"))
+            self.assertEqual(project.last_export_info.get("mode"), "python")
 
 
 class ReasonTextTests(unittest.TestCase):

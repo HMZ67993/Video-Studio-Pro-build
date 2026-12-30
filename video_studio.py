@@ -216,6 +216,36 @@ def redact_sensitive(text: str) -> str:
     return text
 
 
+def write_export_failure(info: Dict[str, Any], custom_dir: Optional[Path] = None) -> Path:
+    """Record why an export failed, and return the log so the dialog can name it.
+
+    The dialog only ever showed the last few hundred characters of the message, which for a Windows
+    error is a sentence with no context: two rounds of a path-length bug were spent guessing because
+    the app kept its own evidence to itself.
+    """
+    log_path = get_app_data_dir(custom_dir) / "crash.log"
+    ts = datetime.datetime.now().isoformat(timespec="seconds")
+    entry = [f"\n=== [{ts}] HMZ Video Studio Pro v{APP_VERSION} Export failure ===",
+             f"OS: {platform.platform()} | Python: {platform.python_version()} | compiled: {is_compiled()}"]
+    for key in ("error", "mode", "native_skipped", "encoder", "audio", "compose_seconds",
+                "encode_seconds", "total_seconds", "frames", "output", "work_dir", "command"):
+        if key in info:
+            entry.append(f"{key}: {info.get(key)}")
+    try:
+        existing = log_path.read_bytes() if log_path.exists() else b""
+    except Exception:
+        existing = b""
+    combined = existing + ("\n".join(entry) + "\n").encode("utf-8", errors="replace")
+    if len(combined) > MAX_CRASH_LOG_BYTES:
+        combined = combined[-MAX_CRASH_LOG_BYTES:]
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_bytes(combined)
+    except Exception:
+        pass
+    return log_path
+
+
 def write_crash_log(exc_type: Any, exc_value: Any, exc_tb: Any, custom_dir: Optional[Path] = None) -> Path:
     """Append formatted traceback to crash.log and trim file to the last ~200KB."""
     log_path = get_app_data_dir(custom_dir) / "crash.log"
@@ -4089,7 +4119,12 @@ if HAS_QT:
                 elif err == "no_h264_encoder":
                     QMessageBox.warning(self, "HMZ", tr("export_no_encoder", lang))
                 else:
-                    QMessageBox.warning(self, "HMZ", tr("export_fail_msg", lang, err=err[-600:]))
+                    # Write the whole thing down and name the file: an error the user cannot quote
+                    # is an error nobody can fix.
+                    log_path = write_export_failure(info, getattr(self.controller, "custom_data_dir", None))
+                    QMessageBox.warning(self, "HMZ",
+                                        tr("export_fail_msg", lang, err=err[-600:]) + "\n\n"
+                                        + tr("export_log_hint", lang, path=str(log_path)))
 
         def _maybe_prompt_ffmpeg(self) -> None:
             """Once at startup: tell the user FFmpeg is needed to mix audio into exported videos."""

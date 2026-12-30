@@ -35,6 +35,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from video_studio_core import long_path
+
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".bmp", ".webp")
 
 # Alignment of the ASS event box. 5 = middle centre, so \pos() names the centre of the text block,
@@ -42,6 +44,13 @@ IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".bmp", ".webp")
 ASS_ANCHOR = 5
 
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+# Windows refuses a command line past 32767 characters, and says so with the same
+# ERROR_FILENAME_EXCED_RANGE that a too-long path produces. A 12-minute project with a few hundred
+# subtitle lines reached 46000 characters with the graph inline, which is why the export failed with
+# "The filename or extension is too long" while every individual path was short.
+MAX_COMMAND_CHARS = 30000
+GRAPH_FILE = "graph.txt"
 
 # The renderer's transition_in is a linear ramp of the incoming layer's alpha:
 # tr_prog = local_t / transition_duration, alpha *= tr_prog. FFmpeg's fade with alpha is the same
@@ -168,6 +177,10 @@ def skip_reason_text(reason: str, lang: str = "ar") -> str:
     """A sentence for the completion dialog, not a field name."""
     if not reason:
         return ""
+    if reason.startswith("command_too_long"):
+        return ("المشروع فيه طبقات أكتر من إن ffmpeg يستوعبها في أمر واحد، فاتصدّر بالمسار القديم",
+                "the project has more layers than one FFmpeg command can take, so the slower path "
+                "rendered it")[0 if lang == "ar" else 1]
     if reason.startswith("colour_"):
         return ("فيه تصحيح ألوان أو LUT على كليب", "a clip has colour grading")[0 if lang == "ar" else 1]
     if reason.startswith("clip_type_"):
@@ -273,8 +286,6 @@ def _clip_chain(clip: Any, index: int, width: int, height: int, fps: int,
     suffix = Path(path).suffix.lower()
     is_image = str(getattr(clip, "clip_type", "")) == "image" or suffix in IMAGE_SUFFIXES
 
-    from video_studio_core import long_path
-
     # Absolute, because FFmpeg runs inside the work directory: a relative path would be resolved
     # against that directory instead of the one the project was opened from.
     path = long_path(os.path.abspath(path))
@@ -317,9 +328,9 @@ def _clip_chain(clip: Any, index: int, width: int, height: int, fps: int,
 
 def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height: int,
                   fps: int, duration: float, quality: str, use_gpu: bool,
-                  overlays: Optional[List[Dict[str, Any]]] = None) -> Tuple[List[str], int]:
+                  overlays: Optional[List[Dict[str, Any]]] = None,
+                  work_dir: Optional[str] = None) -> Tuple[List[str], int]:
     """The full FFmpeg command line and how many inputs it opens."""
-    from video_studio_core import long_path
     from video_studio_ffmpeg import build_audio_mix, pick_h264_encoder, video_encoder_args
 
     inputs: List[str] = []
@@ -343,8 +354,10 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
 
     for overlay in overlays or []:
         span = max(0.05, float(overlay["end"]) - float(overlay["start"]))
+        # Bare name: FFmpeg runs inside the work directory, so an absolute path here would only
+        # lengthen the command line. Each character counts against the 32767 limit.
         inputs += ["-loop", "1", "-framerate", str(fps), "-t", f"{span:.3f}",
-                   "-i", overlay["path"]]
+                   "-i", os.path.basename(overlay["path"])]
         # yuva420p, not rgba: an rgba layer forces FFmpeg to convert the whole base frame to RGB
         # every frame to composite it, which measured 5 ms per 1080p frame. YUV with alpha stays in
         # the encoder's own colour space.
@@ -389,19 +402,50 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
     mix = build_audio_mix(project, ffmpeg, duration, first_input_index=index, seek=False)
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-nostdin"]
     cmd += inputs
+    graph = ";".join(filters + ([mix["filter"]] if mix else []))
+
+    # The graph goes into a file, not the command line: it grows with every layer and every cue, and
+    # it is the largest thing the export builds.
+    script_arg: List[str] = []
+    if work_dir:
+        script = os.path.join(work_dir, GRAPH_FILE)
+        with open(long_path(script), "w", encoding="utf-8") as handle:
+            handle.write(graph)
+        script_arg = ["-filter_complex_script", GRAPH_FILE]
+    else:
+        script_arg = ["-filter_complex", graph]
+
     if mix:
         cmd += mix["inputs"]
-        cmd += ["-filter_complex", ";".join(filters) + ";" + mix["filter"],
-                "-map", "[v]", "-map", mix["label"],
-                "-c:a", "aac", "-b:a", "192k", "-ar", "44100"]
+        cmd += script_arg + ["-map", "[v]", "-map", mix["label"],
+                             "-c:a", "aac", "-b:a", "192k", "-ar", "44100"]
     else:
-        cmd += ["-filter_complex", ";".join(filters), "-map", "[v]", "-an"]
+        cmd += script_arg + ["-map", "[v]", "-an"]
     cmd += video_encoder_args(quality, encoder=pick_h264_encoder(ffmpeg, use_gpu))
     if Path(out_file).suffix.lower() in (".mp4", ".mov"):
         cmd += ["-movflags", "+faststart"]
     cmd += ["-progress", "pipe:1", "-nostats", "-t", f"{duration:.3f}",
             long_path(os.path.abspath(str(out_file)))]
     return cmd, index
+
+
+def command_length(cmd: List[str]) -> int:
+    """What Windows measures against its 32767-character command line limit."""
+    return sum(len(str(part)) + 1 for part in cmd)
+
+
+def check_command(cmd: List[str], windows: Optional[bool] = None) -> str:
+    """'' when the command can be started, otherwise a sentence naming the size and the way out."""
+    if windows is None:
+        windows = os.name == "nt"
+    if not windows:
+        return ""
+    length = command_length(cmd)
+    if length <= MAX_COMMAND_CHARS:
+        return ""
+    return (f"command_too_long: {length} characters, the limit is {MAX_COMMAND_CHARS}. "
+            f"This project has too many layers for a single FFmpeg pass; export it in shorter "
+            f"pieces or reduce the number of subtitle lines on the timeline.")
 
 
 def run(cmd: List[str], total_frames: int,
