@@ -409,7 +409,7 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
     script_arg: List[str] = []
     if work_dir:
         script = os.path.join(work_dir, GRAPH_FILE)
-        with open(long_path(script), "w", encoding="utf-8") as handle:
+        with open(long_path(script), "w", encoding="utf-8", newline="\n") as handle:
             handle.write(graph)
         script_arg = ["-filter_complex_script", GRAPH_FILE]
     else:

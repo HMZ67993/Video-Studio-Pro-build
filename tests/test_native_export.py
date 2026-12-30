@@ -247,7 +247,7 @@ class TransitionTests(unittest.TestCase):
 
             out = os.path.join(tmp, "out.mp4")
             self.assertTrue(project.export_project(out, fps=30, quality="compact",
-                                                   ffmpeg_path=FFMPEG))
+                                                   ffmpeg_path=FFMPEG), project.last_export_info)
             self.assertEqual(project.last_export_info.get("mode"), "native")
             capture = cv2.VideoCapture(out)
             capture.set(cv2.CAP_PROP_POS_MSEC, 800)      # halfway through the 0.6 s ramp
@@ -267,7 +267,7 @@ class LayerShapeTests(unittest.TestCase):
 
         out = os.path.join(tmp, "out.mp4")
         self.assertTrue(project.export_project(out, fps=30, quality="compact",
-                                               ffmpeg_path=FFMPEG))
+                                               ffmpeg_path=FFMPEG), project.last_export_info)
         self.assertEqual(project.last_export_info.get("mode"), "native")
         capture = cv2.VideoCapture(out)
         capture.set(cv2.CAP_PROP_POS_MSEC, seconds * 1000.0)
@@ -339,7 +339,7 @@ class ProjectShapeTests(unittest.TestCase):
             self.assertEqual(unsupported_reason(project), "")
             out = os.path.join(tmp, "o.mp4")
             self.assertTrue(project.export_project(out, fps=30, quality="compact",
-                                                   ffmpeg_path=FFMPEG))
+                                                   ffmpeg_path=FFMPEG), project.last_export_info)
             self.assertEqual(project.last_export_info.get("mode"), "native")
             capture = cv2.VideoCapture(out)
             ok, frame = capture.read()
@@ -359,7 +359,7 @@ class ProjectShapeTests(unittest.TestCase):
             self.assertEqual(unsupported_reason(project), "")
             out = os.path.join(tmp, "o.mp4")
             self.assertTrue(project.export_project(out, fps=30, quality="compact",
-                                                   ffmpeg_path=FFMPEG))
+                                                   ffmpeg_path=FFMPEG), project.last_export_info)
             capture = cv2.VideoCapture(out)
             ok, frame = capture.read()
             capture.release()
@@ -378,7 +378,7 @@ class ProjectShapeTests(unittest.TestCase):
             self.assertEqual(unsupported_reason(project), "")
             out = os.path.join(tmp, "o.mp4")
             self.assertTrue(project.export_project(out, fps=30, quality="compact",
-                                                   ffmpeg_path=FFMPEG))
+                                                   ffmpeg_path=FFMPEG), project.last_export_info)
             self.assertEqual(project.last_export_info.get("mode"), "native")
 
 
@@ -432,7 +432,7 @@ class LongNameExportTests(unittest.TestCase):
                 name="v", clip_type="video", source_path=src, timeline_start=0.0,
                 duration=1.0, source_out=1.0))
             self.assertTrue(project.export_project(out, fps=30, quality="compact",
-                                                   ffmpeg_path=FFMPEG))
+                                                   ffmpeg_path=FFMPEG), project.last_export_info)
             self.assertEqual(project.last_export_info.get("mode"), "native")
             self.assertTrue(path_exists(out))
 
@@ -504,7 +504,7 @@ class CommandLengthTests(unittest.TestCase):
             native_module.check_command = lambda cmd, windows=None: "command_too_long: 40000 chars"
             try:
                 self.assertTrue(project.export_project(out, fps=30, quality="compact",
-                                                       ffmpeg_path=FFMPEG))
+                                                       ffmpeg_path=FFMPEG), project.last_export_info)
             finally:
                 native_module.check_command = original
             self.assertTrue(os.path.exists(out))
