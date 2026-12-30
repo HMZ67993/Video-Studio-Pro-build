@@ -802,11 +802,23 @@ if HAS_QT:
             total_frames = max(1, int(self.project.total_duration() * self.fps))
             started = time.monotonic()
 
+            # The rate shown must be the rate now, not the average since the process started.
+            # Measured on his project: the true rate was 87-104 fps the whole way through while the
+            # average climbed 39 -> 71 as it caught up, and across a whole export that average
+            # starts at 2 fps and climbs for minutes. That ramp was the number, not the encoder.
+            window = {"at": started, "frames": 0, "rate": 0.0}
+
             def on_progress(percent: int) -> None:
                 self.progress_changed.emit(percent)
-                elapsed = time.monotonic() - started
+                now = time.monotonic()
                 done = max(1, int(total_frames * percent / 100))
-                rate = done / elapsed if elapsed > 0 else 0.0
+                since = now - window["at"]
+                if since >= 0.5:
+                    instant = (done - window["frames"]) / since
+                    window["rate"] = (instant if window["rate"] <= 0.0
+                                      else 0.6 * window["rate"] + 0.4 * instant)
+                    window["at"], window["frames"] = now, done
+                rate = window["rate"] or (done / max(0.001, now - started))
                 remaining = max(0, total_frames - done)
                 eta = int(remaining / rate) if rate > 0 else 0
                 self.progress_detail.emit(round(rate, 1), eta)

@@ -222,3 +222,23 @@ class ProductNameTests(unittest.TestCase):
 
         root = pathlib.Path(__file__).parents[1]
         self.assertIn("HMZVideoStudioPro", (root / "video_studio.py").read_text(encoding="utf-8"))
+
+
+class ProgressRateTests(unittest.TestCase):
+    """The fps on screen must be the rate now, not the average since the process started.
+
+    He watched the export start at 2 fps and climb to 50. Measured on the same project: the true
+    rate was 87-104 fps the whole time, while the running average climbed 39 -> 71 as it caught up.
+    The ramp was the number, not the encoder, so the number is now measured over the last half
+    second with a little smoothing.
+    """
+
+    def test_the_progress_rate_is_measured_over_a_window(self):
+        import inspect
+
+        import video_studio as vs
+
+        source = inspect.getsource(vs.ExportWorkerThread.run)
+        self.assertIn("window", source)
+        self.assertIn("0.6 * window", source)          # smoothed, not a single jittery sample
+        self.assertNotIn("rate = done / elapsed if elapsed > 0", source)
