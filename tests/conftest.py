@@ -78,6 +78,11 @@ def pytest_sessionfinish(session, exitstatus):
     closes them, and the summary says so: a crash after that line is a different fault from a crash
     before it, and the log then says which one happened.
     """
+    # A shutdown that blocks is as bad as one that crashes, and build #147 lost forty minutes of
+    # runner time to one. If this does not finish in two minutes, print every thread's stack and
+    # exit, so the log names the line that hung instead of just going quiet.
+    import faulthandler
+    faulthandler.dump_traceback_later(120, exit=True)
     steps = []
     try:
         from video_studio_core import close_reader_pool
@@ -85,24 +90,21 @@ def pytest_sessionfinish(session, exitstatus):
         steps.append("reader_pool")
     except Exception as exc:                      # pragma: no cover - diagnostics only
         steps.append(f"reader_pool_failed:{type(exc).__name__}")
+    # Only the event loop is asked to stop. Closing the widgets was tried in build #147 and the
+    # unit-test step hung on the Windows runner: a window's close handler can open a modal box, and
+    # a headless run has nobody to click it. Nothing here may block.
     try:
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance()
         if app is not None:
-            for widget in list(app.topLevelWidgets()):
-                try:
-                    widget.close()
-                    widget.deleteLater()
-                except Exception:
-                    pass
-            app.processEvents()
             app.quit()
-            steps.append("qt_app")
+            steps.append("qt_quit")
     except Exception as exc:                      # pragma: no cover - diagnostics only
         steps.append(f"qt_failed:{type(exc).__name__}")
     import threading
     leftover = [t.name for t in threading.enumerate()
                 if t is not threading.main_thread() and t.is_alive()]
+    faulthandler.cancel_dump_traceback_later()
     session.config._hmz_teardown = ("TESTS TEARDOWN: " + (", ".join(steps) or "nothing_open") +
                                     f"; threads left: {len(leftover)}" +
                                     (f" {leftover[:6]}" if leftover else ""))
