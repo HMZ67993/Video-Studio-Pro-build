@@ -66,3 +66,49 @@ def pro_snapshot_patch():
 
     return mock.patch.object(entitlements, "_sdk_feature_decision",
                              side_effect=lambda feature_id: (True, "sdk"))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Close what the tests opened, while the interpreter is still healthy.
+
+    Build #146 attempt 1 printed "941 passed, 44 skipped" and then the Windows interpreter died at
+    exit with 0xC0000005 (an access violation), which turned a green suite into a red gate with no
+    failing test to point at. What is still alive at that point is the Qt application the widget
+    tests create and the per-thread frame-reader pools. Both are closed here, in the order the app
+    closes them, and the summary says so: a crash after that line is a different fault from a crash
+    before it, and the log then says which one happened.
+    """
+    steps = []
+    try:
+        from video_studio_core import close_reader_pool
+        close_reader_pool()
+        steps.append("reader_pool")
+    except Exception as exc:                      # pragma: no cover - diagnostics only
+        steps.append(f"reader_pool_failed:{type(exc).__name__}")
+    try:
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is not None:
+            for widget in list(app.topLevelWidgets()):
+                try:
+                    widget.close()
+                    widget.deleteLater()
+                except Exception:
+                    pass
+            app.processEvents()
+            app.quit()
+            steps.append("qt_app")
+    except Exception as exc:                      # pragma: no cover - diagnostics only
+        steps.append(f"qt_failed:{type(exc).__name__}")
+    import threading
+    leftover = [t.name for t in threading.enumerate()
+                if t is not threading.main_thread() and t.is_alive()]
+    session.config._hmz_teardown = ("TESTS TEARDOWN: " + (", ".join(steps) or "nothing_open") +
+                                    f"; threads left: {len(leftover)}" +
+                                    (f" {leftover[:6]}" if leftover else ""))
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    line = getattr(config, "_hmz_teardown", "")
+    if line:
+        terminalreporter.write_line(line)
