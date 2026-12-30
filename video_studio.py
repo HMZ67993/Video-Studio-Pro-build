@@ -392,6 +392,32 @@ def handle_remove_integrations(custom_dir: Optional[Path] = None) -> int:
     return 0
 
 
+def default_export_folder(settings_data: Dict[str, Any]) -> Path:
+    """Where an export goes when the user has not picked a folder: their Videos folder.
+
+    The default used to be the home folder itself, so the owner's first successful export landed at
+    C:\\Users\\hamza.mansour\\hmz_exported_video.mp4 next to his Documents and Downloads. A remembered
+    folder wins while it still exists; if it was deleted, or it was on a drive that is not connected,
+    the Videos folder is used instead and the export says so rather than failing.
+    """
+    remembered = str(settings_data.get("export_dir") or "").strip()
+    if remembered:
+        try:
+            if Path(remembered).is_dir():
+                return Path(remembered)
+        except OSError:
+            pass
+    videos = Path.home() / "Videos"
+    if videos.is_dir():
+        return videos
+    return Path.home()
+
+
+def default_export_path(settings_data: Dict[str, Any]) -> Path:
+    """The full default output path: the folder above, with a name that says what it is."""
+    return default_export_folder(settings_data) / "video_studio_export.mp4"
+
+
 class StudioAppController:
     """Core UI state controller binding Project, Licensing, AI Plugins, Settings, Theme, and Localization."""
 
@@ -2643,7 +2669,7 @@ if HAS_QT:
             layout = QVBoxLayout(self)
             form = QFormLayout()
             path_row = QHBoxLayout()
-            default_out = str(Path.home() / "hmz_exported_video.mp4")
+            default_out = str(default_export_path(controller.settings.data))
             self.txt_path = QLineEdit(default_out)
             self.txt_path.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
             btn_browse = QPushButton(tr("btn_browse", lang))
@@ -2757,6 +2783,9 @@ if HAS_QT:
             )
             if file_path:
                 self.txt_path.setText(file_path)
+                # Remember the folder, not the file: the next export is a different video.
+                self.controller.settings.data["export_dir"] = str(Path(file_path).parent)
+                self.controller.settings.save()
 
     class VideoStudioMainWindow(QMainWindow):
         """Main Window implementing the 5-Zone CapCut Pro Desktop Layout."""
@@ -4014,6 +4043,18 @@ if HAS_QT:
             out_path = dlg.txt_path.text().strip()
             if not out_path:
                 return
+            # A remembered folder can be deleted, or live on a drive that is not connected. Falling
+            # back to Videos and saying so beats an export that fails at the last step.
+            folder_missing = ""
+            try:
+                folder_ok = Path(out_path).parent.is_dir()
+            except OSError:
+                folder_ok = False
+            if not folder_ok:
+                folder_missing = str(Path(out_path).parent)
+                out_path = str(default_export_folder(self.controller.settings.data)
+                               / (Path(out_path).name or "video_studio_export.mp4"))
+            self._export_folder_fallback = folder_missing
             ext = Path(out_path).suffix.lower()
             res_label = dlg.cmb_res.currentText()
             if not entitlements.export_height_allowed(round(1080 * RESOLUTION_PRESETS.get(res_label, 1.0))):
@@ -4025,6 +4066,10 @@ if HAS_QT:
             use_gpu = dlg.chk_gpu.isChecked()
             st = self.controller.settings.data
             st["export_quality"], st["export_use_gpu"] = quality, use_gpu
+            try:
+                st["export_dir"] = str(Path(out_path).parent)
+            except OSError:
+                pass
             self.controller.settings.save()
 
             ffmpeg = self.controller.ffmpeg_path()
@@ -4088,6 +4133,9 @@ if HAS_QT:
                 msg += "\n\n" + tr({"mixed": "export_audio_mixed", "skipped_no_ffmpeg": "export_audio_skipped"}.get(audio_state, "export_audio_none"), lang)
                 if info.get("gpu_fallback"):
                     msg += "\n\n" + tr("export_gpu_fallback", lang)
+                if getattr(self, "_export_folder_fallback", ""):
+                    msg += "\n\n" + tr("export_folder_fallback", lang,
+                                        folder=str(self._export_folder_fallback))
                 # Where the wall clock went. Every future "the export is slow" complaint is a
                 # measurement instead of a guess once these two numbers are on screen.
                 timing = []
