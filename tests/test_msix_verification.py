@@ -25,14 +25,14 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
   <Properties>
     <DisplayName>{display}</DisplayName>
     <PublisherDisplayName>{publisher_display}</PublisherDisplayName>
-    <Description>HMZ Video Studio Pro</Description>
+    <Description>Video Studio Pro</Description>
     <Logo>Assets\\Square150x150Logo.png</Logo>
   </Properties>
 </Package>
 """
 
 REAL = {
-    "name": "12345HMZBytes.HMZVideoStudioPro",
+    "name": "12345HMZBytes.VideoStudioPro",
     "publisher": "CN=1A2B3C4D-0000-1111-2222-333344445555",
     "publisher_display": "HMZ-Bytes",
     "version": "1.1.1.0",
@@ -53,11 +53,11 @@ class WorkflowGlobTests(unittest.TestCase):
         import re
 
         workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
-        globs = set(re.findall(r"dist/(HMZVideoStudioPro_[^\s'\"]*\.msix)", workflow))
+        globs = set(re.findall(r"dist/(VideoStudioPro_[^\s'\"]*\.msix)", workflow))
         self.assertTrue(globs, "the workflow has no MSIX glob at all")
         # The suffix lands after x64, so a pattern that ends at "_x64.msix" finds nothing.
-        for name in ("HMZVideoStudioPro_1.1.1.0_x64_NOT-STORE-READY.msix",
-                     "HMZVideoStudioPro_1.1.1.0_x64.msix"):
+        for name in ("VideoStudioPro_1.1.1.0_x64_NOT-STORE-READY.msix",
+                     "VideoStudioPro_1.1.1.0_x64.msix"):
             self.assertTrue(any(fnmatch.fnmatch(name, glob) for glob in globs),
                             f"no workflow glob matches {name}: {sorted(globs)}")
 
@@ -71,15 +71,15 @@ class PackageTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def package(self, identity, marker=True, name=None, extra=(), missing=()):
-        filename = name or ("HMZVideoStudioPro_1.1.1.0_x64_NOT-STORE-READY.msix" if marker
-                            else "HMZVideoStudioPro_1.1.1.0_x64.msix")
+        filename = name or ("VideoStudioPro_1.1.1.0_x64_NOT-STORE-READY.msix" if marker
+                            else "VideoStudioPro_1.1.1.0_x64.msix")
         path = self.root / filename
         manifest = MANIFEST.format(
             name=identity["name"], publisher=identity["publisher"], version=identity["version"],
-            display="HMZ Video Studio Pro", publisher_display=identity["publisher_display"])
+            display="Video Studio Pro", publisher_display=identity["publisher_display"])
         files = {
             "AppxManifest.xml": manifest,
-            "HMZVideoStudioPro.exe": "MZ",
+            "VideoStudioPro.exe": "MZ",
             "THIRD_PARTY_NOTICES.md": "notices",
             "EULA.md": "eula",
             "RELINK.md": "relink",
@@ -106,7 +106,7 @@ class PackageTests(unittest.TestCase):
     def test_a_placeholder_package_without_the_marker_fails(self):
         with self.assertRaises(verify_msix.VerificationError) as caught:
             verify_msix.verify(self.package(PLACEHOLDER, marker=False,
-                                            name="HMZVideoStudioPro_1.1.1.0_x64.msix"), "test")
+                                            name="VideoStudioPro_1.1.1.0_x64.msix"), "test")
         self.assertIn(verify_msix.MARKER, str(caught.exception))
 
     def test_a_real_identity_cannot_be_built_in_test_mode(self):

@@ -1,7 +1,7 @@
-; HMZ Video Studio Pro — Inno Setup Installer Script
+; Video Studio Pro — Inno Setup Installer Script
 ; Non-admin installation (PrivilegesRequired=lowest), Bilingual Arabic/English, Optional Desktop Shortcut
 
-#define MyAppName "HMZ Video Studio Pro"
+#define MyAppName "Video Studio Pro"
 ; The version comes from the application, not from a second copy that drifts: build.bat writes
 ; build\version.iss from APP_VERSION in video_studio_i18n.py, and this file includes it. Pass
 ; /DMyAppVersion=1.2.3 to ISCC only to override deliberately for a one-off package.
@@ -14,7 +14,7 @@
 #endif
 #define MyAppPublisher "HMZ-Bytes"
 #define MyAppURL "https://hmz67993.github.io/HMZ-Bytes/"
-#define MyAppExeName "HMZVideoStudioPro.exe"
+#define MyAppExeName "VideoStudioPro.exe"
 
 [Setup]
 AppId={{8F4C92B1-7D3A-4E19-9A61-3E92C48D5B10}
@@ -29,7 +29,7 @@ DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=installer_output
-OutputBaseFilename=HMZVideoStudioPro_Setup_v{#MyAppVersion}
+OutputBaseFilename=VideoStudioPro_Setup_v{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -46,25 +46,25 @@ Name: "arabic"; MessagesFile: "compiler:Languages\Unofficial\Arabic.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-#if !FileExists("dist\HMZVideoStudioPro\HMZVideoStudioPro.exe")
+#if !FileExists("dist\VideoStudioPro\VideoStudioPro.exe")
   #error The folder artefact is missing. Run build.bat before compiling this installer.
 #endif
-#if !FileExists("dist\HMZVideoStudioPro\THIRD_PARTY_NOTICES.md")
+#if !FileExists("dist\VideoStudioPro\THIRD_PARTY_NOTICES.md")
   #error The licence notice is missing from the folder artefact; build.bat must copy it in.
 #endif
-#if !FileExists("dist\HMZVideoStudioPro\LICENSES\GPL-3.0.txt")
+#if !FileExists("dist\VideoStudioPro\LICENSES\GPL-3.0.txt")
   #error The licence texts are missing from the folder artefact; build.bat must copy LICENSES in.
 #endif
-#if !FileExists("dist\HMZVideoStudioPro\EULA.md")
+#if !FileExists("dist\VideoStudioPro\EULA.md")
   #error The licence agreement is missing from the folder artefact; build.bat must copy EULA.md in.
 #endif
-#if !FileExists("dist\HMZVideoStudioPro\ffmpeg\ffmpeg.exe")
+#if !FileExists("dist\VideoStudioPro\ffmpeg\ffmpeg.exe")
   #error The bundled FFmpeg is missing from the folder artefact; run tools\fetch_ffmpeg.py.
 #endif
 ; One source, the folder artefact, for the program and for its paperwork alike. The notices and the
 ; licence texts are staged into that folder by build.bat, so copying them a second time from the
 ; repository root is exactly how the shipped notice drifts away from the binaries beside it.
-Source: "dist\HMZVideoStudioPro\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\VideoStudioPro\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Optional signed manifest (only exists when tools\keys\manifest.key was used). Never ship tools\, tests\ or keys.
 Source: "dist\integrity.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 

@@ -21,7 +21,7 @@ exists as a file beside it does not travel with the program. Shipping the same t
 means the LGPL's requirement to accompany the binary is met however the program is distributed.
 """
 
-APP_NAME = "HMZ Video Studio Pro"
+APP_NAME = "Video Studio Pro"
 
 NOTICES_MARKDOWN = r"""{notices}"""
 

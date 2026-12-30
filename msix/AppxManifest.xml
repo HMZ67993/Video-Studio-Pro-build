@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Microsoft Store package manifest for HMZ Video Studio Pro.
+  Microsoft Store package manifest for Video Studio Pro.
 
   Placeholders that MUST be replaced with values from Partner Center before a Store submission:
-    Identity/@Name              the reserved product identity (Store ID name), e.g. "12345HMZBytes.HMZVideoStudioPro"
+    Identity/@Name              the reserved product identity (Store ID name), e.g. "12345HMZBytes.VideoStudioPro"
     Identity/@Publisher         the Partner Center publisher ID, e.g. "CN=1A2B3C4D-...."
     Identity/@PublisherDisplayName
     Properties/PublisherDisplayName
@@ -24,16 +24,16 @@
     IgnorableNamespaces="uap rescap">
 
   <Identity
-      Name="HMZBytes.HMZVideoStudioPro"
+      Name="HMZBytes.VideoStudioPro"
       Publisher="CN=HMZ-Bytes-Placeholder"
       Version="1.0.0.0"
       ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>HMZ Video Studio Pro</DisplayName>
+    <DisplayName>Video Studio Pro</DisplayName>
     <PublisherDisplayName>HMZ-Bytes</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <Description>HMZ Video Studio Pro — offline video editor</Description>
+    <Description>Video Studio Pro — offline video editor</Description>
   </Properties>
 
   <Dependencies>
@@ -46,9 +46,9 @@
   </Resources>
 
   <Applications>
-    <Application Id="HMZVideoStudioPro" Executable="HMZVideoStudioPro.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="VideoStudioPro" Executable="VideoStudioPro.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-          DisplayName="HMZ Video Studio Pro"
+          DisplayName="Video Studio Pro"
           Description="Offline video editor with Arabic and English interfaces"
           BackgroundColor="transparent"
           Square150x150Logo="Assets\Square150x150Logo.png"

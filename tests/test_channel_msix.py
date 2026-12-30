@@ -60,7 +60,7 @@ class StoreManifestTests(unittest.TestCase):
             self.assertTrue(identity.get(attr), f"Identity@{attr} is required by the Store")
         app = root.find("f:Applications/f:Application", self.NS)
         self.assertEqual(app.get("EntryPoint"), "Windows.FullTrustApplication")
-        self.assertEqual(app.get("Executable"), "HMZVideoStudioPro.exe")
+        self.assertEqual(app.get("Executable"), "VideoStudioPro.exe")
         caps = [c.get("Name") for c in root.findall("f:Capabilities/rescap:Capability", self.NS)]
         self.assertIn("runFullTrust", caps)
 

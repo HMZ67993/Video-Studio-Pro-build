@@ -13,7 +13,7 @@ The result is attached to the GitHub release next to the ZIP, so the source trav
 rather than being reconstructed from a URL later.
 
 Run from the repository root:  python tools/build_ffmpeg_source.py
-Output:                        dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip
+Output:                        dist/VideoStudioPro_FFmpeg_Corresponding_Source.zip
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ SHIPPED_ASSET = "ffmpeg-n9.1-55-g7b14643730-win64-lgpl-shared-9.1.zip"
 SHIPPED_ASSET_SHA256 = "df8dc661e5fcfe83ded255c2bd48114db3491e12c10553f54761ea18eebcbc6f"
 VARIANT = "win64-lgpl-shared"
 
-README = f"""# Corresponding source for the FFmpeg shipped with HMZ Video Studio Pro
+README = f"""# Corresponding source for the FFmpeg shipped with Video Studio Pro
 
 This archive is the source for the FFmpeg binaries that ship in the folder artefact of HMZ Video
 Studio Pro, published to satisfy the GNU Lesser General Public License version 3.
@@ -89,7 +89,7 @@ The build scripts download their own dependencies and toolchains; that is what `
 ## How the libraries are replaced
 
 In the folder artefact - the portable ZIP and the installer build - `ffmpeg/` is an ordinary folder
-next to `HMZVideoStudioPro.exe`. Replacing those DLLs with your own build of the same major versions
+next to `VideoStudioPro.exe`. Replacing those DLLs with your own build of the same major versions
 is enough to run the application against a modified FFmpeg; the program loads them from its own
 folder and does not verify or restore them.
 
@@ -176,7 +176,7 @@ def build(target: Path, work_dir: Path | None = None) -> Path:
 
 def main(argv=None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    target = Path(args[0]) if args else Path("dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip")
+    target = Path(args[0]) if args else Path("dist/VideoStudioPro_FFmpeg_Corresponding_Source.zip")
     archive = build(target)
     print(f"wrote {archive} ({archive.stat().st_size / 1e6:.1f} MB)")
     return 0

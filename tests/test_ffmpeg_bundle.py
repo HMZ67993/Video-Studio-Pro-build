@@ -97,7 +97,7 @@ class DiscoveryTests(unittest.TestCase):
             exe = app_dir / "ffmpeg" / ("ffmpeg.exe" if sys.platform.startswith("win") else "ffmpeg")
             exe.write_bytes(b"")
             original = sys.argv[0]
-            sys.argv[0] = str(app_dir / "HMZVideoStudioPro.exe")
+            sys.argv[0] = str(app_dir / "VideoStudioPro.exe")
             try:
                 found = ffmpeg_mod.find_ffmpeg(root / "data")
             finally:
@@ -113,7 +113,7 @@ class DiscoveryTests(unittest.TestCase):
             (app_dir / "ffmpeg").mkdir(parents=True)
             (app_dir / "ffmpeg" / "ffmpeg").write_bytes(b"")
             original = sys.argv[0]
-            sys.argv[0] = str(app_dir / "HMZVideoStudioPro.exe")
+            sys.argv[0] = str(app_dir / "VideoStudioPro.exe")
             try:
                 found = ffmpeg_mod.find_ffmpeg(root / "data", str(chosen))
             finally:
@@ -203,7 +203,7 @@ class ResolutionOrderTests(unittest.TestCase):
         self.downloaded = self.data_dir / "ffmpeg" / self.exe_name
         self.downloaded.write_bytes(b"")
         self.original_argv = sys.argv[0]
-        sys.argv[0] = str(self.app_dir / ("HMZVideoStudioPro.exe" if sys.platform.startswith("win") else "HMZVideoStudioPro"))
+        sys.argv[0] = str(self.app_dir / ("VideoStudioPro.exe" if sys.platform.startswith("win") else "VideoStudioPro"))
 
     def tearDown(self):
         sys.argv[0] = self.original_argv
@@ -306,7 +306,7 @@ class SourceRouteTests(unittest.TestCase):
     def test_the_source_route_is_concrete(self):
         self.assertIn("https://github.com/FFmpeg/FFmpeg", self.section)
         self.assertIn("https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-12-18-12-47", self.section)
-        self.assertIn("HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip", self.section)
+        self.assertIn("VideoStudioPro_FFmpeg_Corresponding_Source.zip", self.section)
 
     def test_the_embedded_copy_carries_the_same_route(self):
         import video_studio_notices as embedded
@@ -402,7 +402,7 @@ class LicenceWordingTests(unittest.TestCase):
         self.assertIn("Qt's own multimedia backend", self.ffmpeg)
 
     def test_the_source_archive_is_named(self):
-        self.assertIn("HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip", self.ffmpeg)
+        self.assertIn("VideoStudioPro_FFmpeg_Corresponding_Source.zip", self.ffmpeg)
 
     def test_the_eula_is_named(self):
         self.assertIn("EULA.md", self.notice)

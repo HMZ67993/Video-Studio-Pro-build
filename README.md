@@ -1,4 +1,4 @@
-# HMZ Video Studio Pro — استوديو مونتاج محلي (PySide6)
+# Video Studio Pro — استوديو مونتاج محلي (PySide6)
 
 تطبيق ويندوز لتحرير الفيديو والصوت والنصوص، بمعالجة محلية 100%، واجهة عربية (RTL) وإنجليزية (LTR)، مبني وفق معيار **HMZ-Bytes-App** ويُنتَج كـ **ملف EXE واحد** عبر Nuitka.
 
@@ -130,7 +130,7 @@ build.bat standalone preview
 
 استخدم `build.bat standalone production` فقط من فرع إصدار Production. لا يعمل البناء المحلي دون اختيار قناة صريحة، ويرفض بناء Production من فرع `preview/*`.
 
-ينفّذ: فحص Python والمترجم ← تثبيت المتطلبات الأساسية ومحرك AI الاختياري ← إعداد قناة الثقة صراحةً ← pytest ← Nuitka `--standalone` افتراضيًا (أو `--onefile` عند اختياره) ← SHA-256 ← **تشغيل EXE بـ `--selftest`**. يبقى EXE خفيفاً ولا يضمّن مكتبات AI. حزمة AI المنفصلة تُبنى في GitHub Actions وتُنشر في مستودع Hugging Face عام (`hmzbytes/hmz-video-studio-pro-ai-runtime`)، ثم ينزّلها التطبيق تلقائياً عند أول طلب لميزة Whisper أو عزل الشخص. الناتج المحلي: المجلد `dist\HMZVideoStudioPro\` (هو المنتج) ومعه `dist\HMZVideoStudioPro_Windows_x64.zip` و`dist\HMZVideoStudioPro_Windows_x64.sha256` و`dist\SHA256.txt`. البناء بملف واحد (`build.bat onefile preview` أو `build.bat onefile production`) يُخرج `dist\HMZVideoStudioPro.exe` ولا يُوزَّع. ضع `icon.ico` بجانب `build.bat` (اختياري). للبناء المحلي الذي تريد أن ينزّل AI تلقائياً، عرّف متغير البيئة `HMZ_AI_REPOSITORY=OWNER/REPOSITORY` قبل تشغيل `build.bat`؛ البناء من GitHub Actions يضبطه تلقائياً.
+ينفّذ: فحص Python والمترجم ← تثبيت المتطلبات الأساسية ومحرك AI الاختياري ← إعداد قناة الثقة صراحةً ← pytest ← Nuitka `--standalone` افتراضيًا (أو `--onefile` عند اختياره) ← SHA-256 ← **تشغيل EXE بـ `--selftest`**. يبقى EXE خفيفاً ولا يضمّن مكتبات AI. حزمة AI المنفصلة تُبنى في GitHub Actions وتُنشر في مستودع Hugging Face عام (`hmzbytes/hmz-video-studio-pro-ai-runtime`)، ثم ينزّلها التطبيق تلقائياً عند أول طلب لميزة Whisper أو عزل الشخص. الناتج المحلي: المجلد `dist\VideoStudioPro\` (هو المنتج) ومعه `dist\VideoStudioPro_Windows_x64.zip` و`dist\VideoStudioPro_Windows_x64.sha256` و`dist\SHA256.txt`. البناء بملف واحد (`build.bat onefile preview` أو `build.bat onefile production`) يُخرج `dist\VideoStudioPro.exe` ولا يُوزَّع. ضع `icon.ico` بجانب `build.bat` (اختياري). للبناء المحلي الذي تريد أن ينزّل AI تلقائياً، عرّف متغير البيئة `HMZ_AI_REPOSITORY=OWNER/REPOSITORY` قبل تشغيل `build.bat`؛ البناء من GitHub Actions يضبطه تلقائياً.
 
 > **محرك AI عند الطلب:** البناء الافتراضي ينتج EXE صغيراً. GitHub Actions ينشئ أيضاً `HMZ_AI_Runtime_Windows_Py312.zip` كحزمة مستقلة وينشرها مع SHA-256 في مستودع Hugging Face عام. عند ضغط المستخدم على تثبيت Whisper أو عزل الشخص، ينزّل التطبيق الحزمة ويتحقق من SHA-256 ويفكّها داخل `%APPDATA%\HMZVideoStudioPro\ai_runtime` ثم يحمّل النموذج المطلوب. لا يحتاج العميل Python أو pip. يجب أن يكون مستودع Hugging Face عاماً حتى يستطيع التطبيق تنزيل الحزمة دون تسجيل دخول؛ والرابط الذي يستخدمه التطبيق هو `https://huggingface.co/hmzbytes/hmz-video-studio-pro-ai-runtime/resolve/main/HMZ_AI_Runtime_Windows_Py312.zip`.
 
@@ -157,7 +157,7 @@ build.bat standalone preview
 بناء الحزمة:
 
 ```powershell
-pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version 1.2.0.0
+pwsh -File msix/build_msix.ps1 -Exe dist/VideoStudioPro/VideoStudioPro.exe -Version 1.2.0.0
 ```
 
 - الأصول تُولَّد بـ`python msix/make_assets.py` (من `icon.ico`) إن لم تكن موجودة.

@@ -14,8 +14,8 @@ It also enforces a packaging decision that is easy to undo by accident: the Stor
 no FFmpeg. That edition is the one where the LGPL relinking requirement is hardest to satisfy, so it
 ships no LGPL binary at all and fetches a runtime into the user's profile instead.
 
-  python tools/verify_msix.py --package dist/HMZVideoStudioPro_1.1.1.0_x64.msix --mode test
-  python tools/verify_msix.py --package dist/HMZVideoStudioPro_1.1.1.0_x64.msix --mode store \
+  python tools/verify_msix.py --package dist/VideoStudioPro_1.1.1.0_x64.msix --mode test
+  python tools/verify_msix.py --package dist/VideoStudioPro_1.1.1.0_x64.msix --mode store \
       --version 1.1.1.0
 """
 from __future__ import annotations
@@ -28,14 +28,14 @@ import zipfile
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-PLACEHOLDER_NAME = "HMZBytes.HMZVideoStudioPro"
+PLACEHOLDER_NAME = "HMZBytes.VideoStudioPro"
 PLACEHOLDER_PUBLISHER = "CN=HMZ-Bytes-Placeholder"
 MARKER = "STORE-READY-NO.txt"
 NAMESPACE = {"f": "http://schemas.microsoft.com/appx/manifest/foundation/windows10"}
 
 REQUIRED_FILES = (
     "AppxManifest.xml",
-    "HMZVideoStudioPro.exe",
+    "VideoStudioPro.exe",
     "THIRD_PARTY_NOTICES.md",
     "EULA.md",
     "RELINK.md",

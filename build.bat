@@ -2,9 +2,9 @@
 setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul
 cd /d "%~dp0"
-title HMZ Video Studio Pro - Local Windows Build
+title Video Studio Pro - Local Windows Build
 
-set "APP_NAME=HMZVideoStudioPro"
+set "APP_NAME=VideoStudioPro"
 set "ENTRY=video_studio.py"
 set "PYTHON_VERSION=3.12"
 set "VENV=%CD%\.hmz_build_venv"
@@ -36,7 +36,7 @@ if /i "%BUILD_CHANNEL%"=="production" if /i "%GIT_BRANCH:~0,8%"=="preview/" (
 )
 
 echo ============================================================
-echo  HMZ Video Studio Pro - LOCAL BUILD
+echo  Video Studio Pro - LOCAL BUILD
 echo  Python 3.12 x64 / Nuitka / Separate AI runtime
 echo ============================================================
 echo.
@@ -265,8 +265,8 @@ if /i "%BUILD_KIND%"=="onefile" (
   --output-filename=%APP_NAME%.exe ^
   --report=build\nuitka-report.xml ^
   --company-name="HMZ-Bytes" ^
-  --product-name="HMZ Video Studio Pro" ^
-  --file-description="HMZ Video Studio Pro" ^
+  --product-name="Video Studio Pro" ^
+  --file-description="Video Studio Pro" ^
   --file-version=%FILE_VER% ^
   --product-version=%FILE_VER% ^
   --include-module=video_studio_guide_more ^

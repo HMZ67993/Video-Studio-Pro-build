@@ -20,10 +20,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-DEFAULT_FOLDER = Path("dist/HMZVideoStudioPro")
+DEFAULT_FOLDER = Path("dist/VideoStudioPro")
 TARGET = Path("dist/SHIPMENT_MANIFEST.md")
 
-REQUIRED_IN_FOLDER = ("HMZVideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
+REQUIRED_IN_FOLDER = ("VideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
                       "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt", "SHA256.txt")
 
 
@@ -126,7 +126,7 @@ def build(target: Path = TARGET, folder: Path = DEFAULT_FOLDER, msix: Path | Non
         "",
         "Both are the same folder. It contains:",
         "",
-        f"- the application: `HMZVideoStudioPro.exe` and the files beside it ({len(info['top'])} entries at the top level);",
+        f"- the application: `VideoStudioPro.exe` and the files beside it ({len(info['top'])} entries at the top level);",
         f"- Qt and PySide6: {len(info['qt_dlls'])} `Qt6*.dll` files beside the EXE, plus the `PySide6` folder;",
         f"- the bundled FFmpeg runtime in `ffmpeg/`: {len(info['ffmpeg_files'])} files"
         + ("" if info["has_ffmpeg"] else " (MISSING from this build)") + ";",
@@ -163,7 +163,7 @@ def build(target: Path = TARGET, folder: Path = DEFAULT_FOLDER, msix: Path | Non
         "",
         "## What built the artefact that goes to the Store",
         "",
-        "The materials in `HMZVideoStudioPro_Application_Source.zip` are meant to correspond to the",
+        "The materials in `VideoStudioPro_Application_Source.zip` are meant to correspond to the",
         "application actually distributed, so the build records what produced it:",
         "",
         f"- source commit: `{_git_commit()}`;",
@@ -193,9 +193,9 @@ def build(target: Path = TARGET, folder: Path = DEFAULT_FOLDER, msix: Path | Non
         "",
         "## Source",
         "",
-        "- `HMZVideoStudioPro_Application_Source.zip` - the application source, the dependency pins and",
+        "- `VideoStudioPro_Application_Source.zip` - the application source, the dependency pins and",
         "  the build scripts, attached to the same release.",
-        "- `HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip` - the source for the bundled FFmpeg.",
+        "- `VideoStudioPro_FFmpeg_Corresponding_Source.zip` - the source for the bundled FFmpeg.",
         "- Qt and PySide6 source references are named in `THIRD_PARTY_NOTICES.md`.",
         "",
     ]

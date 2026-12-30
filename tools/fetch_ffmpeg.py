@@ -141,7 +141,7 @@ def install(archive: Path, target: Path) -> list:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", default="dist/HMZVideoStudioPro/ffmpeg",
+    parser.add_argument("--target", default="dist/VideoStudioPro/ffmpeg",
                         help="where the runtime goes inside the artefact")
     parser.add_argument("--archive", default="", help="use a local archive instead of downloading")
     parser.add_argument("--allow-any-hash", action="store_true",

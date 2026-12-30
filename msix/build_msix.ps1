@@ -1,6 +1,6 @@
 # Packs the built EXE into a Microsoft Store MSIX.
 #
-#   pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro.exe   # version from APP_VERSION
+#   pwsh -File msix/build_msix.ps1 -Exe dist/VideoStudioPro.exe   # version from APP_VERSION
 #
 # Identity comes from Partner Center and only he can supply it. A release build with a placeholder
 # identity FAILS: a package that cannot be submitted must not be producible by accident. CI, which
@@ -8,17 +8,17 @@
 # payload both say NOT-STORE-READY so it can never be mistaken for a submittable one.
 #
 # Environment/parameter equivalents:
-#   -IdentityName        reserved product identity, e.g. 12345HMZBytes.HMZVideoStudioPro
+#   -IdentityName        reserved product identity, e.g. 12345HMZBytes.VideoStudioPro
 #   -Publisher           Partner Center publisher ID, e.g. CN=1A2B3C4D-0000-...
 #   -PublisherDisplayName
 #   -DisplayName
 param(
-  [string]$Exe = "dist/HMZVideoStudioPro/HMZVideoStudioPro.exe",
+  [string]$Exe = "dist/VideoStudioPro/VideoStudioPro.exe",
   [string]$Version = "",   # empty = take it from APP_VERSION in video_studio_i18n.py
   [string]$IdentityName = $env:MSIX_IDENTITY_NAME,
   [string]$Publisher = $env:MSIX_PUBLISHER,
   [string]$PublisherDisplayName = $env:MSIX_PUBLISHER_DISPLAY_NAME,
-  [string]$DisplayName = "HMZ Video Studio Pro",
+  [string]$DisplayName = "Video Studio Pro",
   [string]$OutDir = "dist",
   [switch]$AllowPlaceholder
 )
@@ -52,7 +52,7 @@ if (-not (Test-Path (Join-Path $assets "Square150x150Logo.png"))) {
 }
 
 # --- identity ---------------------------------------------------------------------------------
-$placeholderIdentity = "HMZBytes.HMZVideoStudioPro"
+$placeholderIdentity = "HMZBytes.VideoStudioPro"
 $placeholderPublisher = "CN=HMZ-Bytes-Placeholder"
 if (-not $IdentityName) { $IdentityName = $placeholderIdentity }
 if (-not $Publisher) { $Publisher = $placeholderPublisher }
@@ -120,11 +120,11 @@ if (-not $storeReady) {
   ) | Set-Content -Path (Join-Path $layout "STORE-READY-NO.txt") -Encoding UTF8
 }
 $manifest = Get-Content (Join-Path $msixDir "AppxManifest.xml") -Raw
-$manifest = $manifest.Replace('Name="HMZBytes.HMZVideoStudioPro"', "Name=`"$IdentityName`"")
+$manifest = $manifest.Replace('Name="HMZBytes.VideoStudioPro"', "Name=`"$IdentityName`"")
 $manifest = $manifest.Replace('Publisher="CN=HMZ-Bytes-Placeholder"', "Publisher=`"$Publisher`"")
 $manifest = $manifest.Replace('Version="1.0.0.0"', "Version=`"$Version`"")
 $manifest = $manifest.Replace('<PublisherDisplayName>HMZ-Bytes</PublisherDisplayName>', "<PublisherDisplayName>$PublisherDisplayName</PublisherDisplayName>")
-$manifest = $manifest.Replace('<DisplayName>HMZ Video Studio Pro</DisplayName>', "<DisplayName>$DisplayName</DisplayName>")
+$manifest = $manifest.Replace('<DisplayName>Video Studio Pro</DisplayName>', "<DisplayName>$DisplayName</DisplayName>")
 Set-Content -Path (Join-Path $layout "AppxManifest.xml") -Value $manifest -Encoding UTF8
 
 # --- pack --------------------------------------------------------------------------------------
@@ -161,7 +161,7 @@ if (-not $makeappx) {
 }
 
 $suffix = if ($storeReady) { "" } else { "_NOT-STORE-READY" }
-$package = Join-Path $OutDir "HMZVideoStudioPro_$($Version)_x64$suffix.msix"
+$package = Join-Path $OutDir "VideoStudioPro_$($Version)_x64$suffix.msix"
 & $makeappx.FullName pack /d $layout /p $package /o
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
 
@@ -174,7 +174,7 @@ if ($env:MSIX_PFX) {
 }
 
 $hash = (Get-FileHash $package -Algorithm SHA256).Hash.ToLower()
-"$hash  $(Split-Path -Leaf $package)" | Out-File -Encoding ascii (Join-Path $OutDir "HMZVideoStudioPro_MSIX.sha256")
+"$hash  $(Split-Path -Leaf $package)" | Out-File -Encoding ascii (Join-Path $OutDir "VideoStudioPro_MSIX.sha256")
 Write-Host "MSIX: $package"
 Write-Host "SHA-256: $hash"
 if ($storeReady) {

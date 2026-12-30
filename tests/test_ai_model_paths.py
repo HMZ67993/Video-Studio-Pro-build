@@ -17,7 +17,7 @@ from video_studio_plugins import (
 
 def test_models_dir_is_idempotent_for_app_and_models_roots():
     with tempfile.TemporaryDirectory() as tmp:
-        app_root = Path(tmp) / "HMZVideoStudioPro"
+        app_root = Path(tmp) / "VideoStudioPro"
         expected = app_root / "ai_models"
         assert get_ai_models_dir(app_root) == expected
         assert get_ai_models_dir(expected) == expected
@@ -25,7 +25,7 @@ def test_models_dir_is_idempotent_for_app_and_models_roots():
 
 def test_registry_and_plugins_share_one_models_directory():
     with tempfile.TemporaryDirectory() as tmp:
-        app_root = Path(tmp) / "HMZVideoStudioPro"
+        app_root = Path(tmp) / "VideoStudioPro"
         registry = AIPluginRegistry(models_dir=app_root)
         assert registry.models_dir == app_root / "ai_models"
         for plugin in registry.list_plugins():
@@ -36,7 +36,7 @@ def test_registry_and_plugins_share_one_models_directory():
 
 def test_legacy_nested_models_are_migrated_without_overwrite():
     with tempfile.TemporaryDirectory() as tmp:
-        app_root = Path(tmp) / "HMZVideoStudioPro"
+        app_root = Path(tmp) / "VideoStudioPro"
         models = app_root / "ai_models"
         legacy = models / "ai_models"
         legacy.mkdir(parents=True)

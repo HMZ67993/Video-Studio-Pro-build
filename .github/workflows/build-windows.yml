@@ -212,10 +212,10 @@ jobs:
             --include-module=PySide6.QtMultimedia `
             --windows-console-mode=disable `
             --output-dir=build `
-            --output-filename=HMZVideoStudioPro.exe `
+            --output-filename=VideoStudioPro.exe `
             --company-name="HMZ-Bytes" `
-            --product-name="HMZ Video Studio Pro" `
-            --file-description="HMZ Video Studio Pro" `
+            --product-name="Video Studio Pro" `
+            --file-description="Video Studio Pro" `
             --file-version=${{ steps.ver.outputs.file_version }} `
             --product-version=${{ steps.ver.outputs.file_version }} `
             --include-module=video_studio_guide_more `
@@ -252,8 +252,8 @@ jobs:
           $distDir = Get-ChildItem build -Filter "*.dist" -Directory | Select-Object -First 1
           if (-not $distDir) { throw "Nuitka produced no standalone folder" }
           Write-Host "standalone folder: $($distDir.FullName)"
-          if (-not (Test-Path (Join-Path $distDir.FullName "HMZVideoStudioPro.exe"))) {
-            throw "The standalone folder has no HMZVideoStudioPro.exe"
+          if (-not (Test-Path (Join-Path $distDir.FullName "VideoStudioPro.exe"))) {
+            throw "The standalone folder has no VideoStudioPro.exe"
           }
           foreach ($dll in @("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll", "Qt6Multimedia.dll")) {
             if (-not (Test-Path (Join-Path $distDir.FullName $dll))) {
@@ -263,45 +263,45 @@ jobs:
           if (-not (Get-ChildItem $distDir.FullName -Filter "qwindows.dll" -Recurse)) {
             throw "qwindows.dll (Qt platform plugin) is missing: the application could not open a window"
           }
-          if (Test-Path dist/HMZVideoStudioPro) { Remove-Item dist/HMZVideoStudioPro -Recurse -Force }
-          Copy-Item $distDir.FullName dist/HMZVideoStudioPro -Recurse
-          Copy-Item THIRD_PARTY_NOTICES.md dist/HMZVideoStudioPro/THIRD_PARTY_NOTICES.md
-          Copy-Item LICENSES dist/HMZVideoStudioPro/LICENSES -Recurse
-          Copy-Item EULA.md dist/HMZVideoStudioPro/EULA.md
-          Copy-Item RELINK.md dist/HMZVideoStudioPro/RELINK.md
+          if (Test-Path dist/VideoStudioPro) { Remove-Item dist/VideoStudioPro -Recurse -Force }
+          Copy-Item $distDir.FullName dist/VideoStudioPro -Recurse
+          Copy-Item THIRD_PARTY_NOTICES.md dist/VideoStudioPro/THIRD_PARTY_NOTICES.md
+          Copy-Item LICENSES dist/VideoStudioPro/LICENSES -Recurse
+          Copy-Item EULA.md dist/VideoStudioPro/EULA.md
+          Copy-Item RELINK.md dist/VideoStudioPro/RELINK.md
           # The hash of the EXE that is actually in the folder, written before anything that reads it.
-          $exeHash = (Get-FileHash dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Algorithm SHA256).Hash.ToLower()
-          "$exeHash  HMZVideoStudioPro.exe" | Out-File -Encoding ascii dist/HMZVideoStudioPro/SHA256.txt
+          $exeHash = (Get-FileHash dist/VideoStudioPro/VideoStudioPro.exe -Algorithm SHA256).Hash.ToLower()
+          "$exeHash  VideoStudioPro.exe" | Out-File -Encoding ascii dist/VideoStudioPro/SHA256.txt
           # FFmpeg ships as separate files in its own subfolder (LGPL shared build, libraries
           # replaceable). fetch_ffmpeg.py pins the archive by SHA-256 and refuses any other build.
-          python tools/fetch_ffmpeg.py --target dist/HMZVideoStudioPro/ffmpeg
+          python tools/fetch_ffmpeg.py --target dist/VideoStudioPro/ffmpeg
           if ($LASTEXITCODE -ne 0) { throw "FFmpeg staging failed" }
-          if (-not (Test-Path "dist/HMZVideoStudioPro/ffmpeg/ffmpeg.exe")) {
+          if (-not (Test-Path "dist/VideoStudioPro/ffmpeg/ffmpeg.exe")) {
             throw "The folder artefact has no ffmpeg/ffmpeg.exe"
           }
-          if (-not (Get-ChildItem "dist/HMZVideoStudioPro/ffmpeg" -Filter "avcodec-*.dll")) {
+          if (-not (Get-ChildItem "dist/VideoStudioPro/ffmpeg" -Filter "avcodec-*.dll")) {
             throw "No FFmpeg DLLs beside ffmpeg.exe: a shared LGPL build must keep them separate"
           }
           # The LGPL asks for the source that corresponds to the binary, not for a link to it, so the
           # release carries an archive of that source built from the same pinned commit.
           python tools/build_ffmpeg_source.py
-          if (-not (Test-Path dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip)) {
+          if (-not (Test-Path dist/VideoStudioPro_FFmpeg_Corresponding_Source.zip)) {
             throw "The FFmpeg corresponding-source archive was not produced"
           }
           # The application source a buyer needs to relink against their own Qt, and the manifest of
           # what each channel ships. Both are deliverables, not documentation.
           python tools/build_application_source.py
-          if (-not (Test-Path dist/HMZVideoStudioPro_Application_Source.zip)) {
+          if (-not (Test-Path dist/VideoStudioPro_Application_Source.zip)) {
             throw "The application source archive was not produced"
           }
           python tools/build_channel_manifest.py --target dist/SHIPMENT_MANIFEST.md
           if (-not (Test-Path dist/SHIPMENT_MANIFEST.md)) { throw "The shipment manifest was not produced" }
-          Copy-Item dist/SHIPMENT_MANIFEST.md dist/HMZVideoStudioPro/SHIPMENT_MANIFEST.md -Force
+          Copy-Item dist/SHIPMENT_MANIFEST.md dist/VideoStudioPro/SHIPMENT_MANIFEST.md -Force
 
           # The folder itself is the ZIP root: extracting it must produce one folder, not 200 loose
           # files. Compressed after the manifest is in place, so the ZIP contains what it lists.
-          Compress-Archive -Path dist/HMZVideoStudioPro -DestinationPath dist/HMZVideoStudioPro_Windows_x64.zip -CompressionLevel Optimal -Force
-          if (-not (Test-Path dist/HMZVideoStudioPro_Windows_x64.zip)) { throw "Folder ZIP was not created" }
+          Compress-Archive -Path dist/VideoStudioPro -DestinationPath dist/VideoStudioPro_Windows_x64.zip -CompressionLevel Optimal -Force
+          if (-not (Test-Path dist/VideoStudioPro_Windows_x64.zip)) { throw "Folder ZIP was not created" }
 
       - name: Build optional AI runtime bundle
         shell: pwsh
@@ -331,7 +331,7 @@ jobs:
           New-Item -ItemType File -Force (Join-Path $aiTarget ".hmz_ai_runtime_ready") | Out-Null
           $out = Join-Path $PWD "build/selftest.txt"
           $selfTestArgs = @("--selftest", "--require-ai", "--require-ffmpeg", "--selftest-out", $out)
-          $p = Start-Process -FilePath "dist/HMZVideoStudioPro/HMZVideoStudioPro.exe" -ArgumentList $selfTestArgs -Wait -PassThru
+          $p = Start-Process -FilePath "dist/VideoStudioPro/VideoStudioPro.exe" -ArgumentList $selfTestArgs -Wait -PassThru
           if (-not (Test-Path $out)) { throw "EXE produced no self-test result (failed to start?)" }
           Get-Content $out
           if (-not (Select-String -Path $out -Pattern "^RESULT PASS" -Quiet)) { throw "Self-test failed" }
@@ -349,9 +349,9 @@ jobs:
           # NOT-STORE-READY, carries STORE-READY-NO.txt inside, and this step fails if either is
           # missing. That is the difference between a test package and a green build nobody checked.
           $v = python tools/print_version.py --four
-          pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version $v -AllowPlaceholder
+          pwsh -File msix/build_msix.ps1 -Exe dist/VideoStudioPro/VideoStudioPro.exe -Version $v -AllowPlaceholder
           if ($LASTEXITCODE -ne 0) { throw "The test MSIX build failed" }
-          $pkg = Get-ChildItem dist/HMZVideoStudioPro_*.msix | Select-Object -First 1
+          $pkg = Get-ChildItem dist/VideoStudioPro_*.msix | Select-Object -First 1
           if (-not $pkg) { throw "MSIX was not produced" }
           python tools/verify_msix.py --package $pkg.FullName --mode test
           if ($LASTEXITCODE -ne 0) { throw "The test MSIX is not labelled as a test build" }
@@ -374,9 +374,9 @@ jobs:
             if ($value -match "(?i)placeholder") { throw "$name still holds a placeholder: $value" }
           }
           $v = python tools/print_version.py --four
-          pwsh -File msix/build_msix.ps1 -Exe dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Version $v
+          pwsh -File msix/build_msix.ps1 -Exe dist/VideoStudioPro/VideoStudioPro.exe -Version $v
           if ($LASTEXITCODE -ne 0) { throw "The Store MSIX build failed" }
-          $pkg = Get-ChildItem dist/HMZVideoStudioPro_*.msix | Select-Object -First 1
+          $pkg = Get-ChildItem dist/VideoStudioPro_*.msix | Select-Object -First 1
           if (-not $pkg) { throw "MSIX was not produced" }
           python tools/verify_msix.py --package $pkg.FullName --mode store --version $v
           if ($LASTEXITCODE -ne 0) { throw "The Store package did not pass verification" }
@@ -386,7 +386,7 @@ jobs:
         run: |
           # Regenerated after packing, so the release manifest records the hash of the exact package
           # that was uploaded, next to the commit, pins and toolchain that produced it.
-          $msix = Get-ChildItem dist/HMZVideoStudioPro_*.msix | Select-Object -First 1
+          $msix = Get-ChildItem dist/VideoStudioPro_*.msix | Select-Object -First 1
           if (-not $msix) { throw "No MSIX to record" }
           python tools/build_channel_manifest.py --target dist/SHIPMENT_MANIFEST.md --msix $msix.FullName
           if (-not (Select-String -Path dist/SHIPMENT_MANIFEST.md -Pattern "SHA-256" -Quiet)) {
@@ -398,8 +398,8 @@ jobs:
         run: |
           # The direct evidence for "which build is this": the binary's own configure line, kept in
           # the build log and uploaded next to the notice.
-          & dist/HMZVideoStudioPro/ffmpeg/ffmpeg.exe -hide_banner -version | Tee-Object -FilePath dist/FFMPEG_VERSION.txt
-          & dist/HMZVideoStudioPro/ffmpeg/ffmpeg.exe -hide_banner -buildconf | Tee-Object -FilePath dist/FFMPEG_BUILDCONF.txt -Append
+          & dist/VideoStudioPro/ffmpeg/ffmpeg.exe -hide_banner -version | Tee-Object -FilePath dist/FFMPEG_VERSION.txt
+          & dist/VideoStudioPro/ffmpeg/ffmpeg.exe -hide_banner -buildconf | Tee-Object -FilePath dist/FFMPEG_BUILDCONF.txt -Append
           if (-not (Select-String -Path dist/FFMPEG_BUILDCONF.txt -Pattern "configuration:" -Quiet)) {
             throw "The shipped ffmpeg did not report its configuration"
           }
@@ -407,14 +407,14 @@ jobs:
       - name: SHA-256
         shell: pwsh
         run: |
-          $h = (Get-FileHash dist/HMZVideoStudioPro/HMZVideoStudioPro.exe -Algorithm SHA256).Hash.ToLower()
-          "$h  HMZVideoStudioPro.exe" | Out-File -Encoding ascii dist/SHA256.txt
+          $h = (Get-FileHash dist/VideoStudioPro/VideoStudioPro.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  VideoStudioPro.exe" | Out-File -Encoding ascii dist/SHA256.txt
           # Inside the artefact as well: a hash that does not travel with its file cannot be checked.
-          "$h  HMZVideoStudioPro.exe" | Out-File -Encoding ascii dist/HMZVideoStudioPro/SHA256.txt
-          $z = (Get-FileHash dist/HMZVideoStudioPro_Windows_x64.zip -Algorithm SHA256).Hash.ToLower()
-          "$z  HMZVideoStudioPro_Windows_x64.zip" | Out-File -Encoding ascii dist/HMZVideoStudioPro_Windows_x64.sha256
-          $src = (Get-FileHash dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip -Algorithm SHA256).Hash.ToLower()
-          "$src  HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip" | Out-File -Encoding ascii dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
+          "$h  VideoStudioPro.exe" | Out-File -Encoding ascii dist/VideoStudioPro/SHA256.txt
+          $z = (Get-FileHash dist/VideoStudioPro_Windows_x64.zip -Algorithm SHA256).Hash.ToLower()
+          "$z  VideoStudioPro_Windows_x64.zip" | Out-File -Encoding ascii dist/VideoStudioPro_Windows_x64.sha256
+          $src = (Get-FileHash dist/VideoStudioPro_FFmpeg_Corresponding_Source.zip -Algorithm SHA256).Hash.ToLower()
+          "$src  VideoStudioPro_FFmpeg_Corresponding_Source.zip" | Out-File -Encoding ascii dist/VideoStudioPro_FFmpeg_Corresponding_Source.sha256
           Get-Content dist/SHA256.txt
 
       # Each deliverable is a separate artifact. Downloading the app no longer pulls
@@ -423,10 +423,10 @@ jobs:
         id: upload_app
         uses: actions/upload-artifact@v4
         with:
-          name: HMZVideoStudioPro-${{ steps.ver.outputs.version }}-windows-app
+          name: VideoStudioPro-${{ steps.ver.outputs.version }}-windows-app
           path: |
-            dist/HMZVideoStudioPro_Windows_x64.zip
-            dist/HMZVideoStudioPro_Windows_x64.sha256
+            dist/VideoStudioPro_Windows_x64.zip
+            dist/VideoStudioPro_Windows_x64.sha256
             dist/SHA256.txt
             dist/SHIPMENT_MANIFEST.md
             dist/FFMPEG_VERSION.txt
@@ -441,7 +441,7 @@ jobs:
         id: upload_ai_runtime
         uses: actions/upload-artifact@v4
         with:
-          name: HMZVideoStudioPro-${{ steps.ver.outputs.version }}-ai-runtime
+          name: VideoStudioPro-${{ steps.ver.outputs.version }}-ai-runtime
           path: |
             dist/HMZ_AI_Runtime_Windows_Py312.zip
             dist/HMZ_AI_Runtime_Windows_Py312.sha256
@@ -452,11 +452,11 @@ jobs:
         id: upload_sources
         uses: actions/upload-artifact@v4
         with:
-          name: HMZVideoStudioPro-${{ steps.ver.outputs.version }}-source-and-compliance
+          name: VideoStudioPro-${{ steps.ver.outputs.version }}-source-and-compliance
           path: |
-            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip
-            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
-            dist/HMZVideoStudioPro_Application_Source.zip
+            dist/VideoStudioPro_FFmpeg_Corresponding_Source.zip
+            dist/VideoStudioPro_FFmpeg_Corresponding_Source.sha256
+            dist/VideoStudioPro_Application_Source.zip
             RELINK.md
           if-no-files-found: error
           compression-level: 0
@@ -465,10 +465,10 @@ jobs:
         id: upload_msix
         uses: actions/upload-artifact@v4
         with:
-          name: HMZVideoStudioPro-${{ steps.ver.outputs.version }}-msix-${{ env.MSIX_MODE }}
+          name: VideoStudioPro-${{ steps.ver.outputs.version }}-msix-${{ env.MSIX_MODE }}
           path: |
-            dist/HMZVideoStudioPro_*.msix
-            dist/HMZVideoStudioPro_MSIX.sha256
+            dist/VideoStudioPro_*.msix
+            dist/VideoStudioPro_MSIX.sha256
           if-no-files-found: error
           compression-level: 0
 
@@ -491,22 +491,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           body: |
-            HMZ Video Studio Pro — Windows build.
+            Video Studio Pro — Windows build.
 
             This release contains FFmpeg, licensed under the GNU Lesser General Public License
             version 2.1 or later and conveyed here under version 3. The corresponding source for the
             exact build shipped is attached below as
-            `HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip`, and the same source is available at
+            `VideoStudioPro_FFmpeg_Corresponding_Source.zip`, and the same source is available at
             https://github.com/FFmpeg/FFmpeg (commit 7b146437302f8fa39c94e26a088cc1b9ca0483fc) and
             https://github.com/FFmpeg-Builds/FFmpeg-Builds (tag autobuild-2026-12-18-12-47).
             Qt and PySide6 are licensed under the GNU Lesser General Public License version 3; the
             licence texts ship inside the download.
           files: |
-            dist/HMZVideoStudioPro_Windows_x64.zip
-            dist/HMZVideoStudioPro_Windows_x64.sha256
-            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip
-            dist/HMZVideoStudioPro_FFmpeg_Corresponding_Source.sha256
-            dist/HMZVideoStudioPro_Application_Source.zip
+            dist/VideoStudioPro_Windows_x64.zip
+            dist/VideoStudioPro_Windows_x64.sha256
+            dist/VideoStudioPro_FFmpeg_Corresponding_Source.zip
+            dist/VideoStudioPro_FFmpeg_Corresponding_Source.sha256
+            dist/VideoStudioPro_Application_Source.zip
             dist/SHIPMENT_MANIFEST.md
             dist/HMZ_AI_Runtime_Windows_Py312.zip
             dist/HMZ_AI_Runtime_Windows_Py312.sha256

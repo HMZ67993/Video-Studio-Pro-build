@@ -222,7 +222,7 @@ class PackagingTests(unittest.TestCase):
     def test_the_installer_ships_the_notices(self):
         """They travel inside the folder artefact, so the installer takes them from there once."""
         iss = self._read("installer.iss")
-        self.assertIn('Source: "dist\\HMZVideoStudioPro\\*"', iss)
+        self.assertIn('Source: "dist\\VideoStudioPro\\*"', iss)
         self.assertIn("recursesubdirs", iss)
         self.assertIn("THIRD_PARTY_NOTICES.md", iss)      # the compile-time guard that refuses a folder without it
         self.assertIn("LICENSES\\GPL-3.0.txt", iss)
@@ -235,8 +235,8 @@ class PackagingTests(unittest.TestCase):
         # Nuitka names the folder after the script (video_studio.dist), so the build must find it by
         # what it is, not by a name it does not have.
         self.assertIn("*.dist", workflow)
-        self.assertNotIn("HMZVideoStudioPro.dist", workflow)
-        self.assertIn("HMZVideoStudioPro_Windows_x64.zip", workflow)
+        self.assertNotIn("VideoStudioPro.dist", workflow)
+        self.assertIn("VideoStudioPro_Windows_x64.zip", workflow)
 
     def test_the_single_file_build_is_still_available_for_local_testing(self):
         batch = self._read("build.bat")
@@ -334,7 +334,7 @@ class PackagingSingleSourceTests(unittest.TestCase):
         self.workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
 
     def test_the_installer_copies_the_folder_once(self):
-        self.assertEqual(self.installer.count('Source: "dist\\HMZVideoStudioPro\\*"'), 1)
+        self.assertEqual(self.installer.count('Source: "dist\\VideoStudioPro\\*"'), 1)
         self.assertNotIn('Source: "LICENSES\\*"', self.installer)
         self.assertNotIn('Source: "THIRD_PARTY_NOTICES.md"', self.installer)
 
@@ -373,11 +373,11 @@ class RoundTwoPackagingTests(unittest.TestCase):
     # B7 ------------------------------------------------------------------------------
     def test_all_three_build_paths_agree_on_the_folder_name(self):
         for name, text in (("build.bat", self.bat), ("workflow", self.workflow), ("msix", self.msix)):
-            self.assertIn("HMZVideoStudioPro", text, f"{name} must name the same artefact folder")
-        self.assertIn('set "APP_NAME=HMZVideoStudioPro"', self.bat)
-        self.assertIn("dist/HMZVideoStudioPro", self.workflow)
-        self.assertIn("dist/HMZVideoStudioPro", self.msix)
-        self.assertIn('dist\\HMZVideoStudioPro\\*', self.installer)
+            self.assertIn("VideoStudioPro", text, f"{name} must name the same artefact folder")
+        self.assertIn('set "APP_NAME=VideoStudioPro"', self.bat)
+        self.assertIn("dist/VideoStudioPro", self.workflow)
+        self.assertIn("dist/VideoStudioPro", self.msix)
+        self.assertIn('dist\\VideoStudioPro\\*', self.installer)
 
     # B2 ------------------------------------------------------------------------------
     def test_the_build_refuses_to_skip_the_licence_texts(self):
@@ -397,14 +397,14 @@ class RoundTwoPackagingTests(unittest.TestCase):
     def test_the_build_makes_the_zip_and_the_hashes_travel_with_the_files(self):
         self.assertIn("_Windows_x64.zip", self.bat)
         self.assertIn("%APP_NAME%\\SHA256.txt", self.bat)
-        self.assertIn("Compress-Archive -Path dist/HMZVideoStudioPro -DestinationPath", self.workflow)
-        self.assertIn("dist/HMZVideoStudioPro/SHA256.txt", self.workflow)
+        self.assertIn("Compress-Archive -Path dist/VideoStudioPro -DestinationPath", self.workflow)
+        self.assertIn("dist/VideoStudioPro/SHA256.txt", self.workflow)
 
     # B8 ------------------------------------------------------------------------------
     def test_the_readme_describes_what_the_build_now_produces(self):
-        self.assertIn("dist\\HMZVideoStudioPro\\", self.readme)
+        self.assertIn("dist\\VideoStudioPro\\", self.readme)
         self.assertIn("_Windows_x64.zip", self.readme)
-        self.assertNotIn("الناتج المحلي: `dist\\HMZVideoStudioPro.exe`", self.readme)
+        self.assertNotIn("الناتج المحلي: `dist\\VideoStudioPro.exe`", self.readme)
 
     # N1 ------------------------------------------------------------------------------
     def test_both_build_paths_force_the_multimedia_module_in(self):
@@ -471,7 +471,7 @@ class EulaTests(unittest.TestCase):
 
     def test_the_installer_refuses_a_folder_without_the_eula(self):
         installer = (ROOT / "installer.iss").read_text(encoding="utf-8")
-        self.assertIn('dist\\HMZVideoStudioPro\\EULA.md', installer)
+        self.assertIn('dist\\VideoStudioPro\\EULA.md', installer)
 
 
 class AboutVersionTests(unittest.TestCase):
@@ -505,10 +505,10 @@ class RelinkDeliverableTests(unittest.TestCase):
         self.assertIn("https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.12.1", self.notice)
 
     def test_two_the_application_source_is_a_shipped_archive(self):
-        self.assertIn("HMZVideoStudioPro_Application_Source.zip", self.notice)
+        self.assertIn("VideoStudioPro_Application_Source.zip", self.notice)
         workflow = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
         self.assertIn("tools/build_application_source.py", workflow)
-        self.assertIn("HMZVideoStudioPro_Application_Source.zip", workflow)
+        self.assertIn("VideoStudioPro_Application_Source.zip", workflow)
         source = (ROOT / "tools" / "build_application_source.py").read_text(encoding="utf-8")
         for required in ("requirements.txt", "build.bat", "RELINK.md"):
             self.assertIn(required, source)
@@ -545,7 +545,7 @@ class RelinkDeliverableTests(unittest.TestCase):
             folder = Path(tmp) / "artefact"
             (folder / "LICENSES").mkdir(parents=True)
             (folder / "ffmpeg").mkdir()
-            for name in ("HMZVideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
+            for name in ("VideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
                          "SHA256.txt", "Qt6Core.dll", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt",
                          "ffmpeg/ffmpeg.exe"):
                 (folder / name).write_bytes(b"x")
@@ -575,11 +575,11 @@ class ManifestRecordsTheBuildTests(unittest.TestCase):
             folder = Path(tmp) / "artefact"
             (folder / "LICENSES").mkdir(parents=True)
             (folder / "ffmpeg").mkdir()
-            for name in ("HMZVideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
+            for name in ("VideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
                          "SHA256.txt", "Qt6Core.dll", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt",
                          "ffmpeg/ffmpeg.exe"):
                 (folder / name).write_bytes(b"x")
-            package = Path(tmp) / "HMZVideoStudioPro_1.1.1.0_x64.msix"
+            package = Path(tmp) / "VideoStudioPro_1.1.1.0_x64.msix"
             if msix:
                 package.write_bytes(b"package bytes")
             return module.build(Path(tmp) / "m.md", folder, package if msix else None).read_text(encoding="utf-8")
@@ -598,7 +598,7 @@ class ManifestRecordsTheBuildTests(unittest.TestCase):
 
     def test_it_records_the_package_hash_when_it_has_the_package(self):
         text = self._manifest(msix=True)
-        self.assertIn("HMZVideoStudioPro_1.1.1.0_x64.msix", text)
+        self.assertIn("VideoStudioPro_1.1.1.0_x64.msix", text)
         self.assertIn("SHA-256", text)
 
     def test_it_says_what_reproduction_means_and_what_differs(self):
@@ -633,7 +633,7 @@ class ApplicationSourceArchiveTests(unittest.TestCase):
         import re as _re
         quoted = set(_re.findall(r"`([A-Za-z0-9_.\/-]+\.(?:py|txt|bat|md|iss|yml|json))`", relink))
         # Files RELINK.md names that are build outputs or the archive itself, not inputs.
-        outputs = {"HMZVideoStudioPro.exe", "selftest.txt", "HMZVideoStudioPro_Application_Source.zip"}
+        outputs = {"VideoStudioPro.exe", "selftest.txt", "VideoStudioPro_Application_Source.zip"}
         for name in sorted(quoted - outputs):
             self.assertTrue(any(entry == name or entry.endswith("/" + name) for entry in self.names),
                             f"RELINK.md tells the buyer to use {name}, which the archive does not contain")
@@ -865,7 +865,7 @@ class QtProvenanceTests(unittest.TestCase):
             (folder / "LICENSES").mkdir(parents=True)
             (folder / "ffmpeg").mkdir()
             (folder / "PySide6" / "plugins" / "multimedia").mkdir(parents=True)
-            for name in ("HMZVideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
+            for name in ("VideoStudioPro.exe", "THIRD_PARTY_NOTICES.md", "EULA.md", "RELINK.md",
                          "SHA256.txt", "LICENSES/GPL-3.0.txt", "LICENSES/LGPL-3.0.txt",
                          "ffmpeg/ffmpeg.exe", "PySide6/plugins/multimedia/ffmpegmediaplugin.dll"):
                 (folder / name).write_bytes(b"payload")

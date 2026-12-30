@@ -7,7 +7,7 @@ a Python application that form is concrete: the source modules, the exact depend
 build scripts that produced the shipped artefact.
 
 Run from the repository root:  python tools/build_application_source.py
-Output:                        dist/HMZVideoStudioPro_Application_Source.zip
+Output:                        dist/VideoStudioPro_Application_Source.zip
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_TARGET = ROOT / "dist" / "HMZVideoStudioPro_Application_Source.zip"
+DEFAULT_TARGET = ROOT / "dist" / "VideoStudioPro_Application_Source.zip"
 
 # Everything a rebuild needs, and nothing that is generated, private or large.
 INCLUDE_GLOBS = (

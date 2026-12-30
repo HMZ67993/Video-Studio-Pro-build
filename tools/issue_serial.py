@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-HMZ Video Studio Pro — developer integrity-manifest utility.
+Video Studio Pro — developer integrity-manifest utility.
 
 Licenses, Gumroad verification, payment details, app catalog and updates are now
 managed by the HMZ License Server. This local utility must not issue licenses or

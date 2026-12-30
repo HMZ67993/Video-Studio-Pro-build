@@ -1,4 +1,4 @@
-# Relinking and rebuilding HMZ Video Studio Pro with your own Qt
+# Relinking and rebuilding Video Studio Pro with your own Qt
 
 This file is for the person who bought the program and wants to run it against a modified or
 compatible build of Qt. It says which files are Qt, which are the application, how to swap one, how
@@ -7,7 +7,7 @@ to rebuild the program from source, and what a correct result looks like.
 ## What is what
 
 **Qt and PySide6.** In the folder you downloaded these are ordinary files next to
-`HMZVideoStudioPro.exe`:
+`VideoStudioPro.exe`:
 
 - `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, `Qt6Network.dll`, `Qt6Multimedia.dll` and the other
   `Qt6*.dll` files;
@@ -15,7 +15,7 @@ to rebuild the program from source, and what a correct result looks like.
   rest) and its own DLLs;
 - `python3*.dll` and the Python standard library that PySide6 runs on.
 
-**The application.** Everything else: `HMZVideoStudioPro.exe`, the `video_studio*.py` modules
+**The application.** Everything else: `VideoStudioPro.exe`, the `video_studio*.py` modules
 compiled into it, the `Assets` folder, the icons, `THIRD_PARTY_NOTICES.md`, `EULA.md`, `LICENSES/`
 and - in the ZIP and installer editions only - `ffmpeg/`.
 
@@ -31,7 +31,7 @@ Qt's own multimedia backend inside that package is Qt's distribution, not this r
 2. Close the application.
 3. Copy your `Qt6*.dll` files and your `PySide6` folder over the ones in the program folder. Keep the
    folder layout: the plugins stay under `PySide6/plugins/`.
-4. Start `HMZVideoStudioPro.exe`. Open About: the window prints the Qt and PySide6 versions the
+4. Start `VideoStudioPro.exe`. Open About: the window prints the Qt and PySide6 versions the
    process actually loaded, so you can see at a glance whether your build is the one running.
 
 If the application does not start, the most common causes are a different major version of Qt, a
@@ -42,7 +42,7 @@ version. Nothing is restored or verified behind your back: the program loads wha
 
 You need Windows 10/11 x64 and Python 3.12 x64.
 
-1. Unpack `HMZVideoStudioPro_Application_Source.zip`.
+1. Unpack `VideoStudioPro_Application_Source.zip`.
 2. `python -m pip install -r requirements.txt` - the pins are exact, and they are the versions the
    shipped build used.
 3. `build.bat` builds the folder artefact: Nuitka `--standalone`, the Qt libraries beside the EXE,
@@ -51,7 +51,7 @@ You need Windows 10/11 x64 and Python 3.12 x64.
 4. To build against your own Qt instead of the pinned one, install your PySide6 6.12.1 build into the
    build environment before step 3, or edit the `PySide6==6.12.1` pin in `requirements.txt` to your
    own build of the same version. Nuitka copies the Qt it finds in the environment into the artefact.
-5. `dist\HMZVideoStudioPro\` is the result. `dist\HMZVideoStudioPro_Windows_x64.zip` is the same
+5. `dist\VideoStudioPro\` is the result. `dist\VideoStudioPro_Windows_x64.zip` is the same
    folder zipped.
 
 The build script runs the test suite and then the compiled program's own self-test before it reports
@@ -80,7 +80,7 @@ holds the old libraries, and its output would be about the old build.
 
    Do not change, move or re-sign that file during the test. If you rebuild it halfway through, the
    hash you wrote down is no longer the hash of what is on disk and the comparison proves nothing.
-3. Start `HMZVideoStudioPro.exe` and note the **run id** it prints, both in About and in the log. It
+3. Start `VideoStudioPro.exe` and note the **run id** it prints, both in About and in the log. It
    looks like `run-12345-1a2b3c4d5e6-9f8a7b6c`: the process id, when that process started, and a
    random suffix. The id must be one that did not exist before you started this test - the log is
    cumulative, so an old id in it proves nothing.
@@ -96,7 +96,7 @@ holds the old libraries, and its output would be about the old build.
    at this point; that is expected and is not a failure. See step 8 if you want to check it too.
 6. Play a few seconds of the preview, then export a short clip that has audio. The export must finish
    and the file must play with sound.
-7. Read `%APPDATA%\HMZVideoStudioPro\qt-provenance.log`. It holds three blocks from that one run:
+7. Read `%APPDATA%\VideoStudioPro\qt-provenance.log`. It holds three blocks from that one run:
    `[startup]`, `[about]` and `[export]`, each headed with the run id. All three must carry the same
    id, and that id must be the one you noted in step 3.
 
@@ -131,7 +131,7 @@ did not take.
    is recorded before the export runs, so it is not where a multimedia check belongs.
 
 If you rebuilt the application rather than only swapping files, its own self-test is the second half
-of the proof: run `HMZVideoStudioPro.exe --selftest --selftest-out selftest.txt`, and the last line of
+of the proof: run `VideoStudioPro.exe --selftest --selftest-out selftest.txt`, and the last line of
 `selftest.txt` must read `RESULT PASS`.
 
 ## Where the source of the components is
@@ -143,4 +143,4 @@ of the proof: run `HMZVideoStudioPro.exe --selftest --selftest-out selftest.txt`
   https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.12.1.
 - FFmpeg for the bundled runtime: the corresponding-source archive attached to every release, and the
   routes named in `THIRD_PARTY_NOTICES.md`.
-- The application itself: `HMZVideoStudioPro_Application_Source.zip`, attached to every release.
+- The application itself: `VideoStudioPro_Application_Source.zip`, attached to every release.

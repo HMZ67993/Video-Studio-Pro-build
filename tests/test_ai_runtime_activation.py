@@ -101,8 +101,8 @@ def test_a_network_failure_has_its_own_reason(tmp_path):
 
 
 def test_the_failure_detail_goes_to_a_log_and_not_into_the_message(tmp_path):
-    log = tmp_path / "HMZVideoStudioPro" / "ai_runtime.log"
-    with patch.object(runtime, "runtime_dir", return_value=tmp_path / "HMZVideoStudioPro" / "ai_runtime"), \
+    log = tmp_path / "VideoStudioPro" / "ai_runtime.log"
+    with patch.object(runtime, "runtime_dir", return_value=tmp_path / "VideoStudioPro" / "ai_runtime"), \
          patch.object(runtime, "_repository", return_value=""):
         try:
             runtime.install_runtime()

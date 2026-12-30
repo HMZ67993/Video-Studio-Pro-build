@@ -642,7 +642,7 @@ class AiRuntimeGroupTests(unittest.TestCase):
     @needs_integration
     def test_a_runtime_missing_a_package_does_not_activate(self):
         import video_studio_ai_runtime as runtime
-        target = self.root / "HMZVideoStudioPro" / "ai_runtime"
+        target = self.root / "VideoStudioPro" / "ai_runtime"
         (target / "faster_whisper").mkdir(parents=True)
         (target / "faster_whisper" / "__init__.py").write_text("", encoding="utf-8")
         (target / ".hmz_ai_runtime_ready").write_text("ready", encoding="utf-8")

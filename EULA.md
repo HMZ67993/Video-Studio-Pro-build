@@ -1,4 +1,4 @@
-# End-user licence agreement — HMZ Video Studio Pro
+# End-user licence agreement — Video Studio Pro
 
 This agreement is written in plain language on purpose: it is the same text the application shows
 from its About window, and it ships inside every package.

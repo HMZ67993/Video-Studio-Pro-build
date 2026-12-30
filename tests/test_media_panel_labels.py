@@ -221,7 +221,7 @@ class ProductNameTests(unittest.TestCase):
         import pathlib
 
         root = pathlib.Path(__file__).parents[1]
-        self.assertIn("HMZVideoStudioPro", (root / "video_studio.py").read_text(encoding="utf-8"))
+        self.assertIn("VideoStudioPro", (root / "video_studio.py").read_text(encoding="utf-8"))
 
 
 class ProgressRateTests(unittest.TestCase):

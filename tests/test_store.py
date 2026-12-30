@@ -22,7 +22,7 @@ from video_studio_store import (
 )
 
 
-def _config(code="VSP", name="HMZ Video Studio Pro"):
+def _config(code="VSP", name="Video Studio Pro"):
     return {
         "ok": True,
         "application": {
@@ -78,7 +78,7 @@ def test_catalog_is_built_only_from_hmz_server_product_configs():
         assert store.get_catalog_status()["source"] == "server"
         assert len(items) == 1
         assert items[0]["product_code"] == "VSP"
-        assert items[0]["name_en"] == "HMZ Video Studio Pro"
+        assert items[0]["name_en"] == "Video Studio Pro"
         assert items[0]["desc_ar"] == "محرر فيديو احترافي."
         assert items[0]["desc_en"] == "Professional video editor."
         assert items[0]["url"] == "https://hmzbytes.gumroad.com/l/Video-Studio-Pro"

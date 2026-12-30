@@ -8,7 +8,7 @@ exists as a file beside it does not travel with the program. Shipping the same t
 means the LGPL's requirement to accompany the binary is met however the program is distributed.
 """
 
-APP_NAME = "HMZ Video Studio Pro"
+APP_NAME = "Video Studio Pro"
 
 NOTICES_MARKDOWN = r"""# Third-party notices
 
@@ -30,7 +30,7 @@ the terms of the components inside it.
 - Licence: LGPL v3, with a GPL v3 option and a commercial option from The Qt Company.
 - How this application uses it: **LGPL v3, unmodified.** No Qt or PySide6 source is changed here.
 - Where the libraries are in the shipped artefact: the release and Store artefact is a **folder**,
-  built with Nuitka `--standalone`. It contains `HMZVideoStudioPro.exe` with the Qt and PySide6
+  built with Nuitka `--standalone`. It contains `VideoStudioPro.exe` with the Qt and PySide6
   DLLs beside it in the same folder, together with this notice and the licence texts in
   `LICENSES/`. Nothing is packed into the executable, and nothing is unpacked at launch.
 - **The libraries are replaceable in the portable ZIP and in the installer build.** A user who wants
@@ -57,7 +57,7 @@ the terms of the components inside it.
   - PySide6 `6.12.1`: https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.1-src/
     and https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.12.1.
 - **The application code, in a form you can relink.** Every release attaches
-  `HMZVideoStudioPro_Application_Source.zip`: the application's source modules, the exact dependency
+  `VideoStudioPro_Application_Source.zip`: the application's source modules, the exact dependency
   pins in `requirements.txt`, and the build scripts (`build.bat`, the workflow, the packaging scripts)
   that produced the shipped artefact. With that and a modified Qt you can rebuild the program, or
   replace the Qt files in the folder as `RELINK.md` describes. It is attached to every release next
@@ -129,7 +129,7 @@ branch, so the binding was moved to PySide6 and PyQt6 is no longer a dependency.
   depends on for FFmpeg. The replaceable-library route belongs to Qt, described in its own section.
   If a link above ever stops working, ask and the source for this build will be supplied directly.
 - **The source archive itself travels with the release.** Every tagged release attaches
-  `HMZVideoStudioPro_FFmpeg_Corresponding_Source.zip`, built by `tools/build_ffmpeg_source.py` from
+  `VideoStudioPro_FFmpeg_Corresponding_Source.zip`, built by `tools/build_ffmpeg_source.py` from
   the same pinned commit: the FFmpeg source tarball, the FFmpeg-Builds scripts at that tag, a README
   naming the exact binary it corresponds to, and SHA-256 sums of both tarballs. It is attached next
   to the ZIP on the release page, so the source is delivered with the object code rather than
@@ -149,7 +149,7 @@ branch, so the binding was moved to PySide6 and PyQt6 is no longer a dependency.
 ## AI runtime (optional)
 
 Not bundled. Captions, cutout and the other model-based tools need a separate runtime the user
-downloads on request, stored under `%APPDATA%\HMZVideoStudioPro\`. Without it those tools report
+downloads on request, stored under `%APPDATA%\VideoStudioPro\`. Without it those tools report
 that the model is missing; nothing else changes.
 
 ## Other dependencies

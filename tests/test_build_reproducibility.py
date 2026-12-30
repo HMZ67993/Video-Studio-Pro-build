@@ -93,7 +93,7 @@ class StandaloneFolderTests(unittest.TestCase):
 
     def test_the_workflow_looks_for_the_folder_nuitka_actually_creates(self):
         text = (ROOT / ".github" / "workflows" / "build-windows.yml").read_text(encoding="utf-8")
-        self.assertNotIn("HMZVideoStudioPro.dist", text,
+        self.assertNotIn("VideoStudioPro.dist", text,
                          "the folder is video_studio.dist; a hardcoded name made a finished build look failed")
         self.assertIn("*.dist", text)
 
