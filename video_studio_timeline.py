@@ -135,6 +135,27 @@ class _FrameBus(QObject):
     frame_ready = Signal(object, int)  # (QImage, request token)
 
 
+# Every preview worker still running. The thread is a daemon, so Python does not wait for it, but a
+# daemon still inside OpenCV or Pillow when the interpreter finalises is what turned a green Windows
+# test run into 0xC0000005 at exit: build #148's log said "threads left: 1 ['HMZ-preview']" after the
+# suite had passed. The app stops its canvas on close; this keeps a handle on any worker that outlived
+# its widget, so a shutdown path can stop them all instead of hoping none is mid-frame.
+_LIVE_PREVIEW_WORKERS: "set[_FrameWorker]" = set()
+
+
+def stop_all_preview_workers(timeout: float = 2.0) -> int:
+    """Stop and join every preview worker still running. Returns how many there were."""
+    workers = list(_LIVE_PREVIEW_WORKERS)
+    for worker in workers:
+        try:
+            worker.stop()
+            worker.join(timeout=timeout)
+        except Exception:
+            pass
+    _LIVE_PREVIEW_WORKERS.clear()
+    return len(workers)
+
+
 class _FrameWorker:
     """Renders preview frames on one long-lived background thread. Only the newest request is kept ("latest wins"),
     so dragging or playing never queues up stale frames and the UI thread never waits for video decoding."""
@@ -148,6 +169,7 @@ class _FrameWorker:
         self._project_sig: Any = None
         self._thread = threading.Thread(target=self._run, name="HMZ-preview", daemon=True)
         self._thread.start()
+        _LIVE_PREVIEW_WORKERS.add(self)
 
     def request(self, signature: Any, project_json: Optional[str], t: float, scale: float, token: int,
                 stabilization_cache_dir: Optional[str] = None) -> None:
@@ -164,6 +186,7 @@ class _FrameWorker:
             self._stop = True
             self._req = None
             self._cv.notify_all()
+        _LIVE_PREVIEW_WORKERS.discard(self)
 
     def join(self, timeout: Optional[float] = None) -> None:
         if self._thread.is_alive():

@@ -144,3 +144,42 @@ class TestBackgroundHardening(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class PreviewWorkerShutdownTests(unittest.TestCase):
+    """The preview thread must not outlive the process.
+
+    Build #148's Windows log said "threads left: 1 ['HMZ-preview']" after the suite had passed, and
+    build #146 attempt 1 died at exit with 0xC0000005. A daemon thread inside OpenCV while the
+    interpreter finalises is exactly that crash, so a worker that outlives its widget has to be
+    findable and stoppable rather than left to the garbage collector.
+    """
+
+    def test_a_worker_left_running_is_stopped_by_the_shutdown_hook(self):
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication([])  # noqa: F841
+        from video_studio_timeline import _FrameBus, _FrameWorker, stop_all_preview_workers
+
+        worker = _FrameWorker(_FrameBus())
+        self.assertTrue(worker._thread.is_alive())
+        stopped = stop_all_preview_workers()
+        self.assertGreaterEqual(stopped, 1)
+        self.assertFalse(worker._thread.is_alive())
+
+    def test_a_stopped_worker_is_no_longer_tracked(self):
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication([])  # noqa: F841
+        from video_studio_timeline import _FrameBus, _FrameWorker, _LIVE_PREVIEW_WORKERS
+
+        worker = _FrameWorker(_FrameBus())
+        self.assertIn(worker, _LIVE_PREVIEW_WORKERS)
+        worker.stop()
+        worker.join(timeout=2.0)
+        self.assertNotIn(worker, _LIVE_PREVIEW_WORKERS)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -4704,6 +4704,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         win.activateWindow()
 
     server.newConnection.connect(_on_new_connection)
+
+    def _stop_preview_workers() -> None:
+        # Belt and braces on the way out: a preview worker left running while the interpreter
+        # finalises is a 0xC0000005 on Windows, and quitting through a path that never reaches the
+        # window's closeEvent would leave one behind.
+        try:
+            from video_studio_timeline import stop_all_preview_workers
+            stop_all_preview_workers()
+        except Exception:
+            pass
+
+    app.aboutToQuit.connect(_stop_preview_workers)
     win.show()
     win.refresh_all()
     if splash is not None:

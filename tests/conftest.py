@@ -85,6 +85,13 @@ def pytest_sessionfinish(session, exitstatus):
     faulthandler.dump_traceback_later(120, exit=True)
     steps = []
     try:
+        from video_studio_timeline import stop_all_preview_workers
+        stopped = stop_all_preview_workers()
+        if stopped:
+            steps.append(f"preview_workers:{stopped}")
+    except Exception as exc:                      # pragma: no cover - diagnostics only
+        steps.append(f"preview_failed:{type(exc).__name__}")
+    try:
         from video_studio_core import close_reader_pool
         close_reader_pool()
         steps.append("reader_pool")
