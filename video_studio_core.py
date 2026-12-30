@@ -2560,6 +2560,7 @@ class VideoStudioProject:
         quality: str = "balanced",
         use_gpu: bool = False,
         ffmpeg_path: Optional[str] = None,
+        prep_callback: Optional[Callable[[int, int], None]] = None,
     ) -> bool:
         """Render the timeline. With FFmpeg: one pass H.264 + mixed AAC audio. Without: silent MP4 via OpenCV.
         Details of what happened are left in `self.last_export_info` (audio: mixed | none | skipped_no_ffmpeg)."""
@@ -2613,7 +2614,7 @@ class VideoStudioProject:
                 if not skipped:
                     done = self._export_native(out_file, ffmpeg_path, w, h, fps, dur, total_frames,
                                                quality, use_gpu, encoder, progress_callback,
-                                               cancel_check)
+                                               cancel_check, prep_callback)
                     if done is not None:
                         return done
                     # The native path declined (the command it would have to run is past what
@@ -2752,7 +2753,8 @@ class VideoStudioProject:
     def _export_native(self, out_file: Path, ffmpeg: str, w: int, h: int, fps: int, dur: float,
                        total_frames: int, quality: str, use_gpu: bool, encoder: str,
                        progress_callback: Optional[Callable[[int], None]],
-                       cancel_check: Optional[Callable[[], bool]]) -> Optional[bool]:
+                       cancel_check: Optional[Callable[[], bool]],
+                       prep_callback: Optional[Callable[[int, int], None]] = None) -> Optional[bool]:
         """One FFmpeg pass for the whole timeline: no Python frame is built and no frame is piped.
 
         The graph and the subtitle file are built once here, then FFmpeg decodes, composites and
@@ -2768,7 +2770,9 @@ class VideoStudioProject:
         work_dir = Path(tempfile.mkdtemp(prefix="hmz-native-"))
         started = time.monotonic()
         try:
-            overlays = build_text_overlays(self, str(work_dir), w, h)
+            prep_started = time.monotonic()
+            overlays = build_text_overlays(self, str(work_dir), w, h, progress=prep_callback)
+            self.last_export_info["prep_seconds"] = round(time.monotonic() - prep_started, 3)
             cmd, _inputs = build_command(self, ffmpeg, out_file, w, h, fps, dur, quality,
                                          use_gpu, overlays, work_dir=str(work_dir))
             # Keep what the export actually ran: a windowed build shows the user nothing, so the

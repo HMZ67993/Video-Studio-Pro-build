@@ -258,6 +258,7 @@ TRANSLATIONS: Dict[str, Tuple[str, str]] = {
     "export_mode_native": ("المسار: ffmpeg مباشر", "Path: direct FFmpeg"),
     "export_mode_python": ("المسار: تركيب داخلي", "Path: built-in compositor"),
     "export_encoder": ("المشفّر: {encoder}", "Encoder: {encoder}"),
+    "export_preparing": ("تحضير الترجمة: {done} من {total}", "Preparing captions: {done} of {total}"),
     "export_folder_fallback": ("مجلد الحفظ اللي اخترته مش موجود ({folder})، فاتحفظ في مجلد الفيديوهات.",
                                "The folder you chose is gone ({folder}), so it was saved in your Videos folder."),
     "export_encoder_card": ("الترميز: بالكارت (أسرع)", "Encoding: graphics card (faster)"),

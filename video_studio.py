@@ -777,6 +777,9 @@ if HAS_QT:
         # (frames per second actually achieved, seconds left). A percentage alone tells the user
         # nothing about whether a 4K export will take two minutes or two hours.
         progress_detail = Signal(float, int)
+        # (drawn, total) while the subtitle pictures are being rendered. On a 12-minute project with
+        # 349 cues that is a minute of work before FFmpeg starts, and it used to be a blank wait.
+        prep_progress = Signal(int, int)
         export_finished = Signal(bool, str)
 
         def __init__(self, project: VideoStudioProject, output_path: str, resolution_label: str, fps: int,
@@ -818,6 +821,7 @@ if HAS_QT:
                     quality=self.quality,
                     use_gpu=self.use_gpu,
                     ffmpeg_path=self.ffmpeg,
+                    prep_callback=lambda done, total: self.prep_progress.emit(done, total),
                 )
             except Exception as exc:  # report instead of dying silently inside the thread
                 ok = False
@@ -4102,8 +4106,16 @@ if HAS_QT:
             _track_qt_worker(self._export_worker)
             self._export_worker.progress_changed.connect(self.progress_bar.setValue)
             self._export_worker.progress_detail.connect(self._on_export_progress_detail)
+            self._export_worker.prep_progress.connect(self._on_export_prep_progress)
             self._export_worker.export_finished.connect(self._on_export_finished)
             self._export_worker.start()
+
+        def _on_export_prep_progress(self, done: int, total: int) -> None:
+            """Say what the minute before encoding actually is, and how far into it we are."""
+            if total <= 0:
+                return
+            self.lbl_status.setText(tr("export_preparing", self.controller.lang,
+                                       done=done, total=total))
 
         def _on_export_progress_detail(self, rate: float, eta_seconds: int) -> None:
             """Show how fast the export is actually going, and how long is left."""

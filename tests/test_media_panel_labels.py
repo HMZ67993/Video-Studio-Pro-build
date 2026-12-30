@@ -139,3 +139,42 @@ class RailIconTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PrepProgressTests(unittest.TestCase):
+    """The minute before encoding must say what it is doing.
+
+    He watched "preparing" for about a minute with no number on it. That minute is 351 subtitle
+    pictures being drawn in Python (13 s here, a minute on his machine), so the export now counts
+    them instead of waiting in silence.
+    """
+
+    def test_the_overlay_build_reports_its_progress(self):
+        import tempfile
+
+        from video_studio_core import TimelineClip, VideoStudioProject
+        from video_studio_native import build_text_overlays
+        from video_studio_subtitles import subtitle_clips
+
+        project = VideoStudioProject(name="p", aspect_ratio="16:9", fps=30)
+        for i in range(12):
+            project.tracks[1].clips.extend(
+                subtitle_clips(project, f"سطر {i}", f"Line {i}", i * 0.5, 0.5))
+        seen = []
+        with tempfile.TemporaryDirectory() as tmp:
+            overlays = build_text_overlays(project, tmp, 320, 180,
+                                           progress=lambda done, total: seen.append((done, total)))
+        self.assertTrue(overlays)
+        # subtitle_clips makes two layers per cue (Arabic and English), so 12 cues is 24 pictures.
+        self.assertEqual(seen[0], (0, 24))
+        self.assertEqual(seen[-1], (24, 24))
+        self.assertEqual(seen, sorted(seen))
+
+    def test_the_result_reports_how_long_the_preparation_took(self):
+        import inspect
+
+        import video_studio_core as core
+
+        source = inspect.getsource(core.VideoStudioProject._export_native)
+        self.assertIn("prep_seconds", source)
+        self.assertIn("progress=prep_callback", source)
