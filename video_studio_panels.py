@@ -369,9 +369,24 @@ class SideTabs(QWidget):
             b.setChecked(True)
         return idx
 
+    def setTabIcon(self, i: int, icon: QIcon) -> None:
+        if 0 <= i < len(self._buttons):
+            self._buttons[i].setIcon(icon)
+            self._buttons[i].setIconSize(QSize(18, 18))
+            self._buttons[i].setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            # An icon above a word needs more height than a word alone: at 44 the Arabic sat on the
+            # bottom edge and lost its descenders.
+            self._buttons[i].setFixedSize(54, 56)
+
     def setTabText(self, i: int, text: str) -> None:
         if 0 <= i < len(self._buttons):
-            self._buttons[i].setText(text)
+            button = self._buttons[i]
+            button.setText(text)
+            if not button.icon().isNull():
+                # The rail is as wide as its longest word: "مؤثرات" does not fit in 54 pixels and
+                # was being cut off on the left, which is the same failure in a different place.
+                width = max(54, button.fontMetrics().horizontalAdvance(text) + 12)
+                button.setFixedSize(width, 56)
 
     def setTabToolTip(self, i: int, text: str) -> None:
         if 0 <= i < len(self._buttons):
@@ -465,6 +480,64 @@ class _StickerList(QListWidget):
     def leaveEvent(self, event: Any) -> None:
         self.panel.hover_stop()
         super().leaveEvent(event)
+
+
+def rail_icon(name: str, size: int = 18) -> QIcon:
+    """A drawn shape for one section of the side rail.
+
+    The rail used to carry emoji and symbol characters (film, note, sparkle, brain, smiley). Those
+    are font glyphs: on a machine with no emoji font they draw as empty boxes, which is worse than
+    the truncated Arabic this panel was just fixed for. These are drawn with QPainter instead, so
+    they look the same wherever the app runs and depend on no font being installed.
+    """
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    colour = _glyph_colour()
+    painter.setPen(QPen(colour, 1.4))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    half = size / 2.0
+    if name == "media":                      # a film frame with two sprocket notches
+        painter.drawRoundedRect(1.5, 3.5, size - 3.0, size - 7.0, 2.0, 2.0)
+        painter.drawLine(half, 3.5, half, size - 3.5)
+        painter.drawLine(1.5, half, size - 1.5, half)
+    elif name == "audio":                    # a note: head and stem
+        painter.setBrush(colour)
+        painter.drawEllipse(2.0, size - 6.0, 5.5, 4.5)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawLine(7.0, size - 4.0, 7.0, 2.5)
+        painter.drawLine(7.0, 2.5, size - 3.0, 5.0)
+    elif name == "text":                     # a capital T
+        painter.drawLine(3.0, 4.0, size - 3.0, 4.0)
+        painter.drawLine(half, 4.0, half, size - 3.0)
+    elif name == "effects":                  # a four-point sparkle
+        painter.drawLine(half, 1.5, half, size - 1.5)
+        painter.drawLine(1.5, half, size - 1.5, half)
+        painter.drawLine(half - 4.0, half - 4.0, half + 4.0, half + 4.0)
+        painter.drawLine(half + 4.0, half - 4.0, half - 4.0, half + 4.0)
+    elif name == "transitions":              # two arrows meeting
+        painter.drawLine(1.5, half, size - 1.5, half)
+        painter.drawLine(1.5, half, 5.0, half - 3.5)
+        painter.drawLine(1.5, half, 5.0, half + 3.5)
+        painter.drawLine(size - 1.5, half, size - 5.0, half - 3.5)
+        painter.drawLine(size - 1.5, half, size - 5.0, half + 3.5)
+    elif name == "ai":                       # three nodes joined: a small network
+        painter.drawEllipse(1.5, 1.5, 4.0, 4.0)
+        painter.drawEllipse(size - 5.5, 1.5, 4.0, 4.0)
+        painter.drawEllipse(half - 2.0, size - 5.5, 4.0, 4.0)
+        painter.drawLine(5.5, 3.5, size - 5.5, 3.5)
+        painter.drawLine(3.5, 5.5, half - 2.0, size - 5.5)
+        painter.drawLine(size - 3.5, 5.5, half + 2.0, size - 5.5)
+    elif name == "stickers":                 # a smiley
+        painter.drawEllipse(1.5, 1.5, size - 3.0, size - 3.0)
+        painter.setBrush(colour)
+        painter.drawEllipse(5.0, 6.0, 2.0, 2.0)
+        painter.drawEllipse(size - 7.0, 6.0, 2.0, 2.0)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawArc(4.5, 7.5, size - 9.0, size - 9.0, 200 * 16, 140 * 16)
+    painter.end()
+    return QIcon(pixmap)
 
 
 def _glyph_colour() -> QColor:
@@ -1456,11 +1529,15 @@ class BrowserPanel(SideTabs):
         lang = self.c.lang
         for widget, key, setter in self._i18n:
             getattr(widget, setter)(tr(key, lang))
-        glyphs = ["🎞", "🎵", "Aa", "✨", "⇄", "🧠", "😀"]
+        shapes = ["media", "audio", "text", "effects", "transitions", "ai", "stickers"]
         names = ["rail_media", "rail_audio", "rail_text", "rail_effects", "rail_trans", "rail_ai", "rail_stickers"]
         full = ["tab_media", "tab_audio", "tab_text", "tab_effects", "tab_transitions", "tab_ai_hub", "tab_stickers"]
-        for i, (g, k, fk) in enumerate(zip(glyphs, names, full)):
-            self.setTabText(i, f"{g}\n{tr(k, lang)}")
+        for i, (shape, k, fk) in enumerate(zip(shapes, names, full)):
+            # A drawn shape above the word, never a font glyph: emoji render as empty boxes on a
+            # machine without the emoji font, which is a worse failure than the clipped text this
+            # rail was fixed for.
+            self.setTabIcon(i, rail_icon(shape))
+            self.setTabText(i, tr(k, lang))
             self.setTabToolTip(i, tr(fk, lang))
         self._refill_sticker_colors()
         if self._stk_loaded:

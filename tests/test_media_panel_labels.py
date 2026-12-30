@@ -106,5 +106,36 @@ class MediaPanelLabelTests(unittest.TestCase):
             self.assertTrue(button.accessibleName().strip(), "a glyph with no spoken name")
 
 
+class RailIconTests(unittest.TestCase):
+    """The side rail must not depend on a font being installed.
+
+    Its sections used to be labelled with emoji and symbol characters (film, note, sparkle, brain,
+    smiley). Those draw as empty boxes wherever the emoji font is missing, which is exactly the
+    failure the truncated Arabic was: a control whose only meaning is a picture that did not render.
+    """
+
+    def test_every_section_has_a_drawn_shape_and_no_symbol_character(self):
+        tmp, ctl, tabs, _app = _panel()
+        self.addCleanup(tmp.cleanup)
+        for index, button in enumerate(tabs._buttons):
+            self.assertFalse(button.icon().isNull(), f"section {index} has no icon")
+            text = button.text()
+            self.assertTrue(text.strip(), f"section {index} has no word")
+            for character in text:
+                self.assertLess(ord(character), 0x2000,
+                                f"section {index} still carries the symbol {character!r}")
+
+    def test_the_shapes_are_drawn_so_they_are_never_empty(self):
+        from video_studio_panels import rail_icon
+
+        for shape in ("media", "audio", "text", "effects", "transitions", "ai", "stickers"):
+            pixmap = rail_icon(shape).pixmap(18, 18)
+            self.assertFalse(pixmap.isNull(), shape)
+            image = pixmap.toImage()
+            painted = sum(1 for x in range(image.width()) for y in range(image.height())
+                          if image.pixelColor(x, y).alpha() > 0)
+            self.assertGreater(painted, 12, f"{shape} draws almost nothing")
+
+
 if __name__ == "__main__":
     unittest.main()
