@@ -7,12 +7,12 @@ No static strings are hardcoded in the UI.
 
 from typing import Dict, Tuple
 
-APP_NAME_AR = "إتش إم زد فيديو ستوديو برو"
-APP_NAME_EN = "HMZ Video Studio Pro"
+APP_NAME_AR = "فيديو ستوديو برو"
+APP_NAME_EN = "Video Studio Pro"
 APP_VERSION = "1.2.0"   # THE single source of the application version; everything else reads it
 
 TRANSLATIONS: Dict[str, Tuple[str, str]] = {
-    "app_title": ("HMZ Video Studio Pro — استوديو المونتاج الاحترافي", "HMZ Video Studio Pro — Professional Video Editor"),
+    "app_title": ("Video Studio Pro — استوديو المونتاج الاحترافي", "Video Studio Pro — Professional Video Editor"),
     "menu_file": ("ملف", "File"),
     "menu_edit": ("تحرير", "Edit"),
     "menu_view": ("عرض", "View"),

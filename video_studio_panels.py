@@ -666,7 +666,7 @@ class BrowserPanel(SideTabs):
     def _require_clip(self) -> Optional[TimelineClip]:
         clip = self.c.get_selected_clip()
         if clip is None:
-            QMessageBox.information(self, "HMZ", tr("no_clip_selected", self.c.lang))
+            QMessageBox.information(self, "Video Studio Pro", tr("no_clip_selected", self.c.lang))
         return clip
 
     # ---- tab 1: media --------------------------------------------------
@@ -971,12 +971,12 @@ class BrowserPanel(SideTabs):
         track, _ = found
         previous = [cl for cl in track.clips if cl.id != incoming.id and abs(cl.timeline_end-incoming.timeline_start) <= 0.08]
         if not previous:
-            QMessageBox.information(self, "HMZ", tr("trans_ab_no_adjacent", self.c.lang))
+            QMessageBox.information(self, "Video Studio Pro", tr("trans_ab_no_adjacent", self.c.lang))
             return
         outgoing = max(previous, key=lambda cl: cl.timeline_start)
         ok = self.c.project.create_ab_transition(outgoing.id, incoming.id, float(self.spn_trans.value()), TRANSITIONS[row][0])
         if not ok:
-            QMessageBox.information(self, "HMZ", tr("trans_ab_no_handles", self.c.lang))
+            QMessageBox.information(self, "Video Studio Pro", tr("trans_ab_no_handles", self.c.lang))
             return
         self.host.refresh_all()
 
@@ -1015,7 +1015,7 @@ class BrowserPanel(SideTabs):
         try:
             from video_studio_record import MicRecorder
         except Exception:
-            QMessageBox.warning(self, "HMZ", tr("mic_unavailable", lang))
+            QMessageBox.warning(self, "Video Studio Pro", tr("mic_unavailable", lang))
             return
         if self._mic is None:
             self._mic = MicRecorder(self)
@@ -1034,7 +1034,7 @@ class BrowserPanel(SideTabs):
     def _on_mic_failed(self, reason: str) -> None:
         self.btn_mic.setText(tr("btn_mic_record", self.c.lang))
         key = {"no_device": "mic_no_device", "no_data": "mic_no_data"}.get(reason, "mic_error")
-        QMessageBox.warning(self, "HMZ", tr(key, self.c.lang, err=reason))
+        QMessageBox.warning(self, "Video Studio Pro", tr(key, self.c.lang, err=reason))
 
     def _on_mic_finished(self, path: str) -> None:
         self.btn_mic.setText(tr("btn_mic_record", self.c.lang))
@@ -1295,7 +1295,7 @@ class BrowserPanel(SideTabs):
     def _add_sticker(self) -> None:
         it = self.stk_list.currentItem()
         if it is None:
-            QMessageBox.information(self, "HMZ", tr("stk_pick_first", self.c.lang))
+            QMessageBox.information(self, "Video Studio Pro", tr("stk_pick_first", self.c.lang))
             return
         data = it.data(Qt.ItemDataRole.UserRole) or ("", "")
         if data[0] == "builtin" and not entitlements.sticker_allowed(str(data[1])):
@@ -1306,7 +1306,7 @@ class BrowserPanel(SideTabs):
             return
         resolved = self.resolve_item(it)
         if resolved is None or not self.c.add_sticker_to_timeline(str(resolved[0]), self.c.project.playhead_sec, meta=resolved[1] or None):
-            QMessageBox.warning(self, "HMZ", tr("stk_add_failed", self.c.lang))
+            QMessageBox.warning(self, "Video Studio Pro", tr("stk_add_failed", self.c.lang))
             return
         self.host.refresh_all()
         found = self.c.project.find_clip(self.c.selected_clip_id)
@@ -1316,7 +1316,7 @@ class BrowserPanel(SideTabs):
     def import_paths(self, paths: List[str]) -> None:
         done = self.c.import_stickers(paths)
         if not done:
-            QMessageBox.information(self, "HMZ", tr("stk_import_none", self.c.lang))
+            QMessageBox.information(self, "Video Studio Pro", tr("stk_import_none", self.c.lang))
             return
         self._stk_filter = "mine"
         for b in self._stk_group.buttons():
@@ -1340,7 +1340,7 @@ class BrowserPanel(SideTabs):
             else:
                 subprocess.Popen(["xdg-open", folder])
         except Exception:
-            QMessageBox.information(self, "HMZ", folder)
+            QMessageBox.information(self, "Video Studio Pro", folder)
 
     def _plugins(self) -> list:
         return self.c.ai_registry.list_plugins()
@@ -1419,22 +1419,22 @@ class BrowserPanel(SideTabs):
             p.model_size = ["tiny", "base", "small", "medium", "large-v3"][options.index(selected)]
             p.descriptor.approx_size_mb = p.MODEL_OPTIONS[p.model_size]
         if mode == "install" and not p.descriptor.model_filename:
-            QMessageBox.information(self, "HMZ", tr("ai_no_model_needed", lang))
+            QMessageBox.information(self, "Video Studio Pro", tr("ai_no_model_needed", lang))
             return
         clip = self.c.get_selected_clip()
         if mode == "run":
             if p.descriptor.needs_clip and clip is None:
-                QMessageBox.information(self, "HMZ", tr("no_clip_selected", lang))
+                QMessageBox.information(self, "Video Studio Pro", tr("no_clip_selected", lang))
                 return
             if p.descriptor.model_filename and not p.is_installed():
-                if QMessageBox.question(self, "HMZ", tr("ai_need_model_ask", lang, size=p.descriptor.approx_size_mb)) != QMessageBox.StandardButton.Yes:
+                if QMessageBox.question(self, "Video Studio Pro", tr("ai_need_model_ask", lang, size=p.descriptor.approx_size_mb)) != QMessageBox.StandardButton.Yes:
                     return
                 mode = "install_run"
         params = self.c.ai_registry.params(self.c.ffmpeg_path())
         params["language"] = None
         if mode == "run" and p.descriptor.plugin_id == "ai_motion_tracking":
             if clip is None or clip.clip_type != "video":
-                QMessageBox.information(self, "HMZ", "Select the source video clip first.")
+                QMessageBox.information(self, "Video Studio Pro", "Select the source video clip first.")
                 return
             roi_text, ok = QInputDialog.getText(
                 self, "Motion Tracking ROI", "Enter tracking region as normalized x,y,width,height (0..1):",
@@ -1447,11 +1447,11 @@ class BrowserPanel(SideTabs):
                 if len(roi) != 4 or any(v < 0 or v > 1 for v in roi) or roi[2] <= 0 or roi[3] <= 0 or roi[0]+roi[2] > 1 or roi[1]+roi[3] > 1:
                     raise ValueError("ROI must fit inside 0..1")
             except Exception:
-                QMessageBox.warning(self, "HMZ", "Invalid ROI. Use x,y,width,height between 0 and 1.")
+                QMessageBox.warning(self, "Video Studio Pro", "Invalid ROI. Use x,y,width,height between 0 and 1.")
                 return
             overlays = [(f"{cl.name}  [{cl.id}]", cl.id) for trk in self.c.project.tracks for cl in trk.clips if cl.clip_type in ("text", "sticker")]
             if not overlays:
-                QMessageBox.information(self, "HMZ", "Add a text or sticker layer first, then run Motion Tracking.")
+                QMessageBox.information(self, "Video Studio Pro", "Add a text or sticker layer first, then run Motion Tracking.")
                 return
             labels = [item[0] for item in overlays]
             chosen, ok = QInputDialog.getItem(self, "Attach Motion Track", "Choose the text/sticker layer to follow the tracked subject:", labels, 0, False)
@@ -1483,10 +1483,10 @@ class BrowserPanel(SideTabs):
         self._refresh_ai_list()
         if not res.get("ok"):
             if res.get("reason") != "cancelled":
-                QMessageBox.warning(self, "HMZ", self._ai_message(res))
+                QMessageBox.warning(self, "Video Studio Pro", self._ai_message(res))
             return
         if mode == "install":
-            QMessageBox.information(self, "HMZ", tr("ai_model_ready", lang))
+            QMessageBox.information(self, "Video Studio Pro", tr("ai_model_ready", lang))
             return
         p = self.c.ai_registry.get_plugin(plugin_id)
         clip = None
@@ -1494,12 +1494,12 @@ class BrowserPanel(SideTabs):
             found = self.c.project.find_clip(self._ai_job_clip_id)
             clip = found[1] if found else None
         if p is None or (p.descriptor.needs_clip and clip is None):
-            QMessageBox.warning(self, "HMZ", tr("ai_clip_gone", lang))
+            QMessageBox.warning(self, "Video Studio Pro", tr("ai_clip_gone", lang))
             return
         applied = p.apply(self.c.project, clip, res)
         self.host.refresh_all()
         if not applied.get("ok"):
-            QMessageBox.warning(self, "HMZ", self._ai_message(applied))
+            QMessageBox.warning(self, "Video Studio Pro", self._ai_message(applied))
             return
         done = {
             "ai_beat_detection": ("ai_done_beats", {"n": applied.get("markers_added", 0), "bpm": applied.get("bpm", 0)}),
@@ -1510,7 +1510,7 @@ class BrowserPanel(SideTabs):
             "ai_auto_cutout": ("ai_done_cutout", {}),
         }.get(plugin_id)
         if done:
-            QMessageBox.information(self, "HMZ", tr(done[0], lang, **done[1]))
+            QMessageBox.information(self, "Video Studio Pro", tr(done[0], lang, **done[1]))
 
     def _ai_open_folder(self) -> None:
         folder = str(self.c.ai_registry.models_dir)

@@ -178,3 +178,47 @@ class PrepProgressTests(unittest.TestCase):
         source = inspect.getsource(core.VideoStudioProject._export_native)
         self.assertIn("prep_seconds", source)
         self.assertIn("progress=prep_callback", source)
+
+
+class ProductNameTests(unittest.TestCase):
+    """The product is "Video Studio Pro". The HMZ prefix was internal and showed up everywhere.
+
+    It was in the window title, the about box, the splash, every dialog caption and the crash log
+    header. The owner asked for it gone from anything he sees. Internal identifiers, the licence and
+    entitlement keys and the %APPDATA% folder keep their names on purpose: renaming those would
+    orphan his settings and break the feature gate.
+    """
+
+    def test_the_window_title_has_no_prefix(self):
+        from video_studio_i18n import tr
+
+        for lang in ("ar", "en"):
+            title = tr("app_title", lang)
+            self.assertNotIn("HMZ", title)
+            self.assertIn("Video Studio Pro", title)
+
+    def test_the_app_name_constants_have_no_prefix(self):
+        from video_studio_i18n import APP_NAME_AR, APP_NAME_EN
+
+        self.assertEqual(APP_NAME_EN, "Video Studio Pro")
+        self.assertNotIn("HMZ", APP_NAME_AR)
+        self.assertNotIn("إتش إم زد", APP_NAME_AR)
+
+    def test_no_source_file_uses_the_prefix_as_a_dialog_caption(self):
+        import pathlib
+
+        root = pathlib.Path(__file__).parents[1]
+        offenders = []
+        for path in root.glob("video_studio*.py"):
+            text = path.read_text(encoding="utf-8")
+            if '"HMZ"' in text:
+                offenders.append(path.name)
+        self.assertEqual(offenders, [], "the old caption is still in: " + ", ".join(offenders))
+
+    def test_the_data_folder_keeps_its_name_on_purpose(self):
+        # Renaming this would move his settings, projects and licence state to a folder the app
+        # never reads again. It is internal, so it stays.
+        import pathlib
+
+        root = pathlib.Path(__file__).parents[1]
+        self.assertIn("HMZVideoStudioPro", (root / "video_studio.py").read_text(encoding="utf-8"))

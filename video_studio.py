@@ -228,7 +228,7 @@ def write_export_failure(info: Dict[str, Any], custom_dir: Optional[Path] = None
     """
     log_path = get_app_data_dir(custom_dir) / "crash.log"
     ts = datetime.datetime.now().isoformat(timespec="seconds")
-    entry = [f"\n=== [{ts}] HMZ Video Studio Pro v{APP_VERSION} Export failure ===",
+    entry = [f"\n=== [{ts}] Video Studio Pro v{APP_VERSION} Export failure ===",
              f"OS: {platform.platform()} | Python: {platform.python_version()} | compiled: {is_compiled()}"]
     for key in ("error", "mode", "native_skipped", "encoder", "audio", "compose_seconds",
                 "encode_seconds", "total_seconds", "frames", "output", "work_dir", "command"):
@@ -256,7 +256,7 @@ def write_crash_log(exc_type: Any, exc_value: Any, exc_tb: Any, custom_dir: Opti
     tb_text = redact_sensitive("".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
     ref_id = uuid.uuid4().hex[:8].upper()
     env = f"OS: {platform.platform()} | Python: {platform.python_version()} | compiled: {is_compiled()}"
-    entry = f"\n=== [{ts}] HMZ Video Studio Pro v{APP_VERSION} Crash Report | ref {ref_id} ===\n{env}\n{tb_text}\n"
+    entry = f"\n=== [{ts}] Video Studio Pro v{APP_VERSION} Crash Report | ref {ref_id} ===\n{env}\n{tb_text}\n"
     write_crash_log.last_ref = ref_id  # type: ignore[attr-defined]
     existing = b""
     if log_path.exists():
@@ -283,7 +283,7 @@ def install_exception_hooks(custom_dir: Optional[Path] = None) -> None:
             try:
                 QMessageBox.critical(
                     None,
-                    "HMZ Video Studio Pro — خطأ غير متوقع / Unexpected Error",
+                    "Video Studio Pro — خطأ غير متوقع / Unexpected Error",
                     f"حدث خطأ غير متوقع وتم حفظ التفاصيل في سجل الأعطال:\n{log_file}\n"
                     f"رقم المرجع: {getattr(write_crash_log, 'last_ref', '-')}\n\n"
                     f"An unexpected error occurred and was logged to:\n{log_file}\n"
@@ -456,7 +456,7 @@ class StudioAppController:
             timeline_start=0.5,
             duration=4.0,
             text_style=TextStyleSettings(
-                text="HMZ Video Studio Pro — استوديو المونتاج الاحترافي",
+                text="Video Studio Pro — استوديو المونتاج الاحترافي",
                 font_size=46,
                 text_color_hex="#FFFFFF",
                 stroke_color_hex="#000000",
@@ -1245,7 +1245,7 @@ if HAS_QT:
         def _open_whatsapp(self, phone: str) -> None:
             clean_phone = "".join(ch for ch in phone if ch.isdigit())
             msg = (
-                f"مرحباً، أرغب في شراء سيريال تفعيل لتطبيق HMZ Video Studio Pro (VSP).\n"
+                f"مرحباً، أرغب في شراء سيريال تفعيل لتطبيق Video Studio Pro (VSP).\n"
                 f"رقم جهازي (Machine ID): {self.controller.license_mgr.dev_id}"
             )
             webbrowser.open(f"https://wa.me/{clean_phone}?text={urllib.parse.quote(msg)}")
@@ -1417,7 +1417,7 @@ if HAS_QT:
                 webbrowser.open(url)
                 return
             QMessageBox.warning(
-                self, "HMZ",
+                self, "Video Studio Pro",
                 "تعذر الحصول على رابط الشراء من السيرفر. تحقق من الاتصال ثم أعد فتح نافذة التراخيص."
                 if self.controller.lang == "ar" else
                 "The purchase link is not available from the server. Check your connection and reopen the license window.",
@@ -1434,7 +1434,7 @@ if HAS_QT:
             cb = QApplication.clipboard()
             if cb is not None:
                 cb.setText(self.controller.license_mgr.dev_id)
-            QMessageBox.information(self, "HMZ", tr("copied_toast", self.controller.lang))
+            QMessageBox.information(self, "Video Studio Pro", tr("copied_toast", self.controller.lang))
 
         def _run_licence_action(self, call, done) -> None:
             """Run a network licence call off the UI thread.
@@ -1474,14 +1474,14 @@ if HAS_QT:
             done(result)
             msg_key = license_message_key(result)
             if result == "ok":
-                QMessageBox.information(self, "HMZ", tr(msg_key, lang))
+                QMessageBox.information(self, "Video Studio Pro", tr(msg_key, lang))
             else:
-                QMessageBox.warning(self, "HMZ", tr(msg_key, lang))
+                QMessageBox.warning(self, "Video Studio Pro", tr(msg_key, lang))
 
         def _on_activate(self) -> None:
             key = self.txt_key.text().strip()
             if not key:
-                QMessageBox.warning(self, "HMZ", tr("lic_msg_invalid", self.controller.lang))
+                QMessageBox.warning(self, "Video Studio Pro", tr("lic_msg_invalid", self.controller.lang))
                 return
 
             def after(result: str) -> None:
@@ -1602,7 +1602,7 @@ if HAS_QT:
                 if url and url.startswith("https://"):
                     webbrowser.open(url)
                 else:
-                    QMessageBox.information(self, "HMZ", "لا يوجد رابط شراء منشور لهذا التطبيق على السيرفر." if self.controller.lang == "ar" else "No purchase URL is currently published for this application.")
+                    QMessageBox.information(self, "Video Studio Pro", "لا يوجد رابط شراء منشور لهذا التطبيق على السيرفر." if self.controller.lang == "ar" else "No purchase URL is currently published for this application.")
 
     class SuggestionsDialog(QDialog):
         """Original and proposal side by side, one tick per change, nothing applied by itself.
@@ -1885,7 +1885,7 @@ if HAS_QT:
             try:
                 planned = audiocurve.to_keyframes(self.widget.points)
             except ValueError as exc:
-                QMessageBox.warning(self, "HMZ", tr("audio_curve_invalid", self.controller.lang, error=str(exc)))
+                QMessageBox.warning(self, "Video Studio Pro", tr("audio_curve_invalid", self.controller.lang, error=str(exc)))
                 return
             current = list((getattr(self.clip, "keyframes", {}) or {}).get("volume_db", []))
             unchanged = len(planned) == len(current) and all(
@@ -1897,7 +1897,7 @@ if HAS_QT:
                 try:
                     self.widget.apply_to_clip()
                 except ValueError as exc:      # pragma: no cover - apply cannot fail after `planned`
-                    QMessageBox.warning(self, "HMZ", tr("audio_curve_invalid", self.controller.lang, error=str(exc)))
+                    QMessageBox.warning(self, "Video Studio Pro", tr("audio_curve_invalid", self.controller.lang, error=str(exc)))
                     return
             super().accept()
 
@@ -2449,7 +2449,7 @@ if HAS_QT:
             self.setWindowTitle(tr("about_dialog_title", lang))
             self.resize(640, 520)
             layout = QVBoxLayout(self)
-            layout.addWidget(QLabel(f"<h2>HMZ Video Studio Pro v{APP_VERSION}</h2>"))
+            layout.addWidget(QLabel(f"<h2>Video Studio Pro v{APP_VERSION}</h2>"))
             status_txt = (
                 tr("pro_status_badge", lang)
                 if controller.license_mgr.is_activated()
@@ -2645,7 +2645,7 @@ if HAS_QT:
             if ok:
                 self.controller.settings.data["ffmpeg_path"] = msg
                 self.controller.settings.save()
-                QMessageBox.information(self, "HMZ", tr("ff_ok", lang))
+                QMessageBox.information(self, "Video Studio Pro", tr("ff_ok", lang))
                 self._finish("installed")
             else:
                 self.lbl.setText(tr("ff_fail", lang, err=msg))
@@ -2660,7 +2660,7 @@ if HAS_QT:
                 return
             self.controller.settings.data["ffmpeg_path"] = path
             self.controller.settings.save()
-            QMessageBox.information(self, "HMZ", tr("ff_ok", lang))
+            QMessageBox.information(self, "Video Studio Pro", tr("ff_ok", lang))
             self._finish("installed")
 
     class ExportDialog(QDialog):
@@ -3278,7 +3278,7 @@ if HAS_QT:
                 self.refresh_all()
             if rejected:
                 shown = "\n".join(rejected[:8]) + ("\n..." if len(rejected) > 8 else "")
-                QMessageBox.warning(self, "HMZ", tr("drop_invalid_msg", lang, files=shown))
+                QMessageBox.warning(self, "Video Studio Pro", tr("drop_invalid_msg", lang, files=shown))
 
         def dragEnterEvent(self, event: Any) -> None:
             if event.mimeData().hasUrls() or event.mimeData().hasFormat(STICKER_MIME):
@@ -3491,7 +3491,7 @@ if HAS_QT:
             """Starting something else would overwrite the crash-recovery copy: ask first. True = OK to go on."""
             if not self._pending_recovery:
                 return True
-            ans = QMessageBox.question(self, "HMZ", tr("home_recovery_overwrite", self.controller.lang))
+            ans = QMessageBox.question(self, "Video Studio Pro", tr("home_recovery_overwrite", self.controller.lang))
             if ans != QMessageBox.StandardButton.Yes:
                 return False
             self._pending_recovery = False
@@ -3523,7 +3523,7 @@ if HAS_QT:
             try:
                 self.controller.open_project_file(path)
             except Exception as exc:  # corrupt / missing file: tell the user, drop it from the list, stay on Home
-                QMessageBox.warning(self, "HMZ", tr("home_open_failed", self.controller.lang, err=str(exc)))
+                QMessageBox.warning(self, "Video Studio Pro", tr("home_open_failed", self.controller.lang, err=str(exc)))
                 self.controller.recents.remove(path)
                 self.home.refresh()
                 return
@@ -3668,7 +3668,7 @@ if HAS_QT:
                     raise ValueError("encode")
                 Path(path).write_bytes(buf.tobytes())  # imwrite fails on non-ASCII Windows paths; this does not
             except Exception:
-                QMessageBox.warning(self, "HMZ", tr("snapshot_failed", lang))
+                QMessageBox.warning(self, "Video Studio Pro", tr("snapshot_failed", lang))
                 return
             self.lbl_status.setText(tr("snapshot_saved", lang, path=path).replace("\n", " "))
 
@@ -3939,7 +3939,7 @@ if HAS_QT:
             try:
                 self.controller.open_project_file(path)
             except Exception as exc:
-                QMessageBox.warning(self, "HMZ", tr("home_open_failed", self.controller.lang, err=str(exc)))
+                QMessageBox.warning(self, "Video Studio Pro", tr("home_open_failed", self.controller.lang, err=str(exc)))
                 self.controller.recents.remove(path)
                 return False
             self.controller.mark_saved()
@@ -3975,7 +3975,7 @@ if HAS_QT:
                 return True
             lang = self.controller.lang
             box = QMessageBox(self)
-            box.setWindowTitle("HMZ")
+            box.setWindowTitle("Video Studio Pro")
             box.setText(tr("unsaved_changes_msg", lang))
             b_save = box.addButton(tr("save_project", lang), QMessageBox.ButtonRole.AcceptRole)
             b_discard = box.addButton(tr("btn_discard", lang), QMessageBox.ButtonRole.DestructiveRole)
@@ -3990,7 +3990,7 @@ if HAS_QT:
             if not self.controller.has_recovery():
                 return
             lang = self.controller.lang
-            ans = QMessageBox.question(self, "HMZ", tr("recover_msg", lang))
+            ans = QMessageBox.question(self, "Video Studio Pro", tr("recover_msg", lang))
             if ans == QMessageBox.StandardButton.Yes and self.controller.recover_project():
                 self.refresh_all()
             else:
@@ -4014,7 +4014,7 @@ if HAS_QT:
         def _on_export_clicked(self) -> None:
             lang = self.controller.lang
             if self.controller.integrity_status in ("mismatch", "bad_signature"):
-                QMessageBox.warning(self, "HMZ", tr("lic_msg_integrity", lang))
+                QMessageBox.warning(self, "Video Studio Pro", tr("lic_msg_integrity", lang))
                 return
             # Do not silently export an unstabilized result while a selected clip
             # still has pending analysis. Kick off missing analyses and ask for retry.
@@ -4031,14 +4031,14 @@ if HAS_QT:
                     for clip_id in pending_stabilization:
                         self.prepare_stabilization(clip_id)
                     QMessageBox.information(
-                        self, "HMZ",
+                        self, "Video Studio Pro",
                         "يتم الآن تحليل اهتزاز المقاطع المحددة في الخلفية. أعد التصدير بعد ظهور رسالة اكتمال التثبيت.\n\n"
                         "Stabilization analysis is running in the background. Retry export when it completes.",
                     )
                     return
             except Exception as exc:
                 write_crash_log(type(exc), exc, exc.__traceback__)
-                QMessageBox.warning(self, "HMZ", "تعذر التحقق من حالة تثبيت الفيديو. راجع سجل الأخطاء.")
+                QMessageBox.warning(self, "Video Studio Pro", "تعذر التحقق من حالة تثبيت الفيديو. راجع سجل الأخطاء.")
                 return
 
             dlg = ExportDialog(self.controller, self)
@@ -4063,7 +4063,7 @@ if HAS_QT:
             res_label = dlg.cmb_res.currentText()
             if not entitlements.export_height_allowed(round(1080 * RESOLUTION_PRESETS.get(res_label, 1.0))):
                 # Not a refusal: the work is not lost and the export still happens, at 1080p.
-                QMessageBox.information(self, "HMZ", tr("free_export_downscaled", lang))
+                QMessageBox.information(self, "Video Studio Pro", tr("free_export_downscaled", lang))
                 res_label = "1080p (Full HD)"
             fps_val = int(dlg.cmb_fps.currentText())
             quality = str(dlg.cmb_quality.currentData() or "balanced")
@@ -4172,26 +4172,26 @@ if HAS_QT:
                                      else "export_encoder_cpu", lang))
                 if timing:
                     msg += "\n\n" + "  |  ".join(timing)
-                QMessageBox.information(self, "HMZ", msg)
+                QMessageBox.information(self, "Video Studio Pro", msg)
             elif cancelled:
-                QMessageBox.information(self, "HMZ", tr("export_cancelled_msg", lang))
+                QMessageBox.information(self, "Video Studio Pro", tr("export_cancelled_msg", lang))
             else:
                 err = str(info.get("error", "")) or "unknown"
                 if err == "empty_timeline":
-                    QMessageBox.information(self, "HMZ", tr("export_empty_msg", lang))
+                    QMessageBox.information(self, "Video Studio Pro", tr("export_empty_msg", lang))
                 elif err == "audio_mix_timeout":
-                    QMessageBox.warning(self, "HMZ", tr("export_audio_timeout_msg", lang))
+                    QMessageBox.warning(self, "Video Studio Pro", tr("export_audio_timeout_msg", lang))
                 elif err == "ffmpeg_required":
-                    QMessageBox.warning(self, "HMZ", tr("ff_body_audio_only", lang))
+                    QMessageBox.warning(self, "Video Studio Pro", tr("ff_body_audio_only", lang))
                 elif err == "no_audio":
-                    QMessageBox.warning(self, "HMZ", tr("export_no_audio_msg", lang))
+                    QMessageBox.warning(self, "Video Studio Pro", tr("export_no_audio_msg", lang))
                 elif err == "no_h264_encoder":
-                    QMessageBox.warning(self, "HMZ", tr("export_no_encoder", lang))
+                    QMessageBox.warning(self, "Video Studio Pro", tr("export_no_encoder", lang))
                 else:
                     # Write the whole thing down and name the file: an error the user cannot quote
                     # is an error nobody can fix.
                     log_path = write_export_failure(info, getattr(self.controller, "custom_data_dir", None))
-                    QMessageBox.warning(self, "HMZ",
+                    QMessageBox.warning(self, "Video Studio Pro",
                                         tr("export_fail_msg", lang, err=err[-600:]) + "\n\n"
                                         + tr("export_log_hint", lang, path=str(log_path)))
 
@@ -4203,7 +4203,7 @@ if HAS_QT:
 
         def _open_license_dialog(self) -> None:
             if self.controller.integrity_status in ("mismatch", "bad_signature"):
-                QMessageBox.warning(self, "HMZ", tr("lic_msg_integrity", self.controller.lang))
+                QMessageBox.warning(self, "Video Studio Pro", tr("lic_msg_integrity", self.controller.lang))
                 return
             LicenseDialog(self.controller, self).exec()
             self._refresh_license_badge()
@@ -4250,7 +4250,7 @@ if HAS_QT:
         def _on_reverify_done(self, status: str) -> None:
             self._refresh_license_badge()
             if status in ("invalid", "disabled", "expired", "device", "product"):
-                QMessageBox.warning(self, "HMZ", tr(license_message_key(status), self.controller.lang))
+                QMessageBox.warning(self, "Video Studio Pro", tr(license_message_key(status), self.controller.lang))
 
         def _on_update_json_received(self, data: Dict[str, Any]) -> None:
             if not isinstance(data, dict):
@@ -4259,7 +4259,7 @@ if HAS_QT:
             was_active = mgr.state.get("activated", False)
             mgr.apply_server_metadata(data)
             if was_active and not mgr.state.get("activated", False):
-                QMessageBox.warning(self, "HMZ", tr("lic_revoked_notice", self.controller.lang))
+                QMessageBox.warning(self, "Video Studio Pro", tr("lic_revoked_notice", self.controller.lang))
             self._refresh_license_badge()
             if updates_managed_externally():
                 # Microsoft Store build: the Store owns updates. Never offer a download that would
@@ -4338,7 +4338,7 @@ if HAS_QT:
             if still_running:
                 self._closing = False
                 QMessageBox.warning(
-                    self, "HMZ",
+                    self, "Video Studio Pro",
                     "ما زالت هناك مهمة وسائط تعمل في الخلفية. أُرسل إليها طلب إيقاف آمن؛ أغلق البرنامج مرة أخرى بعد انتهائها.\n\n"
                     "A background media task is still stopping. The app will remain open to avoid destroying a running worker.",
                 )
@@ -4641,7 +4641,7 @@ def make_splash(pal: Dict[str, str], lang: str) -> Any:
         f = QFont("Segoe UI", 15)
         f.setBold(True)
         p.setFont(f)
-        p.drawText(QRectF(0, 134, w, 30), Qt.AlignmentFlag.AlignCenter, "HMZ Video Studio Pro")
+        p.drawText(QRectF(0, 134, w, 30), Qt.AlignmentFlag.AlignCenter, "Video Studio Pro")
         p.setPen(QColor(pal["text_muted"]))
         p.setFont(QFont("Segoe UI", 10))
         p.drawText(QRectF(0, 172, w, 24), Qt.AlignmentFlag.AlignCenter, tr("splash_loading", lang))
@@ -4669,7 +4669,7 @@ def run_diagnose_text(text: str, family: str, size: int = 64) -> int:
 
     report = diagnose_text(text, family=family, size=size)
     lines = [
-        "HMZ Video Studio Pro - text diagnosis",
+        "Video Studio Pro - text diagnosis",
         f"text: {report['text']}",
         f"family: {report['family']}   size: {report['size']}",
         "shaping: " + " ".join(
