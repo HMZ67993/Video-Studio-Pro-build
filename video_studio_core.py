@@ -2762,7 +2762,8 @@ class VideoStudioProject:
         import shutil
         import tempfile
 
-        from video_studio_native import build_command, build_text_overlays, check_command, run
+        from video_studio_native import (MAX_COMMAND_CHARS, build_command, build_text_overlays,
+                                         check_command, command_length, run)
 
         work_dir = Path(tempfile.mkdtemp(prefix="hmz-native-"))
         started = time.monotonic()
@@ -2775,6 +2776,20 @@ class VideoStudioProject:
             self.last_export_info["command"] = subprocess.list2cmdline(cmd)[:8000]
             self.last_export_info["output"] = str(out_file)
             self.last_export_info["work_dir"] = str(work_dir)
+            self.last_export_info["command_chars"] = command_length(cmd)
+            self.last_export_info["longest_command"] = command_length(cmd)
+            # A project with hundreds of subtitle lines cannot be described in one command line.
+            # Instead of dropping to the Python compositor, render it as time slices: each slice is
+            # its own short command, the slices are joined without re-encoding, and the audio is
+            # mixed once and muxed on. The length limit then bounds what happens inside one slice
+            # rather than the size of the project.
+            if command_length(cmd) > MAX_COMMAND_CHARS:
+                sliced = self._export_native_sliced(
+                    out_file, ffmpeg, w, h, fps, dur, total_frames, quality, use_gpu, encoder,
+                    overlays, work_dir, progress_callback, cancel_check)
+                if sliced is not None:
+                    return sliced
+                return None
             problem = check_command(cmd)
             if problem:
                 self.last_export_info["native_skipped"] = problem
@@ -2805,6 +2820,89 @@ class VideoStudioProject:
             return path_exists(out_file) and file_size(out_file) > 0
         finally:
             shutil.rmtree(str(work_dir), ignore_errors=True)
+
+    def _export_native_sliced(self, out_file: Path, ffmpeg: str, w: int, h: int, fps: int,
+                              dur: float, total_frames: int, quality: str, use_gpu: bool,
+                              encoder: str, overlays: List[Dict[str, Any]],
+                              work_dir: Path, progress_callback: Optional[Callable[[int], None]],
+                              cancel_check: Optional[Callable[[], bool]]) -> Optional[bool]:
+        """Render the timeline as independent time slices and join them.
+
+        Each slice is video only, so no slice command carries the audio graph. The slices are
+        joined with -c copy, which costs no second encode, and the timeline's audio is mixed once
+        and muxed onto the result with the video copied. Returns None when even slicing cannot get
+        under the limit, so the caller falls back to the compositor.
+        """
+        from video_studio_native import (MAX_COMMAND_CHARS, check_command, command_length,
+                                         concat_command, mux_command, run, slice_plan)
+
+        plan, reason = slice_plan(self, ffmpeg, str(work_dir), w, h, fps, dur, quality,
+                                  use_gpu, overlays, limit=MAX_COMMAND_CHARS)
+        if not plan:
+            self.last_export_info["native_skipped"] = f"slice_plan_failed: {reason}"
+            return None
+        longest = max(command_length(item["cmd"]) for item in plan)
+        self.last_export_info.update(mode="native", sliced=True, slices=len(plan),
+                                     longest_command=longest,
+                                     slice_lengths=[round(item["end"] - item["start"], 3)
+                                                    for item in plan][:8])
+        slice_frames = max(1, int(round(total_frames / len(plan))))
+        started = time.monotonic()
+        done = 0
+        for number, item in enumerate(plan, start=1):
+            if cancel_check and cancel_check():
+                _remove_with_retry(out_file)
+                return False
+            base = done
+
+            def _report(pct: int, _base: int = base) -> None:
+                if progress_callback:
+                    frames_done = _base + int(pct * slice_frames / 100.0)
+                    progress_callback(min(99, int(frames_done * 100 / max(1, total_frames))))
+
+            ok, error_text, _frames = run(item["cmd"], slice_frames, _report, cancel_check,
+                                          cwd=str(work_dir))
+            if not ok:
+                if error_text != "cancelled":
+                    self.last_export_info["error"] = (
+                        f"slice {number}/{len(plan)}: " + (error_text[-1200:] or "ffmpeg failed"))
+                _remove_with_retry(out_file)
+                return False
+            done += slice_frames
+
+        silent = str(work_dir / "joined.mp4")
+        ok, error_text, _ = run(concat_command(ffmpeg, plan, str(work_dir), silent), 0, None,
+                                cancel_check, cwd=str(work_dir))
+        if not ok:
+            if error_text != "cancelled":
+                self.last_export_info["error"] = "join: " + (error_text[-1200:] or "ffmpeg failed")
+            _remove_with_retry(out_file)
+            return False
+
+        mux = mux_command(self, ffmpeg, silent, out_file, dur)
+        self.last_export_info["mux_chars"] = command_length(mux)
+        problem = check_command(mux)
+        if problem:
+            self.last_export_info["native_skipped"] = problem
+            return None
+        ok, error_text, _ = run(mux, 0, None, cancel_check, cwd=str(work_dir))
+        if not ok:
+            if error_text != "cancelled":
+                self.last_export_info["error"] = "mux: " + (error_text[-1200:] or "ffmpeg failed")
+            _remove_with_retry(out_file)
+            return False
+
+        self.last_export_info.update(
+            encode_seconds=round(time.monotonic() - started, 3),
+            encoder=encoder,
+            gpu_requested=bool(use_gpu),
+            gpu_fallback=bool(use_gpu and encoder != "h264_nvenc"),
+            frames=total_frames,
+            audio="mixed" if "-c:a" in mux else "none",
+        )
+        if progress_callback:
+            progress_callback(100)
+        return path_exists(out_file) and file_size(out_file) > 0
 
     def _export_audio_only(
         self,

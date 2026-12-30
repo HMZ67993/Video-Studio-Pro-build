@@ -503,14 +503,39 @@ class CommandLengthTests(unittest.TestCase):
             # And the inline form has to be the graph, not a file name.
             self.assertIn("overlay=", cmd[cmd.index("-filter_complex") + 1])
 
-    def test_two_hundred_subtitle_lines_still_fit_in_one_command(self):
+    def test_two_hundred_subtitle_lines_are_rendered_in_slices_that_fit(self):
+        # One command cannot carry 200 text layers inline: it measured 34,520 characters on the
+        # Windows runner, past the 32,767 the command line allows. The export answers that by
+        # slicing the timeline, so what has to fit is each slice, not the whole project.
+        import video_studio_native as native_module
+
         with tempfile.TemporaryDirectory() as tmp:
-            project = self._project_with_cues(_source(tmp), 100)
+            # Cues spread over two minutes, one every 1.2 s: the shape a real narrated project has,
+            # and the shape slicing helps, because each slice only carries the cues inside it.
+            project = _project(_source(tmp), seconds=120.0)
+            for i in range(100):
+                project.tracks[1].clips.extend(
+                    subtitle_clips(project, f"سطر {i}", f"Line {i}", i * 1.2, 1.0))
             overlays = build_text_overlays(project, tmp, 320, 180)
-            cmd, _ = build_command(project, FFMPEG, Path(tmp) / "o.mp4", 320, 180, 30, 2.0,
-                                   "balanced", False, overlays, work_dir=tmp)
-            self.assertLess(command_length(cmd), MAX_COMMAND_CHARS)
-            self.assertEqual(check_command(cmd, windows=True), "")
+            saved = native_module._SCRIPT_SUPPORT.get(FFMPEG)
+            native_module._SCRIPT_SUPPORT[FFMPEG] = False
+            try:
+                whole, _ = build_command(project, FFMPEG, Path(tmp) / "o.mp4", 320, 180, 30, 120.0,
+                                         "balanced", False, overlays, work_dir=tmp)
+                plan, reason = native_module.slice_plan(
+                    project, FFMPEG, tmp, 320, 180, 30, 120.0, "balanced", False, overlays)
+            finally:
+                if saved is None:
+                    native_module._SCRIPT_SUPPORT.pop(FFMPEG, None)
+                else:
+                    native_module._SCRIPT_SUPPORT[FFMPEG] = saved
+            self.assertGreaterEqual(command_length(whole), MAX_COMMAND_CHARS)
+            self.assertTrue(plan, reason)
+            self.assertGreaterEqual(len(plan), 2)
+            for item in plan:
+                self.assertLess(command_length(item["cmd"]), MAX_COMMAND_CHARS)
+                self.assertEqual(check_command(item["cmd"], windows=True), "")
+                self.assertNotIn("-c:a", item["cmd"])   # video only: the audio is muxed once
 
     def test_a_command_that_is_still_too_long_says_so_in_words(self):
         problem = check_command(["x" * 40000], windows=True)

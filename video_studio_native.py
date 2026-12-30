@@ -292,6 +292,71 @@ def build_text_overlays(project: Any, work_dir: str, width: int, height: int) ->
 
 
 # ---------------------------------------------------------------------------
+# Time slices
+# ---------------------------------------------------------------------------
+# A project with a few hundred subtitle lines cannot be described to FFmpeg in one command line:
+# every cue is its own input, its own filter chain and its own overlay, and 349 cues measured
+# 133,000 characters against a Windows limit of 32,767. Rather than refuse, or drop to the Python
+# compositor, the timeline is cut into time slices. Each slice is rendered by its own FFmpeg process
+# as video only, the slices are joined with -c copy (no second encode), and the audio is mixed once
+# and muxed onto the joined result. The command length is then bounded by how much happens inside
+# one slice, which is a number this module chooses, instead of by the length of the project.
+#
+# Slices must line up on frame boundaries, or the join would drop or duplicate a frame at every
+# seam. Every boundary is snapped to a whole frame before the slice is built.
+
+DEFAULT_SLICE_SECONDS = 120.0
+
+
+class _ShiftedClip:
+    """A clip seen through a time window: same source, moved so the window starts at zero."""
+
+    def __init__(self, clip: Any, source_in: float, source_out: float,
+                 start: float, end: float, cut_into: bool) -> None:
+        object.__setattr__(self, "_clip", clip)
+        object.__setattr__(self, "source_in", source_in)
+        object.__setattr__(self, "source_out", source_out)
+        object.__setattr__(self, "timeline_start", start)
+        object.__setattr__(self, "timeline_end", end)
+        object.__setattr__(self, "duration", max(0.05, end - start))
+        if cut_into:
+            # The window starts inside this clip, so its fade-in already happened before the
+            # slice began. Replaying it would flash the layer at every seam.
+            object.__setattr__(self, "transition_in", "none")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(object.__getattribute__(self, "_clip"), name)
+
+
+def _windowed_clip(clip: Any, t0: float, t1: float) -> Optional[Any]:
+    """The part of `clip` that falls inside [t0, t1), moved to start at zero, or None."""
+    ts = float(getattr(clip, "timeline_start", 0.0) or 0.0)
+    te = float(getattr(clip, "timeline_end", ts + float(getattr(clip, "duration", 0.0) or 0.0)) or 0.0)
+    if te <= t0 + 0.0005 or ts >= t1 - 0.0005:
+        return None
+    start = max(ts, t0)
+    end = min(te, t1)
+    if end - start <= 0.001:
+        return None
+    src_in = float(getattr(clip, "source_in", 0.0) or 0.0)
+    src_out = float(getattr(clip, "source_out", src_in + (te - ts)) or 0.0)
+    return _ShiftedClip(clip, src_in + (start - ts), src_in + (end - ts),
+                        start - t0, end - t0, cut_into=start > ts + 0.0005)
+
+
+def slice_bounds(duration: float, fps: int, count: int) -> List[Tuple[float, float]]:
+    """`count` equal slices, every boundary snapped to a whole frame."""
+    rate = max(1, int(fps or 30))
+    total = max(1, int(round(duration * rate)))
+    bounds: List[Tuple[float, float]] = []
+    for i in range(count):
+        a = round(total * i / count)
+        b = total if i == count - 1 else round(total * (i + 1) / count)
+        bounds.append((a / rate, b / rate))
+    return [(a, b) for a, b in bounds if b - a > 0.001]
+
+
+# ---------------------------------------------------------------------------
 # The graph
 # ---------------------------------------------------------------------------
 def _clip_chain(clip: Any, index: int, width: int, height: int, fps: int,
@@ -346,9 +411,21 @@ def _clip_chain(clip: Any, index: int, width: int, height: int, fps: int,
 def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height: int,
                   fps: int, duration: float, quality: str, use_gpu: bool,
                   overlays: Optional[List[Dict[str, Any]]] = None,
-                  work_dir: Optional[str] = None) -> Tuple[List[str], int]:
-    """The full FFmpeg command line and how many inputs it opens."""
+                  work_dir: Optional[str] = None,
+                  window: Optional[Tuple[float, float]] = None,
+                  with_audio: bool = True,
+                  graph_name: str = GRAPH_FILE) -> Tuple[List[str], int]:
+    """The full FFmpeg command line and how many inputs it opens.
+
+    `window` restricts the command to one time slice of the timeline: clips and text layers are cut
+    to it and moved so the slice starts at zero, and the output runs for the slice length. A sliced
+    command carries no audio (`with_audio=False` from the slicer) because the audio is mixed once
+    over the whole timeline and muxed after the slices are joined.
+    """
     from video_studio_ffmpeg import build_audio_mix, pick_h264_encoder, video_encoder_args
+
+    t0, t1 = (float(window[0]), float(window[1])) if window else (0.0, float(duration))
+    span_total = max(0.05, t1 - t0)
 
     inputs: List[str] = []
     filters: List[str] = []
@@ -357,20 +434,38 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
 
     drawable = [c for c in visual_clips(project) if str(getattr(c, "clip_type", "")) != "text"]
     for clip in drawable:
+        use = clip
+        if window:
+            use = _windowed_clip(clip, t0, t1)
+            if use is None:
+                continue
         clip_inputs, clip_filters, label, has_alpha, out_w, out_h = _clip_chain(
-            clip, index, width, height, fps, duration)
+            use, index, width, height, fps, span_total)
         inputs += clip_inputs
         filters += clip_filters
         layers.append({"label": label, "alpha": has_alpha,
-                       "x": (width - out_w) // 2 + int(round(float(getattr(clip, "pos_x", 0.0) or 0.0))),
-                       "y": (height - out_h) // 2 + int(round(float(getattr(clip, "pos_y", 0.0) or 0.0))),
-                       "start": float(clip.timeline_start), "end": float(clip.timeline_end),
-                       "scale": float(getattr(clip, "scale", 100.0) or 100.0),
+                       "x": (width - out_w) // 2 + int(round(float(getattr(use, "pos_x", 0.0) or 0.0))),
+                       "y": (height - out_h) // 2 + int(round(float(getattr(use, "pos_y", 0.0) or 0.0))),
+                       "start": float(use.timeline_start), "end": float(use.timeline_end),
+                       "scale": float(getattr(use, "scale", 100.0) or 100.0),
                        "covers": out_w == width and out_h == height})
         index += 1
 
     for overlay in overlays or []:
-        span = max(0.05, float(overlay["end"]) - float(overlay["start"]))
+        o_start = float(overlay["start"])
+        o_end = float(overlay["end"])
+        fade = float(overlay.get("fade") or 0.0)
+        if window:
+            if o_end <= t0 + 0.0005 or o_start >= t1 - 0.0005:
+                continue
+            vis_start = max(o_start, t0)
+            vis_end = min(o_end, t1)
+            if vis_end - vis_start <= 0.001:
+                continue
+            if vis_start > o_start + 0.0005:
+                fade = 0.0        # already faded in before this slice began
+            o_start, o_end = vis_start - t0, vis_end - t0
+        span = max(0.05, o_end - o_start)
         # Bare name: FFmpeg runs inside the work directory, so an absolute path here would only
         # lengthen the command line. Each character counts against the 32767 limit.
         inputs += ["-loop", "1", "-framerate", str(fps), "-t", f"{span:.3f}",
@@ -379,14 +474,13 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
         # every frame to composite it, which measured 5 ms per 1080p frame. YUV with alpha stays in
         # the encoder's own colour space.
         ramp = ""
-        if float(overlay.get("fade") or 0.0) > 0.0:
-            ramp = (f",fade=t=in:st={float(overlay['start']):.4f}:"
-                    f"d={float(overlay['fade']):.4f}:alpha=1")
+        if fade > 0.0:
+            ramp = f",fade=t=in:st={o_start:.4f}:d={fade:.4f}:alpha=1"
         filters.append(f"[{index}:v]format=yuva420p,"
-                       f"setpts=PTS-STARTPTS+{float(overlay['start']):.4f}/TB{ramp}[t{index}]")
+                       f"setpts=PTS-STARTPTS+{o_start:.4f}/TB{ramp}[t{index}]")
         layers.append({"label": f"t{index}", "alpha": True,
                        "x": int(overlay["x"]), "y": int(overlay["y"]),
-                       "start": float(overlay["start"]), "end": float(overlay["end"]),
+                       "start": o_start, "end": o_end,
                        "scale": 100.0})
         index += 1
 
@@ -399,11 +493,11 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
         first = layers[0]
         if (not first["alpha"] and first["start"] <= 0.001 and first["covers"]
                 and first["x"] == 0 and first["y"] == 0
-                and first["end"] >= duration - 0.05):
+                and first["end"] >= span_total - 0.05):
             base = first["label"]
             start_at = 1
     if not base:
-        filters.append(f"color=c=0x101216:s={width}x{height}:r={fps}:d={duration:.3f},"
+        filters.append(f"color=c=0x101216:s={width}x{height}:r={fps}:d={span_total:.3f},"
                        f"format=yuv420p[bg]")
         base = "bg"
     for n, layer in enumerate(layers[start_at:], start=start_at):
@@ -416,7 +510,8 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
         base = out
     filters.append(f"[{base}]null[v]")
 
-    mix = build_audio_mix(project, ffmpeg, duration, first_input_index=index, seek=False)
+    mix = (build_audio_mix(project, ffmpeg, duration, first_input_index=index, seek=False)
+           if with_audio else None)
     cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-nostdin"]
     cmd += inputs
     graph = ";".join(filters + ([mix["filter"]] if mix else []))
@@ -425,10 +520,10 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
     # it is the largest thing the export builds.
     script_arg: List[str] = []
     if work_dir and supports_filter_script(ffmpeg):
-        script = os.path.join(work_dir, GRAPH_FILE)
+        script = os.path.join(work_dir, graph_name)
         with open(long_path(script), "w", encoding="utf-8", newline="\n") as handle:
             handle.write(graph)
-        script_arg = ["-filter_complex_script", GRAPH_FILE]
+        script_arg = ["-filter_complex_script", graph_name]
     else:
         script_arg = ["-filter_complex", graph]
 
@@ -441,7 +536,7 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
     cmd += video_encoder_args(quality, encoder=pick_h264_encoder(ffmpeg, use_gpu))
     if Path(out_file).suffix.lower() in (".mp4", ".mov"):
         cmd += ["-movflags", "+faststart"]
-    cmd += ["-progress", "pipe:1", "-nostats", "-t", f"{duration:.3f}",
+    cmd += ["-progress", "pipe:1", "-nostats", "-t", f"{span_total:.3f}",
             long_path(os.path.abspath(str(out_file)))]
     return cmd, index
 
@@ -463,6 +558,72 @@ def check_command(cmd: List[str], windows: Optional[bool] = None) -> str:
     return (f"command_too_long: {length} characters, the limit is {MAX_COMMAND_CHARS}. "
             f"This project has too many layers for a single FFmpeg pass; export it in shorter "
             f"pieces or reduce the number of subtitle lines on the timeline.")
+
+
+def slice_plan(project: Any, ffmpeg: str, work_dir: str, width: int, height: int, fps: int,
+               duration: float, quality: str, use_gpu: bool,
+               overlays: Optional[List[Dict[str, Any]]] = None,
+               limit: int = MAX_COMMAND_CHARS, max_slices: int = 64
+               ) -> Tuple[Optional[List[Dict[str, Any]]], str]:
+    """One video-only command per time slice, chosen so every command fits the length limit.
+
+    Returns (plan, "") with plan a list of {start, end, path, cmd}, or (None, reason) when even
+    `max_slices` slices leave a command too long. The number of slices is doubled until the longest
+    command fits, so a project with a handful of layers stays one slice and a project with hundreds
+    of cues gets as many as it needs and no more.
+    """
+    count = 2
+    longest = 0
+    while count <= max_slices:
+        bounds = slice_bounds(duration, fps, count)
+        if len(bounds) < 2:
+            return None, "timeline_too_short_to_split"
+        plan: List[Dict[str, Any]] = []
+        for i, (a, b) in enumerate(bounds):
+            seg = os.path.join(work_dir, f"slice{i:03d}.mp4")
+            cmd, _inputs = build_command(project, ffmpeg, Path(seg), width, height, fps, duration,
+                                         quality, use_gpu, overlays, work_dir=work_dir,
+                                         window=(a, b), with_audio=False,
+                                         graph_name=f"slice{i:03d}.txt")
+            plan.append({"start": a, "end": b, "path": seg, "cmd": cmd})
+        longest = max(command_length(item["cmd"]) for item in plan)
+        if longest <= limit:
+            return plan, ""
+        count *= 2
+    return None, f"still {longest} characters at {max_slices} slices"
+
+
+def concat_command(ffmpeg: str, plan: List[Dict[str, Any]], work_dir: str,
+                   silent_path: str) -> List[str]:
+    """Join the slices into one silent file. -c copy: the slices are already encoded."""
+    list_path = os.path.join(work_dir, "slices.txt")
+    with open(long_path(list_path), "w", encoding="utf-8", newline="\n") as handle:
+        for item in plan:
+            handle.write("file '%s'\n" % os.path.basename(item["path"]))
+    return [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-nostdin",
+            "-f", "concat", "-safe", "0", "-i", os.path.basename(list_path),
+            "-c", "copy", os.path.basename(silent_path)]
+
+
+def mux_command(project: Any, ffmpeg: str, silent_path: str, out_file: Path,
+                duration: float) -> List[str]:
+    """Put the timeline's audio on the joined video. The video is copied, never re-encoded."""
+    from video_studio_ffmpeg import build_audio_mix
+
+    mix = build_audio_mix(project, ffmpeg, duration, first_input_index=1, seek=False)
+    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-nostdin",
+           "-i", os.path.basename(silent_path)]
+    if mix:
+        cmd += mix["inputs"] + ["-filter_complex", mix["filter"],
+                                "-map", "0:v", "-map", mix["label"],
+                                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
+                                "-shortest"]
+    else:
+        cmd += ["-c", "copy"]
+    if Path(out_file).suffix.lower() in (".mp4", ".mov"):
+        cmd += ["-movflags", "+faststart"]
+    cmd += [long_path(os.path.abspath(str(out_file)))]
+    return cmd
 
 
 def run(cmd: List[str], total_frames: int,
