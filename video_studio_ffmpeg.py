@@ -714,6 +714,36 @@ H264_PREFERENCE = ("libx264", "h264_nvenc", "h264_mf", "libopenh264")
 
 _ENCODER_CACHE: Dict[str, str] = {}
 
+# Hardware H.264 encoders, in the order they are worth trying: NVIDIA, Intel, AMD. The owner does
+# not know these names and should not have to; they exist here so the export can ask the machine a
+# yes/no question and then say "by the graphics card" in words.
+HARDWARE_ENCODERS = ("h264_nvenc", "h264_qsv", "h264_amf")
+
+_HARDWARE_CACHE: Dict[str, str] = {}
+
+
+def detect_hardware_encoder(ffmpeg: str, use_cache: bool = True) -> str:
+    """The hardware H.264 encoder this machine really runs, or "" when there is none.
+
+    A probe, not a reading of the FFmpeg build flags: an FFmpeg can list h264_nvenc and still fail
+    on a machine with no NVIDIA card, an old driver, or a card that cannot do the profile. The
+    answer is remembered per binary because each probe runs FFmpeg processes.
+    """
+    if use_cache and ffmpeg in _HARDWARE_CACHE:
+        return _HARDWARE_CACHE[ffmpeg]
+    answer = ""
+    for name in HARDWARE_ENCODERS:
+        if _probe_encoder(ffmpeg, name):
+            answer = name
+            break
+    _HARDWARE_CACHE[ffmpeg] = answer
+    return answer
+
+
+def hardware_vendor(encoder: str) -> str:
+    """'nvidia', 'intel', 'amd' or '' - for telling the two encoders apart, never shown as an acronym."""
+    return {"h264_nvenc": "nvidia", "h264_qsv": "intel", "h264_amf": "amd"}.get(str(encoder), "")
+
 
 def _probe_encoder(ffmpeg: str, name: str) -> bool:
     """True only if this encoder really encodes a frame here. Listing is not proof."""
@@ -737,7 +767,12 @@ def pick_h264_encoder(ffmpeg: str, use_gpu: bool = False, use_cache: bool = True
         return _ENCODER_CACHE[cache_key]
     order = H264_PREFERENCE
     if use_gpu:
-        order = ("h264_nvenc",) + tuple(n for n in H264_PREFERENCE if n != "h264_nvenc")
+        hardware = detect_hardware_encoder(ffmpeg)
+        if hardware:
+            chosen = hardware
+            _ENCODER_CACHE[cache_key] = chosen
+            return chosen
+        order = H264_PREFERENCE
     chosen = ""
     for name in order:
         if _probe_encoder(ffmpeg, name):
@@ -753,6 +788,16 @@ def encoder_args(quality: str, encoder: str, width: int = 1920, height: int = 10
     if encoder == "h264_nvenc":
         return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str(crf + 2),
                 "-b:v", "0", "-pix_fmt", "yuv420p"]
+    if encoder == "h264_qsv":
+        # QSV works in nv12 and takes a quality value instead of a CRF; -look_ahead lets it spend a
+        # little more work on the frames that need it.
+        return ["-c:v", "h264_qsv", "-preset", X264_PRESET.get(quality, "veryfast"),
+                "-global_quality", str(crf), "-look_ahead", "1", "-pix_fmt", "nv12"]
+    if encoder == "h264_amf":
+        # AMF's constant-quality mode is CQP; the same number as the CRF keeps the three encoders
+        # comparable instead of quietly changing what "balanced" means.
+        return ["-c:v", "h264_amf", "-quality", "speed", "-rc", "cqp",
+                "-qp_i", str(crf), "-qp_p", str(crf), "-pix_fmt", "yuv420p"]
     if encoder == "libx264":
         # The preset is the speed dial. At the same CRF, veryfast costs a few percent more bytes than
         # medium and encodes roughly 1.5-2x faster; medium was the default for every export and was

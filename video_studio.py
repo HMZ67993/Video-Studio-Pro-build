@@ -53,7 +53,10 @@ from video_studio_i18n import APP_VERSION, tr
 from video_studio_license import (
     LicenseManager,
 )
-from video_studio_ffmpeg import FFMPEG_DOWNLOAD_PAGE, bundled_ffmpeg_dir, detect_nvenc, download_ffmpeg, export_audio_plan, ffmpeg_buildconf, find_ffmpeg, project_has_audio, selftest_bundled_ffmpeg, validate_ffmpeg
+from video_studio_ffmpeg import (FFMPEG_DOWNLOAD_PAGE, HARDWARE_ENCODERS, bundled_ffmpeg_dir,
+                                 detect_hardware_encoder, detect_nvenc, download_ffmpeg,
+                                 export_audio_plan, ffmpeg_buildconf, find_ffmpeg,
+                                 project_has_audio, selftest_bundled_ffmpeg, validate_ffmpeg)
 import video_studio_qtinfo as qtinfo
 from video_studio_integrity import check_integrity, is_compiled, launcher_path
 from video_studio_update import is_newer_version
@@ -2684,8 +2687,11 @@ if HAS_QT:
 
             self.chk_gpu = QCheckBox(tr("export_use_gpu", lang))
             ff = controller.ffmpeg_path()
-            self.chk_gpu.setVisible(bool(ff) and detect_nvenc(ff))  # shown only if an NVIDIA encoder really works
-            self.chk_gpu.setChecked(bool(controller.settings.data.get("export_use_gpu", False))
+            # Shown when this machine really has a hardware encoder of any make (NVIDIA, Intel or
+            # AMD), probed rather than assumed. On by default: it is the difference between a
+            # nine-minute export and a much shorter one, and the owner asked for it.
+            self.chk_gpu.setVisible(bool(ff) and bool(detect_hardware_encoder(ff)))
+            self.chk_gpu.setChecked(bool(controller.settings.data.get("export_use_gpu", True))
                                     and entitlements.nvenc_allowed())
             locks.apply_lock(self.chk_gpu, "export_nvenc", lang)
             form.addRow("", self.chk_gpu)
@@ -4100,7 +4106,10 @@ if HAS_QT:
                     timing.append(tr("export_slow_path", lang,
                                      why=skip_reason_text(str(info["native_skipped"]), lang)))
                 if info.get("encoder"):
-                    timing.append(tr("export_encoder", lang, encoder=str(info["encoder"])))
+                    # Plain words, no vendor acronyms: the owner does not know what NVENC is and
+                    # should not have to. The trade is stated on the same line.
+                    timing.append(tr("export_encoder_card" if info.get("encoder") in HARDWARE_ENCODERS
+                                     else "export_encoder_cpu", lang))
                 if timing:
                     msg += "\n\n" + "  |  ".join(timing)
                 QMessageBox.information(self, "HMZ", msg)

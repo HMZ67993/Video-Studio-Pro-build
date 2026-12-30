@@ -655,6 +655,7 @@ def slice_plan(project: Any, ffmpeg: str, work_dir: str, width: int, height: int
     """
     count = 2
     reason = ""
+    batched: Optional[List[Dict[str, Any]]] = None
     while count <= max_slices:
         bounds = slice_bounds(duration, fps, count)
         if len(bounds) < 2:
@@ -710,9 +711,19 @@ def slice_plan(project: Any, ffmpeg: str, work_dir: str, width: int, height: int
         if plan:
             longest = max(command_length(step["cmd"]) for item in plan for step in item["passes"])
             if longest <= limit:
-                return plan, ""
+                # Slices that each render in one pass are preferred over batching, because batching
+                # re-encodes the picture once per batch. Only when no slice count gets there is a
+                # batched plan used, and then the first one that fits.
+                if all(len(item["passes"]) == 1 for item in plan):
+                    return plan, ""
+                if batched is None:
+                    batched = plan
+                if count >= 16:
+                    return batched, ""
             reason = f"still {longest} characters at {count} slices"
         count *= 2
+    if batched is not None:
+        return batched, ""
     return None, reason or f"still too long at {max_slices} slices"
 
 
