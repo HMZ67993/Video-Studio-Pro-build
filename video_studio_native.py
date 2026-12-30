@@ -52,6 +52,23 @@ _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 MAX_COMMAND_CHARS = 30000
 GRAPH_FILE = "graph.txt"
 
+# -filter_complex_script is not in every FFmpeg. It was deprecated and then removed, and the build
+# that ships with the app is not the build on a developer's PATH, so the export asks the binary it
+# is about to run rather than assuming. When it is absent the graph goes inline and the length check
+# decides whether the project can still go down this path at all.
+_SCRIPT_SUPPORT: Dict[str, bool] = {}
+
+
+def supports_filter_script(ffmpeg: str) -> bool:
+    if ffmpeg in _SCRIPT_SUPPORT:
+        return _SCRIPT_SUPPORT[ffmpeg]
+    from video_studio_ffmpeg import _run
+
+    rc, text = _run([ffmpeg, "-hide_banner", "-h", "full"], timeout=25)
+    ok = rc == 0 and "filter_complex_script" in text
+    _SCRIPT_SUPPORT[ffmpeg] = ok
+    return ok
+
 # The renderer's transition_in is a linear ramp of the incoming layer's alpha:
 # tr_prog = local_t / transition_duration, alpha *= tr_prog. FFmpeg's fade with alpha is the same
 # ramp, so these two transitions are reproduced exactly and everything else is not.
@@ -407,7 +424,7 @@ def build_command(project: Any, ffmpeg: str, out_file: Path, width: int, height:
     # The graph goes into a file, not the command line: it grows with every layer and every cue, and
     # it is the largest thing the export builds.
     script_arg: List[str] = []
-    if work_dir:
+    if work_dir and supports_filter_script(ffmpeg):
         script = os.path.join(work_dir, GRAPH_FILE)
         with open(long_path(script), "w", encoding="utf-8", newline="\n") as handle:
             handle.write(graph)

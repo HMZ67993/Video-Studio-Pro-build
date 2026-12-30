@@ -19,7 +19,8 @@ from video_studio_core import (TextStyleSettings, TimelineClip, VideoStudioProje
 from video_studio_ffmpeg import encoder_args, pick_h264_encoder
 from video_studio_native import (MAX_COMMAND_CHARS, build_command, build_text_overlays,
                                  check_command, command_length, escape_filter_path,
-                                 skip_reason_text, unsupported_reason, visual_clips)
+                                 skip_reason_text, supports_filter_script,
+                                 unsupported_reason, visual_clips)
 from video_studio_subtitles import (POSITION_PRESETS, reposition_clips, resolve_position,
                                     subtitle_clips)
 
@@ -467,15 +468,40 @@ class CommandLengthTests(unittest.TestCase):
                                                           0.0, 0.5))
         return project
 
-    def test_the_graph_goes_to_a_file_not_the_command_line(self):
+    def test_the_graph_goes_to_a_file_when_this_ffmpeg_can_read_one(self):
+        # -filter_complex_script is missing from some builds (it was deprecated and removed), so the
+        # export asks the binary first. The Windows runner's FFmpeg answered "Unrecognized option".
         with tempfile.TemporaryDirectory() as tmp:
             project = self._project_with_cues(_source(tmp), 3)
             overlays = build_text_overlays(project, tmp, 320, 180)
             cmd, _ = build_command(project, FFMPEG, Path(tmp) / "o.mp4", 320, 180, 30, 2.0,
                                    "balanced", False, overlays, work_dir=tmp)
-            self.assertIn("-filter_complex_script", cmd)
-            self.assertNotIn("-filter_complex", cmd)
-            self.assertTrue(os.path.exists(os.path.join(tmp, "graph.txt")))
+            if supports_filter_script(FFMPEG):
+                self.assertIn("-filter_complex_script", cmd)
+                self.assertTrue(os.path.exists(os.path.join(tmp, "graph.txt")))
+            else:
+                self.assertIn("-filter_complex", cmd)
+
+    def test_a_build_without_the_script_option_gets_the_graph_inline(self):
+        import video_studio_native as native_module
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = self._project_with_cues(_source(tmp), 2)
+            overlays = build_text_overlays(project, tmp, 320, 180)
+            saved = native_module._SCRIPT_SUPPORT.get(FFMPEG)
+            native_module._SCRIPT_SUPPORT[FFMPEG] = False
+            try:
+                cmd, _ = build_command(project, FFMPEG, Path(tmp) / "o.mp4", 320, 180, 30, 2.0,
+                                       "balanced", False, overlays, work_dir=tmp)
+            finally:
+                if saved is None:
+                    native_module._SCRIPT_SUPPORT.pop(FFMPEG, None)
+                else:
+                    native_module._SCRIPT_SUPPORT[FFMPEG] = saved
+            self.assertIn("-filter_complex", cmd)
+            self.assertNotIn("-filter_complex_script", cmd)
+            # And the inline form has to be the graph, not a file name.
+            self.assertIn("overlay=", cmd[cmd.index("-filter_complex") + 1])
 
     def test_two_hundred_subtitle_lines_still_fit_in_one_command(self):
         with tempfile.TemporaryDirectory() as tmp:
