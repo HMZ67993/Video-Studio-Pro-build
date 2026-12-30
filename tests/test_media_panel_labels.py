@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+"""Nothing in the media panel may clip its own Arabic.
+
+He circled the small view-toggle button on 30 Dec: at 34 pixels wide it held the words "صور مصغرة"
+and showed "مد..", which reads as nothing at all. The panel is where he works on every project, so a
+control whose only meaning is the word it cannot fit is a broken control, not a cosmetic one. These
+tests hold the panel to that: the toggle is a glyph with the words on its tooltip, and every other
+control in the panel has room for the text it carries.
+"""
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import video_studio as vs  # noqa: E402
+from video_studio_panels import BrowserPanel  # noqa: E402
+
+PANEL_WIDTH = 260          # a narrow dock, the case that broke
+PANEL_HEIGHT = 700
+
+
+def _panel(lang: str = "ar"):
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    tmp = tempfile.TemporaryDirectory()
+    ctl = vs.StudioAppController(custom_data_dir=Path(tmp.name))
+
+    class Host:
+        def __init__(self):
+            self.controller = ctl
+
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: None
+
+    tabs = BrowserPanel(Host())
+    tabs.retranslate()          # the panel applies its strings here, not in the constructor
+    tabs.resize(PANEL_WIDTH, PANEL_HEIGHT)
+    tabs.show()
+    app.processEvents()
+    return tmp, ctl, tabs, app
+
+
+class MediaPanelLabelTests(unittest.TestCase):
+    def test_the_view_toggle_is_a_glyph_and_the_words_are_on_the_tooltip(self):
+        tmp, ctl, tabs, _app = _panel()
+        self.addCleanup(tmp.cleanup)
+        tabs.retranslate()
+        for mode in ("list", "grid"):
+            tabs._apply_media_view(mode)
+            button = tabs.btn_media_view
+            self.assertEqual(button.text(), "", f"{mode}: the button still carries text")
+            self.assertFalse(button.icon().isNull(), f"{mode}: no icon")
+            self.assertTrue(button.toolTip().strip(), f"{mode}: no tooltip to say what it does")
+            self.assertGreaterEqual(button.width(), 24, f"{mode}: the button is too small to hit")
+
+    def test_the_tooltip_says_the_view_it_switches_to(self):
+        from video_studio_i18n import tr
+
+        tmp, ctl, tabs, _app = _panel()
+        self.addCleanup(tmp.cleanup)
+        lang = ctl.lang
+        tabs._apply_media_view("list")     # list now, so the button offers thumbnails
+        self.assertEqual(tabs.btn_media_view.toolTip(), tr("media_view_grid", lang))
+        tabs._apply_media_view("grid")
+        self.assertEqual(tabs.btn_media_view.toolTip(), tr("media_view_list", lang))
+
+    def test_no_control_in_the_media_panel_clips_its_own_text(self):
+        from PySide6.QtWidgets import QLabel, QPushButton
+
+        tmp, ctl, tabs, app = _panel()
+        self.addCleanup(tmp.cleanup)
+        app.processEvents()
+        clipped = []
+        for widget in tabs.media_list.parentWidget().findChildren(QPushButton) + tabs.media_list.parentWidget().findChildren(QLabel):
+            if not widget.isVisible() or not widget.text():
+                continue
+            if isinstance(widget, QLabel) and widget.wordWrap():
+                continue          # wrapping is how a paragraph gets room; it is not clipped
+            # Qt elides a button's label when the widget is narrower than the size it asks for,
+            # so that is the rule to hold: a control must be at least as wide as it wants to be.
+            needed = widget.sizeHint().width()
+            available = widget.width()
+            if needed > available:
+                clipped.append(f"{type(widget).__name__}({widget.text()!r}) wants {needed}px, "
+                               f"has {available}px")
+        self.assertEqual(clipped, [], "clipped text in the media panel:\n" + "\n".join(clipped))
+
+    def test_the_two_side_actions_are_glyphs_that_explain_themselves(self):
+        tmp, ctl, tabs, _app = _panel()
+        self.addCleanup(tmp.cleanup)
+        from video_studio_i18n import tr
+
+        buttons = tabs.media_list.parentWidget().findChildren(type(tabs.btn_media_view))
+        glyphs = [b for b in buttons if not b.text() and not b.icon().isNull()]
+        tooltips = {b.toolTip() for b in glyphs}
+        self.assertIn(tr("media_import_short", ctl.lang), tooltips)
+        self.assertIn(tr("media_proxy_hint", ctl.lang), tooltips)
+        for button in glyphs:
+            self.assertTrue(button.accessibleName().strip(), "a glyph with no spoken name")
+
+
+if __name__ == "__main__":
+    unittest.main()

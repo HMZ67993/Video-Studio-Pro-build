@@ -467,6 +467,73 @@ class _StickerList(QListWidget):
         super().leaveEvent(event)
 
 
+def _glyph_colour() -> QColor:
+    """The text colour of the current theme, so a drawn glyph is visible on a light or dark UI."""
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        return QColor("#E8EEF7")
+    return app.palette().color(QPalette.ColorRole.ButtonText)
+
+
+def media_import_icon(size: int = 16) -> QIcon:
+    """A downward arrow into a tray: import."""
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    colour = _glyph_colour()
+    painter.setPen(QPen(colour, 1.6))
+    centre = size / 2.0
+    painter.drawLine(centre, 1.0, centre, size - 5.0)
+    painter.drawLine(centre - 3.5, size - 8.0, centre, size - 4.5)
+    painter.drawLine(centre + 3.5, size - 8.0, centre, size - 4.5)
+    painter.drawLine(1.5, size - 1.5, size - 1.5, size - 1.5)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def media_proxy_icon(size: int = 16) -> QIcon:
+    """Two offset frames: a lighter copy of the same picture."""
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    colour = _glyph_colour()
+    painter.setPen(QPen(colour, 1.4))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawRect(1, 1, size - 6, size - 6)
+    painter.drawRect(5, 5, size - 6, size - 6)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def media_view_icon(grid: bool, size: int = 16) -> QIcon:
+    """A drawn glyph for the media view toggle: four tiles for thumbnails, three bars for the list.
+
+    The button used to carry the words "صور مصغرة" at 34 pixels of width, so the Arabic was cut to
+    "مد.." and the control was unreadable. An icon says the same thing without needing room, and the
+    full wording stays on the tooltip.
+    """
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(_glyph_colour())
+    if grid:
+        cell = (size - 3) // 2
+        for x, y in ((1, 1), (cell + 2, 1), (1, cell + 2), (cell + 2, cell + 2)):
+            painter.drawRect(x, y, cell, cell)
+    else:
+        for row in range(3):
+            painter.drawRect(1, 2 + row * 5, size - 2, 2)
+    painter.end()
+    return QIcon(pixmap)
+
+
 class BrowserPanel(SideTabs):
     """7 sections on a side rail: Media, Audio, Text & SRT, Effects & LUTs, Transitions, AI Hub, Stickers."""
 
@@ -497,6 +564,25 @@ class BrowserPanel(SideTabs):
             b.setObjectName("AccentButton")
         b.clicked.connect(lambda _=False: slot())
         return self._t(b, key)
+
+    def _icon_btn(self, key: str, slot: Callable[..., Any], icon: QIcon,
+                  tooltip_key: Optional[str] = None, width: int = 34) -> QPushButton:
+        """A button that carries a glyph instead of words.
+
+        Used where the panel is too narrow for the Arabic: a word cut down to "مد.." tells the user
+        nothing, while a glyph plus the full wording on the tooltip (and on the accessible name, so
+        a screen reader still says it) does.
+        """
+        button = QPushButton()
+        button.setObjectName("IconButton")
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setFixedWidth(width)
+        button.setIcon(icon)
+        button.setIconSize(QSize(16, 16))
+        button.clicked.connect(lambda _=False: slot())
+        self._t(button, tooltip_key or key, "setToolTip")
+        self._i18n.append((button, tooltip_key or key, "setAccessibleName"))
+        return button
 
     @staticmethod
     def _tight(lay: Any) -> Any:
@@ -537,12 +623,18 @@ class BrowserPanel(SideTabs):
         lay.addLayout(head)
         lay.addWidget(self.media_list, 1)
         self._apply_media_view(str(self.c.settings.data.get("media_view", "list")))
-        row = QHBoxLayout()
-        row.setSpacing(4)
-        row.addWidget(self._btn("media_import_short", self.host._on_import_media))
-        row.addWidget(self._btn("media_add_short", self._add_media_to_timeline, accent=True), 1)
-        row.addWidget(self._btn("media_proxy_short", self._generate_proxy))
-        lay.addLayout(row)
+        # The two secondary actions are glyphs with their words on the tooltip, and the primary
+        # action gets a row of its own: at a narrow dock width the three in one row left it showing
+        # "إضافة للتايم لين", one letter short of the word it needs.
+        tools_row = QHBoxLayout()
+        tools_row.setSpacing(4)
+        tools_row.addWidget(self._icon_btn("media_import_short", self.host._on_import_media,
+                                           media_import_icon()))
+        tools_row.addWidget(self._icon_btn("media_proxy_short", self._generate_proxy,
+                                           media_proxy_icon(), tooltip_key="media_proxy_hint"))
+        tools_row.addStretch(1)
+        lay.addLayout(tools_row)
+        lay.addWidget(self._btn("media_add_short", self._add_media_to_timeline, accent=True))
         self.addTab(w, "")
 
     def refresh_media(self) -> None:
@@ -569,8 +661,14 @@ class BrowserPanel(SideTabs):
         grid = mode == "grid"
         self.media_list.setViewMode(QListWidget.ViewMode.IconMode if grid else QListWidget.ViewMode.ListMode)
         self.media_list.setMovement(QListWidget.Movement.Static)
-        self.btn_media_view.setText(tr("media_view_list" if grid else "media_view_grid", self.c.lang))
-        self.btn_media_view.setToolTip(tr("media_view_list" if grid else "media_view_grid", self.c.lang))
+        label = tr("media_view_list" if grid else "media_view_grid", self.c.lang)
+        # No text on the button: 34 pixels cannot hold the Arabic, and a clipped word is worse than
+        # no word. The glyph shows the view it switches to and the tooltip says it in full.
+        self.btn_media_view.setText("")
+        self.btn_media_view.setIcon(media_view_icon(not grid))
+        self.btn_media_view.setIconSize(QSize(16, 16))
+        self.btn_media_view.setToolTip(label)
+        self.btn_media_view.setAccessibleName(label)
         if grid:
             self._start_thumbnails([p for p in self.c.media_bin if thumbs.cached_thumbnail(p, self._thumb_dir()) is None])
 
