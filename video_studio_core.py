@@ -2841,9 +2841,12 @@ class VideoStudioProject:
         if not plan:
             self.last_export_info["native_skipped"] = f"slice_plan_failed: {reason}"
             return None
-        longest = max(command_length(item["cmd"]) for item in plan)
+        longest = max(command_length(step["cmd"]) for item in plan for step in item["passes"])
+        batches = [item["batches"] for item in plan if item.get("batches")]
         self.last_export_info.update(mode="native", sliced=True, slices=len(plan),
                                      longest_command=longest,
+                                     passes=sum(len(item["passes"]) for item in plan),
+                                     batches=batches[:4],
                                      slice_lengths=[round(item["end"] - item["start"], 3)
                                                     for item in plan][:8])
         slice_frames = max(1, int(round(total_frames / len(plan))))
@@ -2853,21 +2856,28 @@ class VideoStudioProject:
             if cancel_check and cancel_check():
                 _remove_with_retry(out_file)
                 return False
-            base = done
+            steps = item["passes"]
+            per_pass = max(1, int(round(slice_frames / max(1, len(steps)))))
+            for step_number, step in enumerate(steps, start=1):
+                if cancel_check and cancel_check():
+                    _remove_with_retry(out_file)
+                    return False
+                base = done + per_pass * (step_number - 1)
 
-            def _report(pct: int, _base: int = base) -> None:
-                if progress_callback:
-                    frames_done = _base + int(pct * slice_frames / 100.0)
-                    progress_callback(min(99, int(frames_done * 100 / max(1, total_frames))))
+                def _report(pct: int, _base: int = base) -> None:
+                    if progress_callback:
+                        frames_done = _base + int(pct * per_pass / 100.0)
+                        progress_callback(min(99, int(frames_done * 100 / max(1, total_frames))))
 
-            ok, error_text, _frames = run(item["cmd"], slice_frames, _report, cancel_check,
-                                          cwd=str(work_dir))
-            if not ok:
-                if error_text != "cancelled":
-                    self.last_export_info["error"] = (
-                        f"slice {number}/{len(plan)}: " + (error_text[-1200:] or "ffmpeg failed"))
-                _remove_with_retry(out_file)
-                return False
+                ok, error_text, _frames = run(step["cmd"], per_pass, _report, cancel_check,
+                                              cwd=str(work_dir))
+                if not ok:
+                    if error_text != "cancelled":
+                        self.last_export_info["error"] = (
+                            f"slice {number}/{len(plan)} pass {step_number}/{len(steps)}: "
+                            + (error_text[-1200:] or "ffmpeg failed"))
+                    _remove_with_retry(out_file)
+                    return False
             done += slice_frames
 
         silent = str(work_dir / "joined.mp4")

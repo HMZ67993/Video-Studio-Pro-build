@@ -533,9 +533,40 @@ class CommandLengthTests(unittest.TestCase):
             self.assertTrue(plan, reason)
             self.assertGreaterEqual(len(plan), 2)
             for item in plan:
-                self.assertLess(command_length(item["cmd"]), MAX_COMMAND_CHARS)
-                self.assertEqual(check_command(item["cmd"], windows=True), "")
-                self.assertNotIn("-c:a", item["cmd"])   # video only: the audio is muxed once
+                for step in item["passes"]:
+                    self.assertLess(command_length(step["cmd"]), MAX_COMMAND_CHARS)
+                    self.assertEqual(check_command(step["cmd"], windows=True), "")
+                    self.assertNotIn("-c:a", step["cmd"])   # video only: audio is muxed once
+
+    def test_a_hundred_cues_inside_two_seconds_still_export_on_the_fast_path(self):
+        # Time slicing cannot help here: every cue is inside the same two seconds, so the only way
+        # to bound a process is to bound how many text layers it draws. The export renders the
+        # slice once without text and then draws the layers in batches, each pass reading the
+        # previous result. This is the shape that used to drop to the Python compositor.
+        import video_studio_native as native_module
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = _project(_source(tmp), seconds=2.0)
+            for i in range(100):
+                project.tracks[1].clips.extend(
+                    subtitle_clips(project, f"سطر {i}", f"Line {i}", 0.0, 0.5))
+            out = os.path.join(tmp, "dense.mp4")
+            saved = native_module._SCRIPT_SUPPORT.get(FFMPEG)
+            native_module._SCRIPT_SUPPORT[FFMPEG] = False
+            try:
+                ok = project.export_project(out, fps=30, quality="compact", ffmpeg_path=FFMPEG)
+            finally:
+                if saved is None:
+                    native_module._SCRIPT_SUPPORT.pop(FFMPEG, None)
+                else:
+                    native_module._SCRIPT_SUPPORT[FFMPEG] = saved
+            info = project.last_export_info
+            self.assertTrue(ok, info)
+            self.assertEqual(info.get("mode"), "native", info)
+            self.assertTrue(info.get("sliced"), info)
+            self.assertLess(int(info.get("longest_command") or 0), MAX_COMMAND_CHARS, info)
+            self.assertGreaterEqual(int(info.get("passes") or 0), 2, info)
+            self.assertGreater(os.path.getsize(out), 0)
 
     def test_a_command_that_is_still_too_long_says_so_in_words(self):
         problem = check_command(["x" * 40000], windows=True)

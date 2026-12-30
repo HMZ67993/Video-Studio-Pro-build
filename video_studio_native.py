@@ -560,37 +560,160 @@ def check_command(cmd: List[str], windows: Optional[bool] = None) -> str:
             f"pieces or reduce the number of subtitle lines on the timeline.")
 
 
+def _slice_overlays(overlays: Optional[List[Dict[str, Any]]], t0: float,
+                    t1: float) -> List[Dict[str, Any]]:
+    """The text layers that are on screen at some point inside [t0, t1)."""
+    return [o for o in (overlays or [])
+            if float(o["end"]) > t0 + 0.0005 and float(o["start"]) < t1 - 0.0005]
+
+
+def overlay_pass_command(ffmpeg: str, prev_path: str, overlays: List[Dict[str, Any]],
+                         out_file: str, fps: int, quality: str, use_gpu: bool,
+                         window: Tuple[float, float], work_dir: Optional[str] = None,
+                         graph_name: str = "overlay.txt") -> List[str]:
+    """One command that draws a batch of text layers onto an already-composited slice.
+
+    This is the second axis of splitting. Time slices bound how many layers a process is given by
+    spreading them over the timeline, but a project can put a hundred cues inside two seconds, and
+    then no time slice is small enough. Batching bounds the count itself: the slice is rendered
+    once without text, then each batch of layers is drawn on top of the previous result. The
+    batches keep the order of the timeline, so the picture is the one the single-pass graph would
+    have made.
+    """
+    from video_studio_ffmpeg import pick_h264_encoder, video_encoder_args
+
+    t0, t1 = float(window[0]), float(window[1])
+    span = max(0.05, t1 - t0)
+    inputs: List[str] = ["-i", os.path.basename(prev_path)]
+    filters: List[str] = ["[0:v]format=yuv420p[base]"]
+    base = "base"
+    index = 1
+    for overlay in overlays:
+        o_start = max(float(overlay["start"]), t0) - t0
+        o_end = min(float(overlay["end"]), t1) - t0
+        length = max(0.05, o_end - o_start)
+        fade = float(overlay.get("fade") or 0.0)
+        if float(overlay["start"]) < t0 - 0.0005:
+            fade = 0.0        # already faded in before this slice began
+        inputs += ["-loop", "1", "-framerate", str(fps), "-t", f"{length:.3f}",
+                   "-i", os.path.basename(overlay["path"])]
+        ramp = f",fade=t=in:st={o_start:.4f}:d={fade:.4f}:alpha=1" if fade > 0.0 else ""
+        filters.append(f"[{index}:v]format=yuva420p,"
+                       f"setpts=PTS-STARTPTS+{o_start:.4f}/TB{ramp}[t{index}]")
+        filters.append(f"[{base}][t{index}]overlay=x={int(overlay['x'])}:y={int(overlay['y'])}:"
+                       f"eof_action=pass:format=yuv420[o{index}]")
+        base = f"o{index}"
+        index += 1
+    filters.append(f"[{base}]null[v]")
+
+    cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-nostdin"] + inputs
+    if work_dir and supports_filter_script(ffmpeg):
+        with open(long_path(os.path.join(work_dir, graph_name)), "w",
+                  encoding="utf-8", newline="\n") as handle:
+            handle.write(";".join(filters))
+        cmd += ["-filter_complex_script", graph_name]
+    else:
+        cmd += ["-filter_complex", ";".join(filters)]
+    cmd += ["-map", "[v]", "-an"]
+    cmd += video_encoder_args(quality, encoder=pick_h264_encoder(ffmpeg, use_gpu))
+    if Path(out_file).suffix.lower() in (".mp4", ".mov"):
+        cmd += ["-movflags", "+faststart"]
+    cmd += ["-progress", "pipe:1", "-nostats", "-t", f"{span:.3f}",
+            long_path(os.path.abspath(str(out_file)))]
+    return cmd
+
+
+def _batch_size(make_pass: Any, layers: List[Dict[str, Any]], limit: int) -> int:
+    """How many text layers fit in one overlay pass. 0 when not even one does."""
+    low, high, best = 1, len(layers), 0
+    while low <= high:
+        middle = (low + high) // 2
+        if command_length(make_pass(layers[:middle])) <= limit:
+            best = middle
+            low = middle + 1
+        else:
+            high = middle - 1
+    return best
+
+
 def slice_plan(project: Any, ffmpeg: str, work_dir: str, width: int, height: int, fps: int,
                duration: float, quality: str, use_gpu: bool,
                overlays: Optional[List[Dict[str, Any]]] = None,
                limit: int = MAX_COMMAND_CHARS, max_slices: int = 64
                ) -> Tuple[Optional[List[Dict[str, Any]]], str]:
-    """One video-only command per time slice, chosen so every command fits the length limit.
+    """Commands that render the timeline in pieces small enough to be handed to a process.
 
-    Returns (plan, "") with plan a list of {start, end, path, cmd}, or (None, reason) when even
-    `max_slices` slices leave a command too long. The number of slices is doubled until the longest
-    command fits, so a project with a handful of layers stays one slice and a project with hundreds
-    of cues gets as many as it needs and no more.
+    Two axes, because one is not enough. Time slices bound how many layers fall inside a process
+    by spreading them over the timeline. When a project puts so many layers inside one short window
+    that no time slice is small enough, that slice is drawn in batches: once without text, then one
+    pass per batch of layers, each pass reading the previous result. A layer that overlaps another
+    keeps its order, so both axes produce the same picture the single command would have.
+
+    Returns (plan, "") with plan a list of {start, end, path, passes}, each pass a {cmd, path} that
+    runs in order and whose last entry writes `path`; or (None, reason) when the timeline cannot be
+    broken up at all.
     """
     count = 2
-    longest = 0
+    reason = ""
     while count <= max_slices:
         bounds = slice_bounds(duration, fps, count)
         if len(bounds) < 2:
             return None, "timeline_too_short_to_split"
         plan: List[Dict[str, Any]] = []
         for i, (a, b) in enumerate(bounds):
-            seg = os.path.join(work_dir, f"slice{i:03d}.mp4")
-            cmd, _inputs = build_command(project, ffmpeg, Path(seg), width, height, fps, duration,
-                                         quality, use_gpu, overlays, work_dir=work_dir,
-                                         window=(a, b), with_audio=False,
-                                         graph_name=f"slice{i:03d}.txt")
-            plan.append({"start": a, "end": b, "path": seg, "cmd": cmd})
-        longest = max(command_length(item["cmd"]) for item in plan)
-        if longest <= limit:
-            return plan, ""
+            final = os.path.join(work_dir, f"slice{i:03d}.mp4")
+            single, _inputs = build_command(project, ffmpeg, Path(final), width, height, fps,
+                                            duration, quality, use_gpu, overlays,
+                                            work_dir=work_dir, window=(a, b), with_audio=False,
+                                            graph_name=f"slice{i:03d}.txt")
+            if command_length(single) <= limit:
+                plan.append({"start": a, "end": b, "path": final,
+                             "passes": [{"cmd": single, "path": final}]})
+                continue
+            # This slice is still too big. Take the text out of it and draw the text in batches.
+            mine = _slice_overlays(overlays, a, b)
+            first = os.path.join(work_dir, f"slice{i:03d}p0.mp4")
+            base_cmd, _inputs = build_command(project, ffmpeg, Path(first), width, height, fps,
+                                              duration, quality, use_gpu, [],
+                                              work_dir=work_dir, window=(a, b), with_audio=False,
+                                              graph_name=f"slice{i:03d}b.txt")
+            if not mine or command_length(base_cmd) > limit:
+                reason = ("no text to batch" if not mine
+                          else f"slice {i + 1} without text is already {command_length(base_cmd)}")
+                plan = []
+                break
+
+            def _make_pass(layers: List[Dict[str, Any]], _i: int = i,
+                           _a: float = a, _b: float = b) -> List[str]:
+                return overlay_pass_command(ffmpeg, first, layers,
+                                            os.path.join(work_dir, f"slice{_i:03d}px.mp4"),
+                                            fps, quality, use_gpu, (_a, _b), work_dir,
+                                            graph_name=f"slice{_i:03d}p.txt")
+
+            size = _batch_size(_make_pass, mine, limit)
+            if size < 1:
+                reason = f"one text layer alone is {command_length(_make_pass(mine[:1]))}"
+                plan = []
+                break
+            passes: List[Dict[str, Any]] = [{"cmd": base_cmd, "path": first}]
+            batches = [mine[j:j + size] for j in range(0, len(mine), size)]
+            previous = first
+            for n, batch in enumerate(batches, start=1):
+                out = (final if n == len(batches)
+                       else os.path.join(work_dir, f"slice{i:03d}p{n}.mp4"))
+                passes.append({"cmd": overlay_pass_command(
+                    ffmpeg, previous, batch, out, fps, quality, use_gpu, (a, b), work_dir,
+                    graph_name=f"slice{i:03d}p{n}.txt"), "path": out})
+                previous = out
+            plan.append({"start": a, "end": b, "path": final, "passes": passes,
+                         "batches": [len(batch) for batch in batches]})
+        if plan:
+            longest = max(command_length(step["cmd"]) for item in plan for step in item["passes"])
+            if longest <= limit:
+                return plan, ""
+            reason = f"still {longest} characters at {count} slices"
         count *= 2
-    return None, f"still {longest} characters at {max_slices} slices"
+    return None, reason or f"still too long at {max_slices} slices"
 
 
 def concat_command(ffmpeg: str, plan: List[Dict[str, Any]], work_dir: str,
